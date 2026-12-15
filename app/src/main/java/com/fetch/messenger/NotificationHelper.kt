@@ -3,7 +3,9 @@ package com.fetch.messenger
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -25,11 +27,18 @@ object NotificationHelper {
                 NotificationChannel(CHANNEL_ID, "Messages", NotificationManager.IMPORTANCE_DEFAULT)
             )
         }
+        val openApp = PendingIntent.getActivity(
+            appContext,
+            contactCode.hashCode(),
+            Intent(appContext, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = android.app.Notification.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle(username)
             .setContentText(body.take(120))
             .setStyle(android.app.Notification.BigTextStyle().bigText(body.take(500)))
+            .setContentIntent(openApp)
             .setAutoCancel(true)
             .build()
         manager.notify(contactCode.hashCode(), notification)

@@ -11,7 +11,8 @@ data class ChatMessage(
     val text: String,
     val sentAt: Long,
     val outgoing: Boolean,
-    val status: String
+    val status: String,
+    val lastAttemptAt: Long = sentAt
 )
 
 class MessageStore(
@@ -27,9 +28,40 @@ class MessageStore(
         .sortedBy { it.sentAt }
 
     @Synchronized
-    fun queuedMessages(): List<ChatMessage> = readMessages()
-        .filter { it.outgoing && (it.status == STATUS_QUEUED || it.status == "Not sent") }
+    fun unreadCount(contactCode: String): Int = readMessages().count {
+        it.contactCode == contactCode && !it.outgoing && it.status == STATUS_RECEIVED
+    }
+
+    @Synchronized
+    fun retryableMessages(now: Long = System.currentTimeMillis()): List<ChatMessage> = readMessages()
+        .filter {
+            it.outgoing && it.status in setOf(STATUS_QUEUED, "Sent", "Not sent") &&
+                now - it.lastAttemptAt >= RETRY_INTERVAL_MS
+        }
         .sortedBy { it.sentAt }
+
+    @Synchronized
+    fun recordAttempt(messageId: String, sent: Boolean, attemptedAt: Long = System.currentTimeMillis()) {
+        val all = readMessages()
+        val current = all.firstOrNull { it.id == messageId && it.outgoing } ?: return
+        val updated = current.copy(
+            status = if (sent && current.status in setOf("Queued", "Not sent")) "Sent" else current.status,
+            lastAttemptAt = attemptedAt
+        )
+        replaceAll(all.map { if (it.id == messageId) updated else it })
+    }
+
+    @Synchronized
+    fun readReceiptRetryMessages(now: Long = System.currentTimeMillis()): List<ChatMessage> = readMessages()
+        .filter { !it.outgoing && it.status == STATUS_READ && now - it.lastAttemptAt >= RETRY_INTERVAL_MS }
+        .sortedBy { it.sentAt }
+
+    @Synchronized
+    fun recordReadReceiptAttempt(messageId: String, attemptedAt: Long = System.currentTimeMillis()) {
+        val all = readMessages()
+        val current = all.firstOrNull { it.id == messageId && !it.outgoing && it.status == STATUS_READ } ?: return
+        replaceAll(all.map { if (it.id == messageId) it.copy(lastAttemptAt = attemptedAt) else it })
+    }
 
     @Synchronized
     fun markIncomingRead(contactCode: String): List<ChatMessage> {
@@ -98,7 +130,8 @@ class MessageStore(
                 text = item.getString("text"),
                 sentAt = item.getLong("sentAt"),
                 outgoing = item.getBoolean("outgoing"),
-                status = item.getString("status")
+                status = item.getString("status"),
+                lastAttemptAt = item.optLong("lastAttemptAt", item.optLong("sentAt"))
             )
         }
     }.getOrElse { error ->
@@ -112,6 +145,7 @@ class MessageStore(
         .put("sentAt", sentAt)
         .put("outgoing", outgoing)
         .put("status", status)
+        .put("lastAttemptAt", lastAttemptAt)
 
     private companion object {
         const val PREFERENCES_NAME = "fetch_messages"
@@ -119,5 +153,6 @@ class MessageStore(
         const val STATUS_QUEUED = "Queued"
         const val STATUS_RECEIVED = "Received"
         const val STATUS_READ = "Read"
+        const val RETRY_INTERVAL_MS = 10 * 60 * 1000L
     }
 }

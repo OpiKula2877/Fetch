@@ -2,11 +2,15 @@ package com.fetch.messenger
 
 import android.content.Context
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.sendAndWaitForResponse
+import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.IRelayClientListener
 import com.vitorpamplona.quartz.nip01Core.relay.client.reqs.IRequestListener
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
+import com.vitorpamplona.quartz.nip01Core.relay.client.single.IRelayClient
 import com.vitorpamplona.quartz.nip01Core.relay.sockets.okhttp.BasicOkHttpWebSocket
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
@@ -15,7 +19,9 @@ import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealedRumorEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -24,8 +30,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.json.JSONObject
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 data class ContactEnvelope(
@@ -52,13 +60,44 @@ class NostrRelayService(
         appScope
     )
     private val started = AtomicBoolean(false)
+    private val connectedRelays = ConcurrentHashMap.newKeySet<String>()
+    private val unavailableRelays = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var directoryPublished = false
+    private var retryJob: Job? = null
     private val inboxSubscriptionId = "fetch-inbox-${UUID.randomUUID()}"
     private val _status = kotlinx.coroutines.flow.MutableStateFlow("Relay is disconnected.")
     val status: kotlinx.coroutines.flow.StateFlow<String> = _status
     val updateVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
 
+    private val connectionListener = object : IRelayClientListener {
+        override fun onConnecting(relay: IRelayClient) {
+            unavailableRelays.remove(relay.url.url)
+            updateConnectionStatus()
+        }
+
+        override fun onConnected(relay: IRelayClient, pingMillis: Int, compressed: Boolean) {
+            unavailableRelays.remove(relay.url.url)
+            connectedRelays.add(relay.url.url)
+            updateConnectionStatus()
+        }
+
+        override fun onDisconnected(relay: IRelayClient) {
+            connectedRelays.remove(relay.url.url)
+            unavailableRelays.add(relay.url.url)
+            updateConnectionStatus()
+        }
+
+        override fun onCannotConnect(relay: IRelayClient, error: String) {
+            connectedRelays.remove(relay.url.url)
+            unavailableRelays.add(relay.url.url)
+            updateConnectionStatus()
+        }
+    }
+
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        client.subscribe(connectionListener)
+        updateConnectionStatus()
         client.connect()
         client.openReqSubscription(
             inboxSubscriptionId,
@@ -86,22 +125,34 @@ class NostrRelayService(
                     message: String,
                     filters: List<Filter>?
                 ) {
-                    _status.value = "Relay connection is unavailable. Retrying…"
+                    unavailableRelays.add(relay.url)
+                    connectedRelays.remove(relay.url)
+                    updateConnectionStatus()
                 }
 
             }
         )
         appScope.launch {
             runCatching { publishDirectory() }
-                .onSuccess { _status.value = "Connected to public relays." }
-                .onFailure { _status.value = "Could not publish your public code. Retrying…" }
+                .onSuccess {
+                    directoryPublished = true
+                    updateConnectionStatus()
+                }
+                .onFailure {
+                    directoryPublished = false
+                    updateConnectionStatus()
+                    if (connectedRelays.isNotEmpty()) {
+                        _status.value = "Connected to ${connectedRelays.size} of ${relayUrls.size} relays; code publishing is retrying."
+                    }
+                }
         }
-        appScope.launch {
+        retryJob = appScope.launch {
             while (started.get()) {
                 delay(60_000L)
                 if (!started.get()) break
                 runCatching {
                     client.connect()
+                    if (!directoryPublished) publishDirectory()
                     retryQueuedMessages()
                 }
             }
@@ -110,15 +161,30 @@ class NostrRelayService(
 
     fun stop() {
         if (!started.compareAndSet(true, false)) return
+        retryJob?.cancel()
+        retryJob = null
         client.close(inboxSubscriptionId)
+        client.unsubscribe(connectionListener)
         client.disconnect()
+        connectedRelays.clear()
+        unavailableRelays.clear()
         _status.value = "Relay is disconnected."
     }
 
     fun publishDirectoryAsync() {
         appScope.launch {
             runCatching { publishDirectory() }
-                .onFailure { _status.value = "Could not publish your public code. Retrying…" }
+                .onSuccess {
+                    directoryPublished = true
+                    updateConnectionStatus()
+                }
+                .onFailure {
+                    directoryPublished = false
+                    updateConnectionStatus()
+                    if (connectedRelays.isNotEmpty()) {
+                        _status.value = "Connected to ${connectedRelays.size} of ${relayUrls.size} relays; code publishing is retrying."
+                    }
+                }
         }
     }
 
@@ -163,7 +229,9 @@ class NostrRelayService(
         contactStore.addOutgoing(outgoing)
         try {
             sendPrivateMessage(targetPublicKey, request.toString())
-        } catch (error: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
             contactStore.removeOutgoing(requestId)
             throw error
         }
@@ -181,13 +249,13 @@ class NostrRelayService(
             .put("username", identityRepository.loadOrCreateIdentity().username)
             .put("bio", identityRepository.loadOrCreateIdentity().bio)
 
+        sendPrivateMessage(request.nostrPublicKey, response.toString())
         if (accepted) {
             contactStore.saveContact(
                 SavedContact(request.code, request.username, request.bio, request.nostrPublicKey)
             )
         }
         contactStore.removeIncoming(request.requestId)
-        sendPrivateMessage(request.nostrPublicKey, response.toString())
         updateVersion.value += 1
     }
 
@@ -226,6 +294,7 @@ class NostrRelayService(
 
     suspend fun syncOnce() {
         client.connect()
+        if (!directoryPublished) publishDirectory()
         retryQueuedMessages()
         val events = query(
             Filter(
@@ -241,13 +310,20 @@ class NostrRelayService(
         val contactCode = normalizeCode(contact.code)
         val currentCode = identityRepository.loadOrCreateIdentity().publicCode.replace(" ", "")
         messageStore.markIncomingRead(contactCode).forEach { message ->
-            sendReceipt(contact, currentCode, contactCode, message.id, "read")
+            try {
+                sendReceipt(contact, currentCode, contactCode, message.id, "read")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _status.value = "Read receipt is pending and will retry."
+            }
+            messageStore.recordReadReceiptAttempt(message.id)
         }
         updateVersion.value += 1
     }
 
     fun close() {
-        stop()
+        if (started.get()) stop() else client.disconnect()
         appScope.cancel()
         httpClient.dispatcher.cancelAll()
         httpClient.connectionPool.evictAll()
@@ -271,7 +347,8 @@ class NostrRelayService(
             content
         )
         val event = signer.sign(template)
-        client.send(event, relayUrls)
+        publishAndConfirm(event)
+        directoryPublished = true
     }
 
     private suspend fun findDirectoryEntry(code: String): JSONObject? {
@@ -283,6 +360,7 @@ class NostrRelayService(
             )
         )
         return events
+            .filter { it.verify() }
             .filter { event -> event.tags.any { tag -> tag.size >= 2 && tag[0] == "d" && tag[1] == code } }
             .sortedByDescending { it.createdAt }
             .firstNotNullOfOrNull { event ->
@@ -307,7 +385,12 @@ class NostrRelayService(
             message
         )
         val result = NIP17Factory().createMessageNIP17(template, signer) as NIP17Factory.Result
-        result.wraps.forEach { giftWrap -> client.send(giftWrap, relayUrls) }
+        result.wraps.forEach { giftWrap -> publishAndConfirm(giftWrap) }
+    }
+
+    private suspend fun publishAndConfirm(event: Event) {
+        val accepted = client.sendAndWaitForResponse(event, relayUrls, PUBLISH_ACK_TIMEOUT_SECONDS)
+        if (!accepted) throw IOException("No relay confirmed the event.")
     }
 
     private suspend fun sendReceipt(contact: SavedContact, senderCode: String, recipientCode: String, messageId: String, status: String) {
@@ -322,7 +405,7 @@ class NostrRelayService(
 
     private suspend fun retryQueuedMessages() {
         val contacts = contactStore.contacts().associateBy { normalizeCode(it.code) }
-        messageStore.queuedMessages().forEach { message ->
+        messageStore.retryableMessages().forEach { message ->
             val contact = contacts[message.contactCode] ?: return@forEach
             val currentCode = identityRepository.loadOrCreateIdentity().publicCode.replace(" ", "")
             val payload = JSONObject()
@@ -332,15 +415,38 @@ class NostrRelayService(
                 .put("toCode", message.contactCode)
                 .put("text", message.text)
                 .put("sentAt", message.sentAt)
-            runCatching { sendPrivateMessage(contact.nostrPublicKey, payload.toString()) }
-                .onSuccess { messageStore.updateOutgoingStatus(message.id, "Sent") }
+            val sent = try {
+                sendPrivateMessage(contact.nostrPublicKey, payload.toString())
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            messageStore.recordAttempt(message.id, sent)
+        }
+        val currentCode = identityRepository.loadOrCreateIdentity().publicCode.replace(" ", "")
+        messageStore.readReceiptRetryMessages().forEach { message ->
+            val contact = contacts[message.contactCode] ?: return@forEach
+            try {
+                sendReceipt(contact, currentCode, message.contactCode, message.id, "read")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _status.value = "Read receipt is pending and will retry."
+            }
+            messageStore.recordReadReceiptAttempt(message.id)
         }
         updateVersion.value += 1
     }
 
     private suspend fun receiveGiftWrap(event: Event) {
         if (event.kind != GiftWrapEvent.KIND || contactStore.wasMessageProcessed(event.id)) return
-        runCatching {
+        try {
+            if (!event.verify()) {
+                contactStore.markMessageProcessed(event.id)
+                return
+            }
             val giftWrap = if (event is GiftWrapEvent) event else {
                 GiftWrapEvent(event.id, event.pubKey, event.createdAt, event.tags, event.content, event.sig)
             }
@@ -356,7 +462,9 @@ class NostrRelayService(
             }
             contactStore.markMessageProcessed(event.id)
             updateVersion.value += 1
-        }.onFailure {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             _status.value = "A relay message could not be processed."
         }
     }
@@ -372,6 +480,7 @@ class NostrRelayService(
         } ?: return
         val body = payload.optString("text")
         if (body.isBlank() || body.length > MAX_MESSAGE_LENGTH) return
+        val existing = messageStore.messages(normalizeCode(contact.code)).firstOrNull { it.id == messageId }
         messageStore.save(
             ChatMessage(
                 id = messageId,
@@ -382,8 +491,10 @@ class NostrRelayService(
                 status = "Received"
             )
         )
-        sendReceipt(contact, ownCode, senderCode, messageId, "delivered")
-        NotificationHelper.showIncomingMessage(context, contact.username, body, contact.code)
+        val alreadyRead = messageStore.messages(normalizeCode(contact.code))
+            .firstOrNull { it.id == messageId }?.status == "Read"
+        sendReceipt(contact, ownCode, senderCode, messageId, if (alreadyRead) "read" else "delivered")
+        if (existing == null) NotificationHelper.showIncomingMessage(context, contact.username, body, contact.code)
     }
 
     private fun processMessageReceipt(senderPublicKey: String, payload: JSONObject) {
@@ -447,6 +558,9 @@ class NostrRelayService(
     private fun processContactResponse(eventId: String, senderPublicKey: String, payload: JSONObject) {
         val requestId = payload.optString("requestId")
         if (requestId.isBlank()) return
+        val request = contactStore.outgoingRequests().firstOrNull { it.requestId == requestId } ?: return
+        val responderCode = runCatching { normalizeCode(payload.optString("fromCode")) }.getOrNull() ?: return
+        if (normalizeCode(request.code) != responderCode || request.nostrPublicKey != senderPublicKey) return
         contactStore.finishOutgoing(
             requestId = requestId,
             accepted = payload.optString("status") == "accepted",
@@ -511,6 +625,7 @@ class NostrRelayService(
         const val DIRECTORY_KIND = 30078
         const val MAX_MESSAGE_LENGTH = 4_000
         const val QUERY_TIMEOUT_MS = 15_000L
+        const val PUBLISH_ACK_TIMEOUT_SECONDS = 8L
         val DEFAULT_RELAYS = listOf(
             "wss://relay.damus.io",
             "wss://nos.lol",

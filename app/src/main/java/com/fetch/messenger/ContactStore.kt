@@ -172,6 +172,6 @@ class ContactStore(context: Context) {
         const val KEY_OUTGOING = "outgoing_requests"
         const val KEY_PROCESSED_EVENTS = "processed_events"
         const val KEY_LAST_RESULT = "last_result"
-        const val MAX_PROCESSED_EVENTS = 500
+        const val MAX_PROCESSED_EVENTS = 5_000
     }
 }
