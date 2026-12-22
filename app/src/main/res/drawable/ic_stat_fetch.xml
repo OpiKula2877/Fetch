@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar version of the launcher bubble, cropped to fill the 24dp box. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="60" android:viewportHeight="60">
+    <group android:translateX="-24" android:translateY="-24">
+        <path android:pathData="M40,32 H68 A12,12 0 0 1 80,44 V56 A12,12 0 0 1 68,68 H47 L35,77 V68 A12,12 0 0 1 28,56 V44 A12,12 0 0 1 40,32 Z" android:strokeColor="#FFFFFF" android:strokeWidth="5.2"
+            android:strokeLineJoin="round" android:strokeLineCap="round" />
+        <path android:pathData="M42,50m-3.6,0a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0 M54,50m-3.6,0a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0 M66,50m-3.6,0a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0" android:fillColor="#FFFFFF" />
+    </group>
+</vector>

@@ -1,0 +1,117 @@
+# Fetch: how it's tested
+
+Phases 1 (foundation), 2 (servers), 3 (calls) and 4 (bots and customization) were checked on two Android 15 emulators, `okfetch_test` (port 5554, "Ada") and `okfetch_b` (port 5556, "Bruno"), talking over the real public relays. There was no mock network.
+
+## Automated
+
+| Suite | Where | Count |
+|---|---|---|
+| Unit tests: crypto, protocol (handshake, ratchet, sender keys, gap tracker, server rules and keys), nostr (relay pacing, media upload), design-system contrast (any chosen colour, two-colour bubbles, all tones), bot rules and their wording, intro, settings, calls (ringing, both calling at once, busy, group mesh, rooms, lost connections, quality ladder) | `./gradlew testDebugUnitTest :core:protocol:test :core:nostr:test :core:crypto:test` | 120 |
+| Server engine: several phones, a backup host and lossy, out-of-order relays, all simulated in memory. Covers joining, long history, repair, private rooms, revoking, takeover and handing back, bots (on time, greeting, word filter, roles, never twice after a takeover) | `ServerCoreTest` in `core/data/src/androidTest` (needs a running emulator) | 12 |
+| WebRTC, two real ends in one process: sound and flags arrive and survive a restart, a camera turned on later arrives at 360p, a hidden address never leaves the phone | `RtcEngineTest` in `core/call/src/androidTest` (needs a running emulator) | 3 |
+| Compose UI tests: intro skip, intro finishing on its own, avatar → profile menu → Settings, PIN pad, mixing a colour, every profile frame and effect, every chat background, GIF pictures | `./gradlew :app:connectedDebugAndroidTest` (needs a running emulator) | 11 |
+
+`gradle.properties` sets `android.injected.androidTest.leaveApksInstalledAfterRun=true`. Without it, a connected test run uninstalls the app and deletes the emulator's identity.
+
+## End to end on two emulators (verified 2026-12-21)
+
+- **Onboarding**: intro, name, keys generated, code and password card. Running it again after a wipe also works.
+- **Intro at any size**: recorded on a 1080×2400 phone, a 720×1280 phone, a 1600×2560 tablet and in landscape. The intro fills the screen edge to edge with the system bars hidden, and the skull scales to the shorter side.
+- **Handshake**:
+  - Add by code + password. The password ignores case, spaces and dashes.
+  - The request appears with Accept and Decline.
+  - Both phones show the same 20-character safety code.
+- **DMs**:
+  - Delivery takes about 1 s.
+  - Offline catch-up works: with the receiver force-stopped, messages arrive when it starts again.
+  - Receipts go from Sent to Delivered to Read.
+  - Reactions and quoted replies work both ways.
+  - Editing shows "edited" on both phones. Delete for everyone removes the message on both.
+- **Disappearing messages**: with the timer at 30 s, the message is gone from both phones within 40 s of being read. The system line "X set disappearing messages to 30s" appears on both.
+- **Groups**:
+  - Create a group and add a member. The member gets the group and its messages.
+  - If a sender key arrives before the group state, it is kept and used.
+  - If a sender key is missing, the member asks for it, and the message decrypts within about 0.5 s.
+  - A message missed entirely is re-sent by the gap/resend path after about 30 s, routed to the right group.
+- **Screenshot notice**: a system screenshot (Android 14+ callback) puts "Bruno took a screenshot of this conversation" on the other phone and "You took a screenshot" locally.
+- **Presence**:
+  - Online and last seen update on leaving and returning to the app.
+  - A phone that was killed or wiped expires to offline after 9 minutes without a heartbeat.
+  - A freshly set-up phone shows online right after the handshake.
+- **Notifications**: a message notification appears with Reply and Mark read. An inline reply from the shade reaches the other phone.
+- **App lock**:
+  - Set a PIN. A wrong PIN is rejected and the right one unlocks.
+  - While locked, accessibility services see only the PIN pad.
+  - The app-switcher snapshot is blank while a PIN is set.
+- **Panic PIN**: typing it on the lock screen wipes the database, keys and settings, then restarts at the welcome screen. Checked on disk: the database file is gone and the vault holds only a fresh database key.
+- **Same-name contacts**: when two contacts share a name, both the chat list and the contacts list show a slice of each key (for example `56cf·8993`). This also applies to an incoming request posing as an existing contact.
+- **Relays**: 5 of 6 default relays connect from the emulator. `relay.nostr.band` times out and shows as "unreachable, timed out".
+
+## Servers, end to end on two emulators (verified 2026-12-22)
+
+Ada hosts "The Den" on her phone and Bruno is a member, over the real relays.
+
+- **Upgrade**: installing over the Phase 1 app keeps contacts and chats (database 1 → 2).
+- **Joining**: code, request at the host, approval, and the whole history on the new member's phone within seconds. The request also arrives as a notification when the host's screen is off.
+- **Rooms**: messages both ways, mentions, custom emoji in text and as reactions, stickers, polls and votes, pins, threads, forum posts with replies, photos and voice notes.
+- **Private room**: disappears from a member's list when it is made private, and comes back with the Moderator role.
+- **Revoking**: takes effect within seconds. The old code, with uses left, is refused. A new code and a new approval bring the member back with the full history.
+- **Ban**: a new code is refused until the ban is lifted.
+- **Backup host**: Ada's app was force-stopped. After 6 minutes Bruno's phone took over and accepted messages. When Ada came back, her phone took the server back and had the message sent meanwhile.
+- **Hosting in the background**: with the host's screen off, messages still get their number and reach everybody.
+
+Problems this testing found, now fixed: `relay.damus.io` banned the emulators for sending too fast; `blossom.primal.net` refuses encrypted files (error 415), so no larger photo could be sent, in ordinary chats either; several quick taps on Back could empty the screen; a revoked member could knock again with an old code.
+
+## Calls, end to end on two emulators (verified 2026-12-22)
+
+- **Voice call**: rings within about 1 s and connects a few seconds after Answer. The two emulators reach each other directly.
+- **Video call**: both cameras, the small own picture, shrinking into Android's floating window, and the bar on top of the app.
+- **Screen sharing**: the other phone sees the whole screen, also after leaving the app.
+- **Locked phone**: the screen turns on and shows the call over the lock screen. With the phone in use outside Fetch, a call notification appears instead.
+- **Declined, missed and unanswered** calls end correctly on both sides, with a line in the chat, an entry in the history and a badge.
+- **Group call**: video, answering without a camera, leaving. **Voice room**: the server shows who is inside.
+- **TURN with a hidden address**: checked against a small test server on this PC. All traffic went through it and both phones said so.
+- **Network loss**: with airplane mode on for 9 s, the call showed "reconnecting" and came back within about 3 s. When the other app was killed, the call ended by itself.
+- **Release build**: a video call works after R8.
+
+Problems this testing found, now fixed: turning on the camera crashed (WebRTC retires its objects when asked for them twice), the picture stayed at half size, and a missed call said "Someone" instead of the name.
+
+## Bots and customization, end to end on two emulators (verified 2026-12-22)
+
+- **Message at a chosen time**: with Ada's phone forced into deep sleep, the bot's daily message reached Bruno in the minute it was due. "Try it now" sends it at once.
+- **Word filter**: Bruno's message with a listed word is deleted on both phones and the bot answers under it.
+- **Role by reaction**: reacting to the chosen message gives the role within seconds, and taking the reaction back removes it.
+- **Server look**: two colours, a banner pattern and a background appear in Bruno's rooms right after Ada saves them. Bruno can switch server looks off.
+- **Role colours**: a name shows both of its role's colours.
+- **Profile**: a GIF picture, a banner photo, two colours, a frame and an effect all arrive on the contact's phone.
+- **Appearance**: own accent from the sliders, the Midnight tone, and text at 130 %.
+- **Release build**: a bot, the server look and the profile page work after R8.
+
+Problems this testing found, now fixed: a host that stopped and started again no longer listened to its relays; a bot's answer stood above the deleted message it answered; the Glyph rain background crashed the app; a GIF with one frame counted as moving; the hue slider started on a different colour than the one it mixed.
+
+## Screenshots for the README
+
+`DemoData.kt` in `app/src/androidTest` fills an **empty, throwaway** phone with a made-up server, chats and calls. Normal test runs skip it. It replaces the app's identity, so never run it on a phone that is in use.
+
+1. Start an emulator with `-read-only`, clear the app's data and put the pictures it reads into `/data/local/tmp/demo`. They aren't in the repository.
+2. Fill it, in airplane mode: `adb shell am instrument -w -e demo seed -e class com.fetch.app.DemoData#seed com.fetch.messenger.test/androidx.test.runner.AndroidJUnitRunner`
+3. Keep it alive for up to 15 minutes: the same with `-e demo hold` and `DemoData#hold`. `adb shell setprop debug.fetch.scene <incoming|voice|grid|video|none|stop>` picks the call to show.
+
+Problems this found, now fixed: the name and time were hard to read on a bright video call; a notification from a forum room opened it as a plain chat; a camera without a 360p size sent 480p.
+
+## Not verified yet
+
+- What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.
+- Calls between real mobile networks, and calls or voice rooms with three or more real phones. The mesh of several people is covered only by simulated tests.
+- 1080p and the Auto setting on a real, changing connection. The ladder has unit tests.
+
+- What a voice note sounds like. Notes are recorded, sent and shown, but the emulator's microphone is silent. Taking a photo with the camera.
+- The vibration in the intro on a real phone. Emulators don't vibrate.
+- A server with more than two real phones, or with a long history over the real relays. Both are covered only by the simulated tests.
+- QR scanning, because the emulator has no physical camera.
+- Backup export and restore round trip.
+- Biometric unlock.
+- Economy mode and the 15-minute worker.
+- A real phone, and Android versions below 14 (the screenshot notice needs 14+).
+- A bot's timed message when Android has killed the host's app completely. Deep sleep with the app alive is verified.
+- A greeting by a bot over the real relays. The simulated tests cover it.

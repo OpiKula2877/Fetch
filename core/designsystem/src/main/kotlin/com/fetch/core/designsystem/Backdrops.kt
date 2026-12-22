@@ -1,0 +1,191 @@
+package com.fetch.core.designsystem
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.random.Random
+
+enum class Preset(val key: String, val label: String) {
+    NONE("none", "None"),
+    GRID("grid", "Grid"),
+    DOTS("dots", "Dots"),
+    SCAN("scan", "Scanlines"),
+    RAIN("rain", "Glyph rain"),
+    HAZE("haze", "Haze"),
+    GRAIN("grain", "Grain"),
+    WAVES("waves", "Waves"),
+    STARS("stars", "Stars"),
+}
+
+/** A background that comes as bytes with the server instead of from this phone's storage. */
+const val SHARED_PICTURE = "image"
+
+fun presetOf(value: String?): Preset? =
+    value?.removePrefix("preset:")?.let { k -> Preset.entries.firstOrNull { it.key == k } }
+
+/**
+ * The chat wallpaper. Presets are drawn faintly; a custom photo gets a black scrim
+ * strong enough that light text keeps a 7:1 contrast over its average brightness.
+ */
+@Composable
+fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null) {
+    val c = Fetch.colors
+    val ink = tint ?: Color.White
+    Box(modifier.fillMaxSize().background(c.bg)) {
+        when {
+            value == null -> {}
+            value == SHARED_PICTURE -> if (picture != null) PhotoBackground(picture.contentHashCode()) { loadWithLuminance(picture) }
+            value.startsWith("image:") -> value.removePrefix("image:").substringBefore("?v=").let { path -> PhotoBackground(path) { loadWithLuminance(path) } }
+            else -> when (presetOf(value)) {
+                Preset.GRID -> Canvas(Modifier.fillMaxSize()) { grid(if (tint == null) c.hairline else ink.copy(alpha = 0.09f)) }
+                Preset.DOTS -> Canvas(Modifier.fillMaxSize()) { dots(if (tint == null) c.stroke else ink.copy(alpha = 0.17f)) }
+                Preset.SCAN -> Canvas(Modifier.fillMaxSize()) { scan() }
+                Preset.RAIN -> GlyphRain(ink)
+                Preset.HAZE -> Canvas(Modifier.fillMaxSize()) { haze(tint) }
+                Preset.GRAIN -> Grain(alpha = 0.07f)
+                Preset.WAVES -> Canvas(Modifier.fillMaxSize()) { waves(ink) }
+                Preset.STARS -> Canvas(Modifier.fillMaxSize()) { stars(ink) }
+                else -> {}
+            }
+        }
+    }
+}
+
+private fun DrawScope.grid(color: Color) {
+    val step = 28.dp.toPx()
+    var x = 0f
+    while (x < size.width) { drawLine(color, Offset(x, 0f), Offset(x, size.height), 1f); x += step }
+    var y = 0f
+    while (y < size.height) { drawLine(color, Offset(0f, y), Offset(size.width, y), 1f); y += step }
+}
+
+private fun DrawScope.dots(color: Color) {
+    val step = 18.dp.toPx()
+    val r = 0.9.dp.toPx()
+    var y = step / 2
+    var row = 0
+    while (y < size.height) {
+        var x = if (row % 2 == 0) step / 2 else step
+        while (x < size.width) { drawCircle(color, r, Offset(x, y)); x += step }
+        y += step
+        row++
+    }
+}
+
+private fun DrawScope.scan() {
+    val step = 3.dp.toPx()
+    var y = 0f
+    while (y < size.height) { drawLine(Color.White.copy(alpha = 0.025f), Offset(0f, y), Offset(size.width, y), 1f); y += step }
+    drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)), radius = size.maxDimension * 0.75f))
+}
+
+private fun DrawScope.waves(ink: Color) {
+    val gap = 22.dp.toPx()
+    var base = gap / 2
+    var row = 0
+    while (base < size.height + gap) {
+        val path = androidx.compose.ui.graphics.Path()
+        var x = 0f
+        path.moveTo(0f, base)
+        while (x <= size.width) {
+            // Two slow swells added up never quite repeat, like contour lines on a map.
+            val t = x / size.width
+            path.lineTo(x, base + gap * 0.55f * (kotlin.math.sin(t * 7f + row * 0.35f) + 0.6f * kotlin.math.sin(t * 3f - row * 0.22f)))
+            x += 8f
+        }
+        drawPath(path, ink.copy(alpha = 0.07f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        base += gap
+        row++
+    }
+}
+
+private fun DrawScope.stars(ink: Color) {
+    val r = Random(7)
+    repeat((size.width * size.height / (density * density) / 1400f).toInt().coerceAtMost(600)) {
+        val near = r.nextFloat()
+        drawCircle(ink.copy(alpha = 0.06f + near * near * 0.3f), (0.4f + near * 0.8f) * density, Offset(r.nextFloat() * size.width, r.nextFloat() * size.height))
+    }
+}
+
+private fun DrawScope.haze(tint: Color?) {
+    drawRect(Brush.radialGradient(listOf(tint?.copy(alpha = 0.13f) ?: Color(0x14FFFFFF), Color.Transparent), center = Offset(size.width * 0.15f, size.height * 0.1f), radius = size.maxDimension * 0.7f))
+    drawRect(Brush.radialGradient(listOf(tint?.copy(alpha = 0.08f) ?: Color(0x0F9AA3FF), Color.Transparent), center = Offset(size.width * 0.9f, size.height * 0.75f), radius = size.maxDimension * 0.6f))
+}
+
+@Composable
+private fun GlyphRain(ink: Color) {
+    val type = Fetch.type.meta
+    val columns = remember { List(40) { i -> Random(i).let { r -> List(60) { "01アイウエオカキクケコ#$%".random(r) } } } }
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    Canvas(Modifier.fillMaxSize()) {
+        val colW = 16.dp.toPx()
+        val rowH = 15.dp.toPx()
+        columns.forEachIndexed { i, col ->
+            val x = i * colW
+            if (x > size.width) return@forEachIndexed
+            col.forEachIndexed { j, ch ->
+                val y = j * rowH
+                if (y > size.height) return@forEachIndexed
+                val a = ((Random(i * 131 + j).nextFloat() - 0.55f) * 0.16f).coerceAtLeast(0f)
+                if (a > 0f) drawText(measurer, ch.toString(), Offset(x, y), type.copy(color = ink.copy(alpha = a)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoBackground(key: Any, load: () -> Pair<ImageBitmap, Float>?) {
+    val c = Fetch.colors
+    var image by remember(key) { mutableStateOf<Pair<ImageBitmap, Float>?>(null) }
+    LaunchedEffect(key) {
+        image = withContext(Dispatchers.IO) { load() }
+    }
+    val (bmp, lum) = image ?: return
+    // Black scrim so the lightest text stays readable, with a floor that keeps photos calm.
+    val scrim = maxOf(0.45f, Contrast.scrimFor(c.text, lum, target = 7f))
+    Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
+}
+
+private fun loadWithLuminance(path: String): Pair<ImageBitmap, Float>? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > 1440 || bounds.outHeight / sample > 2560) sample *= 2
+    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })?.withLuminance()
+}.getOrNull()
+
+private fun loadWithLuminance(bytes: ByteArray): Pair<ImageBitmap, Float>? =
+    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.withLuminance() }.getOrNull()
+
+private fun android.graphics.Bitmap.withLuminance(): Pair<ImageBitmap, Float> {
+    val bmp = this
+    // 95th-percentile luminance of a small thumbnail: a few bright spots shouldn't be ignored.
+    val thumb = android.graphics.Bitmap.createScaledBitmap(bmp, 24, 24, true)
+    val lums = FloatArray(24 * 24) { i ->
+        val p = thumb.getPixel(i % 24, i / 24)
+        Contrast.luminance(Color(p))
+    }.sorted()
+    return bmp.asImageBitmap() to lums[(lums.size * 0.95f).toInt().coerceAtMost(lums.size - 1)]
+}

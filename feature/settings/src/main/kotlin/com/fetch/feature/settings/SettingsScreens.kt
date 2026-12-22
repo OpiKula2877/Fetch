@@ -1,0 +1,594 @@
+package com.fetch.feature.settings
+
+import com.fetch.core.model.ProfileLook
+import com.fetch.core.designsystem.ProfilePicture
+import com.fetch.core.model.CallQuality
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fetch.core.designsystem.Avatar
+import com.fetch.core.designsystem.ConfirmDialog
+import com.fetch.core.designsystem.Contrast
+import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.FetchButton
+import com.fetch.core.designsystem.FetchIcons
+import com.fetch.core.designsystem.FetchSheet
+import com.fetch.core.designsystem.FetchSnackbarHost
+import com.fetch.core.designsystem.SwitchRow
+import com.fetch.core.designsystem.FetchTextField
+import com.fetch.core.designsystem.FetchTopBar
+import com.fetch.core.designsystem.ListRow
+import com.fetch.core.designsystem.Panel
+import com.fetch.core.designsystem.Pill
+import com.fetch.core.designsystem.PinDots
+import com.fetch.core.designsystem.PinPad
+import com.fetch.core.designsystem.Time
+import com.fetch.core.model.AppSettings
+import com.fetch.core.model.BubbleStyle
+import com.fetch.core.model.ConnectionMode
+import com.fetch.core.model.Density
+import com.fetch.core.model.IntroLength
+import com.fetch.core.model.RelayState
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class SettingsPage(val title: String) {
+    ROOT("Settings"),
+    PROFILE("My profile"),
+    APPEARANCE("Appearance"),
+    PRIVACY("Privacy"),
+    SECURITY("Security"),
+    NOTIFICATIONS("Notifications"),
+    CALLS("Calls"),
+    NETWORK("Network"),
+    STORAGE("Storage & backup"),
+    INTRO("Intro"),
+    ABOUT("About"),
+}
+
+@Composable
+fun SettingsScreen(
+    page: SettingsPage,
+    onBack: () -> Unit,
+    onOpen: (SettingsPage) -> Unit,
+    onPreviewIntro: () -> Unit,
+    onWiped: () -> Unit,
+    vm: SettingsViewModel = hiltViewModel(),
+) {
+    val c = Fetch.colors
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) { vm.toast.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) { vm.wiped.collect { onWiped() } }
+    Box(Modifier.fillMaxSize().background(c.bg)) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            FetchTopBar(page.title, onBack = onBack)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
+                Spacer(Modifier.height(12.dp))
+                when (page) {
+                    SettingsPage.ROOT -> Root(vm, onOpen)
+                    SettingsPage.PROFILE -> ProfilePage(vm)
+                    SettingsPage.APPEARANCE -> AppearancePage(vm)
+                    SettingsPage.PRIVACY -> PrivacyPage(vm, onSecurity = { onOpen(SettingsPage.SECURITY) })
+                    SettingsPage.SECURITY -> SecurityPage(vm)
+                    SettingsPage.NOTIFICATIONS -> NotificationsPage(vm)
+                    SettingsPage.CALLS -> CallsPage(vm)
+                    SettingsPage.NETWORK -> NetworkPage(vm)
+                    SettingsPage.STORAGE -> StoragePage(vm)
+                    SettingsPage.INTRO -> IntroPage(vm, onPreviewIntro)
+                    SettingsPage.ABOUT -> AboutPage()
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+        }
+        FetchSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+internal fun Group(label: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (label != null) {
+        Text("// $label", style = Fetch.type.meta, color = Fetch.colors.textMuted, modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 8.dp))
+    }
+    Panel(content = content)
+    Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+internal fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    SwitchRow(title, checked, onChange, subtitle = subtitle, enabled = enabled)
+}
+
+@Composable
+internal fun Note(text: String) {
+    Text(text, style = Fetch.type.small, color = Fetch.colors.textMuted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+}
+
+// ─────────────────────────── root ───────────────────────────
+
+@Composable
+private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
+    val me by vm.me.collectAsStateWithLifecycle()
+    val relays by vm.relays.collectAsStateWithLifecycle()
+    val c = Fetch.colors
+    Panel {
+        Row(Modifier.fillMaxWidth().clickable { onOpen(SettingsPage.PROFILE) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            ProfilePicture(me?.profile?.displayName ?: "?", me?.profile?.avatar, motion = me?.profile?.motion, look = me?.profile?.look ?: ProfileLook(), size = 52.dp)
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(me?.profile?.displayName ?: "", style = Fetch.type.title, color = c.text)
+                Text(me?.profile?.about?.ifBlank { null } ?: "Add a line about yourself", style = Fetch.type.small, color = c.textSecondary)
+            }
+            Icon(FetchIcons.ChevronRight, null, tint = c.icon, modifier = Modifier.size(16.dp))
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    val connected = relays.count { it.state == RelayState.CONNECTED }
+    Group {
+        ListRow("Appearance", subtitle = "Colours, text size, bubbles, effects", icon = FetchIcons.Contrast, onClick = { onOpen(SettingsPage.APPEARANCE) })
+        ListRow("Privacy", subtitle = "Receipts, typing, presence, screenshots", icon = FetchIcons.Eye, onClick = { onOpen(SettingsPage.PRIVACY) })
+        ListRow("Security", subtitle = "App lock, panic PIN", icon = FetchIcons.Lock, onClick = { onOpen(SettingsPage.SECURITY) })
+        ListRow("Notifications", icon = FetchIcons.Bell, onClick = { onOpen(SettingsPage.NOTIFICATIONS) })
+    }
+    Group {
+        ListRow("Calls", subtitle = "Video quality, address privacy", icon = FetchIcons.Phone, onClick = { onOpen(SettingsPage.CALLS) })
+        ListRow("Network", subtitle = "Relays and background connection", icon = FetchIcons.Relay, onClick = { onOpen(SettingsPage.NETWORK) }, trailing = {
+            Text("$connected/${relays.size}", style = Fetch.type.meta, color = if (connected > 0) c.text else c.danger)
+        })
+        ListRow("Storage & backup", icon = FetchIcons.Storage, onClick = { onOpen(SettingsPage.STORAGE) })
+        ListRow("Intro", subtitle = "Length and sound", icon = FetchIcons.Play, onClick = { onOpen(SettingsPage.INTRO) })
+        ListRow("About", icon = FetchIcons.Info, onClick = { onOpen(SettingsPage.ABOUT) })
+    }
+}
+
+// ─────────────────────────── privacy ───────────────────────────
+
+@Composable
+private fun PrivacyPage(vm: SettingsViewModel, onSecurity: () -> Unit) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val lock by vm.lockInfo.collectAsStateWithLifecycle()
+    Group("this phone") {
+        ListRow(
+            "App lock & panic PIN",
+            subtitle = if (lock.hasPin) "PIN on" + (if (lock.hasPanic) " · panic PIN set" else "") else "Off",
+            icon = FetchIcons.Lock,
+            onClick = onSecurity,
+        )
+    }
+    Group("what others see") {
+        Toggle("Read receipts", "If off, you won't see theirs either", s.sendReadReceipts, { v -> vm.setPrivacy { it.copy(sendReadReceipts = v) } })
+        Toggle("Typing indicator", null, s.sendTyping, { v -> vm.setPrivacy { it.copy(sendTyping = v) } })
+        Toggle("Online status", null, s.shareOnline, { v -> vm.setPrivacy { it.copy(shareOnline = v) } })
+        Toggle("Last seen", null, s.shareLastSeen, { v -> vm.setPrivacy { it.copy(shareLastSeen = v) } })
+    }
+    Group("screenshots") {
+        Toggle(
+            "Screenshot notices",
+            "When anyone screenshots a chat, everyone in it is told. Android 14+ only.",
+            s.screenshotNotice,
+            { v -> vm.update { it.copy(screenshotNotice = v) } },
+        )
+    }
+    Group("disappearing messages") {
+        Text(
+            "Default timer for new chats",
+            style = Fetch.type.body,
+            color = Fetch.colors.text,
+            modifier = Modifier.padding(start = 16.dp, top = 14.dp),
+        )
+        FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppSettings.DISAPPEARING_OPTIONS.forEach { sec ->
+                Pill(Time.timer(sec), s.defaultDisappearingSeconds == sec, { vm.update { it.copy(defaultDisappearingSeconds = sec) } })
+            }
+        }
+    }
+}
+
+// ─────────────────────────── security ───────────────────────────
+
+private enum class PinFlow { NEW, PANIC }
+
+@Composable
+private fun SecurityPage(vm: SettingsViewModel) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val lock by vm.lockInfo.collectAsStateWithLifecycle()
+    var flow by remember { mutableStateOf<PinFlow?>(null) }
+    var confirmOff by remember { mutableStateOf(false) }
+    Group("app lock") {
+        Toggle("Lock with PIN", "Asked when Fetch opens", lock.hasPin, { on -> if (on) flow = PinFlow.NEW else confirmOff = true })
+        if (lock.hasPin) {
+            Toggle("Unlock with biometrics", "Fingerprint or face, PIN as fallback", s.appLockBiometric, { v -> vm.update { it.copy(appLockBiometric = v) } })
+            ListRow("Change PIN", icon = FetchIcons.Key, onClick = { flow = PinFlow.NEW })
+            Text("Lock after leaving the app", style = Fetch.type.body, color = Fetch.colors.text, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0L to "Now", 60L to "1 min", 300L to "5 min", 1800L to "30 min").forEach { (sec, label) ->
+                    Pill(label, s.appLockDelaySeconds == sec, { vm.update { it.copy(appLockDelaySeconds = sec) } })
+                }
+            }
+        }
+    }
+    if (lock.hasPin) {
+        Group("panic pin") {
+            ListRow(
+                if (lock.hasPanic) "Panic PIN is set" else "Set a panic PIN",
+                subtitle = "Typed on the lock screen, it erases keys, contacts and messages, then Fetch opens as if newly installed.",
+                icon = FetchIcons.Trash,
+                onClick = { flow = PinFlow.PANIC },
+            )
+            if (lock.hasPanic) ListRow("Remove panic PIN", destructive = true, onClick = { vm.clearPanicPin() })
+        }
+        Note("The panic PIN has as many digits as your PIN, so nobody watching can tell them apart.")
+    }
+    flow?.let { f ->
+        PinSetupSheet(
+            title = if (f == PinFlow.NEW) "Choose a PIN" else "Choose a panic PIN",
+            fixedLength = if (f == PinFlow.PANIC) lock.pinLength else null,
+            onDone = { pin -> if (f == PinFlow.NEW) vm.setPin(pin) { if (it) flow = null } else vm.setPanicPin(pin) { if (it) flow = null } },
+            onDismiss = { flow = null },
+        )
+    }
+    if (confirmOff) {
+        ConfirmDialog("Turn off app lock?", "The panic PIN goes too.", "Turn off", { vm.clearPin() }, { confirmOff = false })
+    }
+}
+
+@Composable
+private fun PinSetupSheet(title: String, fixedLength: Int?, onDone: (String) -> Unit, onDismiss: () -> Unit) {
+    val c = Fetch.colors
+    var first by remember { mutableStateOf<String?>(null) }
+    var entered by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(0) }
+    var message by remember { mutableStateOf(if (fixedLength != null) "$fixedLength digits" else "4 to 8 digits") }
+    fun submit() {
+        val f = first
+        if (f == null) {
+            first = entered; entered = ""; message = "Type it again"
+        } else if (f == entered) {
+            onDone(entered)
+        } else {
+            first = null; entered = ""; error++; message = "Didn't match. Start over."
+        }
+    }
+    FetchSheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (first == null) title else "Confirm", style = Fetch.type.title, color = c.text)
+            Spacer(Modifier.height(16.dp))
+            PinDots(length = fixedLength ?: maxOf(4, entered.length), filled = entered.length, errorKey = error)
+            Spacer(Modifier.height(10.dp))
+            Text(message, style = Fetch.type.small, color = if (error > 0 && first == null) c.danger else c.textSecondary)
+            Spacer(Modifier.height(12.dp))
+            PinPad(
+                onDigit = { d ->
+                    val max = fixedLength ?: 8
+                    if (entered.length < max) entered += d
+                    if (fixedLength != null && entered.length == fixedLength) submit()
+                },
+                onDelete = { entered = entered.dropLast(1) },
+            )
+            if (fixedLength == null) {
+                Spacer(Modifier.height(8.dp))
+                FetchButton("Continue", ::submit, Modifier.fillMaxWidth(), enabled = entered.length >= 4)
+            }
+        }
+    }
+}
+
+// ─────────────────────────── notifications ───────────────────────────
+
+@Composable
+private fun NotificationsPage(vm: SettingsViewModel) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    Group {
+        Toggle("Message notifications", null, s.notificationsEnabled, { v -> vm.update { it.copy(notificationsEnabled = v) } })
+        Toggle("Show message text", "Off: only \"New message\" appears on the lock screen", s.notificationPreview, { v -> vm.update { it.copy(notificationPreview = v) } }, enabled = s.notificationsEnabled)
+    }
+    Group {
+        ListRow("Sounds and channels", subtitle = "Android notification settings", icon = FetchIcons.Sliders, onClick = {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        })
+    }
+}
+
+// ─────────────────────────── network ───────────────────────────
+
+@Composable
+private fun NetworkPage(vm: SettingsViewModel) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val relays by vm.relays.collectAsStateWithLifecycle()
+    val c = Fetch.colors
+    var adding by remember { mutableStateOf("") }
+    var blossom by rememberSaveable(s.blossomServer) { mutableStateOf(s.blossomServer) }
+    Group("background connection") {
+        ListRow("Always on", subtitle = "Messages arrive instantly. A small notification stays visible.", onClick = {
+            vm.update { it.copy(connectionMode = ConnectionMode.ALWAYS_ON) }
+        }, trailing = { Radio(s.connectionMode == ConnectionMode.ALWAYS_ON) })
+        ListRow("Economy", subtitle = "Checks about every 15 minutes. Less battery, slower delivery.", onClick = {
+            vm.update { it.copy(connectionMode = ConnectionMode.ECONOMY) }
+        }, trailing = { Radio(s.connectionMode == ConnectionMode.ECONOMY) })
+    }
+    Group("relays · ${relays.count { it.state == RelayState.CONNECTED }}/${s.relays.size} connected") {
+        s.relays.forEach { url ->
+            val st = relays.firstOrNull { it.url == url }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val (color, label) = when (st?.state) {
+                    RelayState.CONNECTED -> c.text to (st.latencyMs?.let { "${it}ms" } ?: "up")
+                    RelayState.CONNECTING -> c.textMuted to "connecting"
+                    RelayState.FAILED -> c.danger to "failed"
+                    else -> c.textMuted to "down"
+                }
+                Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(url.removePrefix("wss://"), style = Fetch.type.mono, color = c.text)
+                    Text(if (st?.state == RelayState.CONNECTED) label else st?.lastError?.let(::friendlyRelayError) ?: label, style = Fetch.type.meta, color = c.textMuted)
+                }
+                com.fetch.core.designsystem.IconBtn(FetchIcons.Close, "Remove $url", { vm.removeRelay(url) }, size = 34.dp, iconSize = 14.dp)
+            }
+        }
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FetchTextField(adding, { adding = it.trim() }, placeholder = "wss://relay.example", mono = true, modifier = Modifier.weight(1f), onDone = {
+                if (adding.isNotBlank()) { vm.addRelay(adding); adding = "" }
+            })
+            Spacer(Modifier.width(8.dp))
+            FetchButton("Add", { vm.addRelay(adding); adding = "" }, enabled = adding.isNotBlank(), secondary = true)
+        }
+        ListRow("Reset to defaults", icon = FetchIcons.Refresh, onClick = vm::resetRelays)
+    }
+    Note("Relays only pass sealed envelopes along. They can't read them, can't tell who sent them, and see a fresh throwaway key on every message.")
+    Spacer(Modifier.height(12.dp))
+    Group("media server") {
+        Column(Modifier.padding(12.dp)) {
+            FetchTextField(blossom, { blossom = it.trim() }, label = "Blossom server", mono = true)
+            Spacer(Modifier.height(8.dp))
+            FetchButton("Save", { vm.update { it.copy(blossomServer = blossom.trimEnd('/')) } }, enabled = blossom != s.blossomServer && blossom.startsWith("https://"), secondary = true)
+        }
+    }
+    Note("Photos and long voice notes are encrypted on this phone before upload; the server stores ciphertext it can't open.")
+}
+
+// ─────────────────────────── calls ───────────────────────────
+
+@Composable
+private fun CallsPage(vm: SettingsViewModel) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val savedPassword by vm.turnPassword.collectAsStateWithLifecycle()
+    var url by rememberSaveable(s.turnUrl) { mutableStateOf(s.turnUrl) }
+    var user by rememberSaveable(s.turnUser) { mutableStateOf(s.turnUser) }
+    var password by remember(savedPassword) { mutableStateOf(savedPassword) }
+    var stun by rememberSaveable(s.stunServers) { mutableStateOf(s.stunServers.joinToString("\n")) }
+    Group("video quality") {
+        CallQuality.entries.forEach { q ->
+            ListRow(
+                q.label,
+                subtitle = when (q) {
+                    CallQuality.AUTO -> "Follows your connection, up to 1080p"
+                    CallQuality.LOW -> "Least data, about 0.3 GB an hour"
+                    CallQuality.MEDIUM -> "About 1 GB an hour"
+                    CallQuality.HIGH -> "Sharpest, about 1.9 GB an hour"
+                },
+                onClick = { vm.update { it.copy(callQuality = q) } }, trailing = { Radio(s.callQuality == q) },
+            )
+        }
+    }
+    Note("This is what you send, camera and screen. With more people in a call everyone gets a smaller picture, because your phone sends one to each of them.")
+    Spacer(Modifier.height(12.dp))
+    Group("your address") {
+        Toggle(
+            "Hide my IP address", if (s.turnUrl.isBlank()) "Needs a TURN server, set up below" else "Calls go only through your TURN server",
+            s.hideAddress, { on -> vm.update { it.copy(hideAddress = on) } }, enabled = s.hideAddress || s.turnUrl.isNotBlank(),
+        )
+    }
+    Note("Calls go straight from phone to phone, so whoever you talk to can see your IP address, much like a website can. It is never sent before both of you are in the call.")
+    Spacer(Modifier.height(12.dp))
+    Group("turn server") {
+        Column(Modifier.padding(12.dp)) {
+            FetchTextField(url, { url = it.trim() }, label = "Address", placeholder = "turn:turn.example.org:3478", mono = true)
+            Spacer(Modifier.height(8.dp))
+            FetchTextField(user, { user = it }, label = "User name", mono = true)
+            Spacer(Modifier.height(8.dp))
+            FetchTextField(password, { password = it }, label = "Password", password = true, mono = true)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FetchButton("Save", { vm.saveTurn(url, user, password) }, enabled = url.isNotBlank() && (url != s.turnUrl || user != s.turnUser || password != savedPassword), secondary = true)
+                if (s.turnUrl.isNotBlank()) FetchButton("Remove", { vm.saveTurn("", "", "") }, secondary = true)
+            }
+        }
+    }
+    Note("Some mobile networks don't let two phones reach each other. A TURN server passes the encrypted sound and picture along and can't open it. You can run your own, or use one you trust.")
+    Spacer(Modifier.height(12.dp))
+    Group("stun servers") {
+        Column(Modifier.padding(12.dp)) {
+            FetchTextField(stun, { stun = it }, label = "One per line", mono = true, singleLine = false)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FetchButton("Save", { vm.saveStun(stun) }, enabled = stun != s.stunServers.joinToString("\n"), secondary = true)
+                if (s.stunServers != AppSettings.DEFAULT_STUN) FetchButton("Reset", { vm.saveStun(AppSettings.DEFAULT_STUN.joinToString("\n")) }, secondary = true)
+            }
+        }
+    }
+    Note("They only tell your phone its own public address. They don't learn who you call.")
+}
+
+@Composable
+private fun Radio(on: Boolean) {
+    val c = Fetch.colors
+    Box(Modifier.size(18.dp).clip(CircleShape).border(1.5.dp, if (on) c.text else c.strokeStrong, CircleShape), contentAlignment = Alignment.Center) {
+        if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(c.text))
+    }
+}
+
+// ─────────────────────────── storage ───────────────────────────
+
+@Composable
+private fun StoragePage(vm: SettingsViewModel) {
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    var password by remember { mutableStateOf<String?>(null) }
+    var askPassword by remember { mutableStateOf(false) }
+    var confirmWipe by remember { mutableStateOf(false) }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val pw = password
+        if (uri != null && pw != null) vm.exportBackup(uri, pw)
+        password = null
+    }
+    Group("backup") {
+        ListRow(
+            "Export encrypted backup",
+            subtitle = "Keys, contacts and all messages in one file, locked with a password you choose",
+            icon = FetchIcons.Upload,
+            onClick = { askPassword = true },
+            trailing = if (busy) ({ Text("working…", style = Fetch.type.meta, color = Fetch.colors.textMuted) }) else null,
+        )
+    }
+    Note("Restore it on a new phone from the first screen: Restore from backup. Without the password the file is useless, to anyone.")
+    Spacer(Modifier.height(12.dp))
+    Group("danger zone") {
+        ListRow("Delete everything", subtitle = "Keys, contacts, messages and settings on this phone", icon = FetchIcons.Trash, destructive = true, onClick = { confirmWipe = true })
+    }
+    if (askPassword) {
+        var a by remember { mutableStateOf("") }
+        var b by remember { mutableStateOf("") }
+        FetchSheet(onDismiss = { askPassword = false }) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Backup password", style = Fetch.type.title, color = Fetch.colors.text)
+                Spacer(Modifier.height(4.dp))
+                Text("At least 8 characters. It can't be recovered.", style = Fetch.type.small, color = Fetch.colors.textSecondary)
+                Spacer(Modifier.height(12.dp))
+                FetchTextField(a, { a = it }, password = true, placeholder = "Password")
+                Spacer(Modifier.height(8.dp))
+                FetchTextField(b, { b = it }, password = true, placeholder = "Repeat", error = if (b.isNotEmpty() && a != b) "Doesn't match" else null)
+                Spacer(Modifier.height(12.dp))
+                FetchButton("Choose where to save", {
+                    password = a
+                    askPassword = false
+                    create.launch("fetch-${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}.fetchbackup")
+                }, Modifier.fillMaxWidth(), enabled = a.length >= 8 && a == b)
+            }
+        }
+    }
+    if (confirmWipe) {
+        ConfirmDialog(
+            "Delete everything?",
+            "This can't be undone. Without a backup, your identity and every conversation are gone for good.",
+            "Delete",
+            vm::wipeEverything,
+            { confirmWipe = false },
+            destructive = true,
+        )
+    }
+}
+
+// ─────────────────────────── intro ───────────────────────────
+
+@Composable
+private fun IntroPage(vm: SettingsViewModel, onPreview: () -> Unit) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    Group("on launch") {
+        listOf(IntroLength.FULL to "Full · about 4 s", IntroLength.SHORT to "Short · about 1.5 s", IntroLength.OFF to "Off").forEach { (len, label) ->
+            ListRow(label, onClick = { vm.update { it.copy(introLength = len) } }, trailing = { Radio(s.introLength == len) })
+        }
+    }
+    Group {
+        Toggle("Sound", "Only when the phone isn't on silent", s.introSound, { v -> vm.update { it.copy(introSound = v) } })
+        Toggle("Vibration", "A buzz each time the skull laughs", s.introVibration, { v -> vm.update { it.copy(introVibration = v) } })
+        ListRow("Play it now", icon = FetchIcons.Play, onClick = onPreview)
+    }
+    Note("With Android animations turned off in accessibility settings, the intro never plays.")
+}
+
+// ─────────────────────────── about ───────────────────────────
+
+@Composable
+private fun AboutPage() {
+    val c = Fetch.colors
+    val context = LocalContext.current
+    val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "dev" }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(16.dp))
+        Text("FETCH", style = Fetch.type.wordmark.copy(fontSize = Fetch.type.title.fontSize), color = c.text)
+        Text("v$version", style = Fetch.type.meta, color = c.textMuted)
+        Spacer(Modifier.height(20.dp))
+    }
+    Group("how it works") {
+        Spec("identity", "Ed25519 + X25519 + secp256k1, generated on this phone")
+        Spec("handshake", "X3DH-style, code + Argon2id password proof")
+        Spec("messages", "Double Ratchet, XChaCha20-Poly1305")
+        Spec("groups", "Signed sender keys, peer to peer")
+        Spec("transport", "Nostr relays, sealed sender, padded")
+        Spec("storage", "SQLCipher, key in Android Keystore")
+    }
+    Group("open source inside") {
+        Spec("Geist, Geist Mono", "SIL Open Font License")
+        Spec("Bouncy Castle", "MIT-style licence")
+        Spec("ZXing", "Apache 2.0")
+        Spec("SQLCipher", "BSD-style licence")
+        Spec("OkHttp, AndroidX", "Apache 2.0")
+    }
+}
+
+@Composable
+private fun Spec(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label, style = Fetch.type.meta, color = Fetch.colors.textMuted, modifier = Modifier.width(96.dp).padding(top = 1.dp))
+        Text(value, style = Fetch.type.small, color = Fetch.colors.textSecondary)
+    }
+}
+
+/** Socket errors as a person would say them. */
+internal fun friendlyRelayError(raw: String): String {
+    val e = raw.lowercase()
+    return when {
+        "rate" in e && "limit" in e -> "rate limited, backing off"
+        "timeout" in e || "timed out" in e || "after " in e && "ms" in e -> "unreachable, timed out"
+        "failed to connect" in e || "unreachable" in e -> "unreachable"
+        "unknownhost" in e || "unable to resolve" in e -> "address not found"
+        Regex("\\b5\\d\\d\\b").containsMatchIn(e) -> "relay is down (server error)"
+        Regex("\\b4\\d\\d\\b").containsMatchIn(e) -> "relay refused the connection"
+        "reset" in e || "closed" in e || "eof" in e -> "connection dropped, retrying"
+        "certificate" in e || "ssl" in e || "tls" in e -> "secure connection failed"
+        else -> "can't connect"
+    }
+}

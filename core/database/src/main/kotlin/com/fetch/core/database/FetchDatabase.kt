@@ -1,0 +1,76 @@
+package com.fetch.core.database
+
+import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import javax.inject.Singleton
+
+@Database(
+    entities = [
+        ContactEntity::class, SessionEntity::class, ConversationEntity::class, MessageEntity::class,
+        ReactionEntity::class, OutboxEntity::class, SequenceEntity::class, SenderChainEntity::class,
+        GroupMemberEntity::class, ProcessedEventEntity::class, PendingFrameEntity::class,
+        ServerEntity::class, ServerKeyEntity::class, ServerLogEntity::class, ServerAssetEntity::class,
+        InviteCodeEntity::class, PollVoteEntity::class, CallEntity::class,
+    ],
+    version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    exportSchema = true,
+)
+abstract class FetchDatabase : RoomDatabase() {
+    abstract fun contacts(): ContactDao
+    abstract fun sessions(): SessionDao
+    abstract fun conversations(): ConversationDao
+    abstract fun messages(): MessageDao
+    abstract fun reactions(): ReactionDao
+    abstract fun outbox(): OutboxDao
+    abstract fun sequences(): SequenceDao
+    abstract fun groups(): GroupDao
+    abstract fun events(): EventDao
+    abstract fun servers(): ServerDao
+    abstract fun calls(): CallDao
+
+    companion object {
+        const val NAME = "fetch.db"
+    }
+}
+
+/** Supplies the SQLCipher passphrase; implemented with Android Keystore in :core:data. */
+fun interface DatabaseKeyProvider {
+    fun databaseKey(): ByteArray
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object DatabaseModule {
+    @Provides
+    @Singleton
+    fun database(@ApplicationContext context: Context, keys: DatabaseKeyProvider): FetchDatabase {
+        System.loadLibrary("sqlcipher")
+        return Room.databaseBuilder(context, FetchDatabase::class.java, FetchDatabase.NAME)
+            .openHelperFactory(SupportOpenHelperFactory(keys.databaseKey()))
+            // Upgrades must migrate: a messenger may never drop somebody's history.
+            .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+            .build()
+    }
+
+    @Provides fun contacts(db: FetchDatabase) = db.contacts()
+    @Provides fun sessions(db: FetchDatabase) = db.sessions()
+    @Provides fun conversations(db: FetchDatabase) = db.conversations()
+    @Provides fun messages(db: FetchDatabase) = db.messages()
+    @Provides fun reactions(db: FetchDatabase) = db.reactions()
+    @Provides fun outbox(db: FetchDatabase) = db.outbox()
+    @Provides fun sequences(db: FetchDatabase) = db.sequences()
+    @Provides fun groups(db: FetchDatabase) = db.groups()
+    @Provides fun events(db: FetchDatabase) = db.events()
+    @Provides fun servers(db: FetchDatabase) = db.servers()
+    @Provides fun calls(db: FetchDatabase) = db.calls()
+}

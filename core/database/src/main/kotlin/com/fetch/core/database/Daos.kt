@@ -1,0 +1,495 @@
+package com.fetch.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ContactDao {
+    @Query("SELECT * FROM contacts WHERE state != 'ARCHIVED' ORDER BY displayName COLLATE NOCASE")
+    fun observeAll(): Flow<List<ContactEntity>>
+
+    @Query("SELECT * FROM contacts WHERE id = :id")
+    fun observe(id: String): Flow<ContactEntity?>
+
+    @Query("SELECT * FROM contacts WHERE id = :id")
+    suspend fun get(id: String): ContactEntity?
+
+    @Query("SELECT * FROM contacts WHERE state = 'ACCEPTED'")
+    suspend fun accepted(): List<ContactEntity>
+
+    @Upsert
+    suspend fun upsert(contact: ContactEntity)
+
+    @Query("UPDATE contacts SET presence = :presence, lastSeen = :lastSeen WHERE id = :id")
+    suspend fun setPresence(id: String, presence: String, lastSeen: Long?)
+
+    /** Anyone whose "online" heartbeat went quiet (app killed, phone off) drops to offline, last seen at the heartbeat. */
+    @Query("UPDATE contacts SET presence = 'OFFLINE' WHERE presence != 'OFFLINE' AND (lastSeen IS NULL OR lastSeen < :cutoff)")
+    suspend fun expirePresence(cutoff: Long)
+
+    @Query("UPDATE contacts SET verified = :verified WHERE id = :id")
+    suspend fun setVerified(id: String, verified: Boolean)
+
+    @Query("UPDATE contacts SET banner = :data WHERE id = :id")
+    suspend fun setBanner(id: String, data: ByteArray?)
+
+    @Query("UPDATE contacts SET motion = :data WHERE id = :id")
+    suspend fun setMotion(id: String, data: ByteArray?)
+
+    @Query("UPDATE contacts SET state = :state WHERE id = :id")
+    suspend fun setState(id: String, state: String)
+
+    @Query("DELETE FROM contacts WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+@Dao
+interface SessionDao {
+    @Query("SELECT * FROM sessions WHERE contactId = :contactId")
+    suspend fun get(contactId: String): SessionEntity?
+
+    @Upsert
+    suspend fun upsert(session: SessionEntity)
+
+    @Query("DELETE FROM sessions WHERE contactId = :contactId")
+    suspend fun delete(contactId: String)
+}
+
+data class ConversationRow(
+    val id: String,
+    val type: String,
+    val title: String,
+    val avatar: ByteArray?,
+    val peerId: String?,
+    val muted: Boolean,
+    val pinned: Boolean,
+    val disappearingSeconds: Long,
+    val lastMessageAt: Long,
+    val lastBody: String?,
+    val lastKind: String?,
+    val lastMine: Boolean?,
+    val lastDeleted: Boolean?,
+    val lastSystem: String?,
+    val unread: Int,
+    val peerPresence: String?,
+    val peerAvatar: ByteArray?,
+)
+
+@Dao
+interface ConversationDao {
+    @Query(
+        """
+        SELECT c.id, c.type, c.title, c.avatar, c.peerId, c.muted, c.pinned, c.disappearingSeconds, c.lastMessageAt,
+            m.body AS lastBody, m.kind AS lastKind, m.mine AS lastMine, m.deleted AS lastDeleted, m.system AS lastSystem,
+            (SELECT COUNT(*) FROM messages u WHERE u.conversationId = c.id AND u.mine = 0 AND u.readAt IS NULL AND u.kind != 'SYSTEM') AS unread,
+            p.presence AS peerPresence, p.avatar AS peerAvatar
+        FROM conversations c
+        LEFT JOIN messages m ON m.id = (
+            SELECT id FROM messages WHERE conversationId = c.id AND threadRootId IS NULL ORDER BY createdAt DESC LIMIT 1
+        )
+        LEFT JOIN contacts p ON p.id = c.peerId
+        WHERE c.archived = 0 AND c.type != 'ROOM'
+        ORDER BY c.pinned DESC, c.lastMessageAt DESC
+        """,
+    )
+    fun observeList(): Flow<List<ConversationRow>>
+
+    @Query("SELECT * FROM conversations WHERE id = :id")
+    fun observe(id: String): Flow<ConversationEntity?>
+
+    @Query("SELECT * FROM conversations WHERE id = :id")
+    suspend fun get(id: String): ConversationEntity?
+
+    @Query("SELECT * FROM conversations WHERE serverId = :serverId")
+    suspend fun ofServer(serverId: String): List<ConversationEntity>
+
+    /** Unread count and last activity of every room, for the server list and the room list. */
+    @Query(
+        """
+        SELECT c.id, c.serverId, c.muted, c.lastMessageAt,
+            (SELECT COUNT(*) FROM messages u WHERE u.conversationId = c.id AND u.mine = 0 AND u.readAt IS NULL AND u.kind != 'SYSTEM') AS unread
+        FROM conversations c WHERE c.type = 'ROOM'
+        """,
+    )
+    fun observeRooms(): Flow<List<RoomRow>>
+
+    @Query("UPDATE conversations SET left = 1 WHERE serverId = :serverId")
+    suspend fun closeServer(serverId: String)
+
+    @Query("SELECT * FROM conversations WHERE type = 'GROUP' AND left = 0")
+    suspend fun groups(): List<ConversationEntity>
+
+    @Upsert
+    suspend fun upsert(conversation: ConversationEntity)
+
+    @Query("UPDATE conversations SET lastMessageAt = MAX(lastMessageAt, :at) WHERE id = :id")
+    suspend fun touch(id: String, at: Long)
+
+    @Query("UPDATE conversations SET disappearingSeconds = :seconds WHERE id = :id")
+    suspend fun setDisappearing(id: String, seconds: Long)
+
+    @Query("UPDATE conversations SET muted = :muted WHERE id = :id")
+    suspend fun setMuted(id: String, muted: Boolean)
+
+    @Query("UPDATE conversations SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: String, pinned: Boolean)
+
+    @Query("UPDATE conversations SET background = :background WHERE id = :id")
+    suspend fun setBackground(id: String, background: String?)
+
+    @Query("UPDATE conversations SET draft = :draft WHERE id = :id")
+    suspend fun setDraft(id: String, draft: String?)
+
+    @Query("DELETE FROM conversations WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND threadRootId IS NULL ORDER BY createdAt DESC LIMIT :limit")
+    fun observeTimeline(conversationId: String, limit: Int): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE threadRootId = :rootId ORDER BY createdAt DESC")
+    fun observeThread(rootId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT threadRootId AS rootId, COUNT(*) AS count FROM messages WHERE conversationId = :conversationId AND threadRootId IS NOT NULL GROUP BY threadRootId")
+    fun observeThreadCounts(conversationId: String): Flow<List<ThreadCount>>
+
+    @Query("SELECT * FROM messages WHERE id = :id")
+    suspend fun get(id: String): MessageEntity?
+
+    @Query("SELECT * FROM messages WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<String>): List<MessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(message: MessageEntity): Long
+
+    @Upsert
+    suspend fun upsert(message: MessageEntity)
+
+    @Query("UPDATE messages SET state = :state WHERE id = :id AND mine = 1")
+    suspend fun setState(id: String, state: String)
+
+    /** Only moves state forward (SENT -> DELIVERED -> READ). */
+    @Query("UPDATE messages SET state = :state WHERE id IN (:ids) AND mine = 1 AND state IN (:from)")
+    suspend fun advanceState(ids: List<String>, state: String, from: List<String>)
+
+    @Query("UPDATE messages SET body = :body, editedAt = :at WHERE id = :id AND senderId = :senderId AND deleted = 0")
+    suspend fun edit(id: String, senderId: String, body: String, at: Long): Int
+
+    @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL WHERE id = :id AND senderId = :senderId")
+    suspend fun markDeleted(id: String, senderId: String): Int
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND mine = 0 AND readAt IS NULL")
+    suspend fun unread(conversationId: String): List<MessageEntity>
+
+    @Query("UPDATE messages SET readAt = :at, expiresAt = CASE WHEN expiresIn > 0 THEN :at + expiresIn * 1000 ELSE expiresAt END WHERE id IN (:ids)")
+    suspend fun markRead(ids: List<String>, at: Long)
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND mine = 1 AND seq BETWEEN :from AND :to ORDER BY seq")
+    suspend fun mineInRange(conversationId: String, from: Long, to: Long): List<MessageEntity>
+
+    @Query("SELECT id FROM messages WHERE conversationId = :conversationId AND mine = 1 AND state = 'SENDING' ORDER BY createdAt")
+    suspend fun sendingIds(conversationId: String): List<String>
+
+    @Query("SELECT id FROM messages WHERE expiresAt IS NOT NULL AND expiresAt <= :now")
+    suspend fun expired(now: Long): List<String>
+
+    @Query("SELECT MIN(expiresAt) FROM messages WHERE expiresAt IS NOT NULL")
+    suspend fun nextExpiry(): Long?
+
+    @Query("DELETE FROM messages WHERE id IN (:ids)")
+    suspend fun deleteAll(ids: List<String>)
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun clear(conversationId: String)
+
+    @Query("SELECT * FROM messages WHERE id = :id")
+    fun observe(id: String): Flow<MessageEntity?>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND pinnedAt IS NOT NULL AND deleted = 0 ORDER BY pinnedAt DESC")
+    fun observePinned(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT threadRootId AS rootId, COUNT(*) AS count, MAX(createdAt) AS lastAt FROM messages WHERE conversationId = :conversationId AND threadRootId IS NOT NULL AND deleted = 0 GROUP BY threadRootId")
+    fun observeThreadActivity(conversationId: String): Flow<List<ThreadActivity>>
+
+    @Query("UPDATE messages SET pinnedAt = :at WHERE id = :id")
+    suspend fun setPinned(id: String, at: Long?)
+
+    @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL, extraJson = NULL, pinnedAt = NULL WHERE id = :id")
+    suspend fun erase(id: String)
+
+    /** The host accepted our message: it now has its place in the room. */
+    @Query("UPDATE messages SET seq = :seq, createdAt = :at, state = 'DELIVERED' WHERE id = :id")
+    suspend fun placed(id: String, seq: Long, at: Long)
+
+    @Query("SELECT * FROM messages WHERE body LIKE '%' || :q || '%' AND deleted = 0 AND kind = 'TEXT' ORDER BY createdAt DESC LIMIT 50")
+    suspend fun search(q: String): List<MessageEntity>
+}
+
+data class ThreadCount(val rootId: String, val count: Int)
+
+data class ThreadActivity(val rootId: String, val count: Int, val lastAt: Long)
+
+data class RoomRow(val id: String, val serverId: String?, val muted: Boolean, val lastMessageAt: Long, val unread: Int)
+
+@Dao
+interface ReactionDao {
+    @Query("SELECT r.* FROM reactions r JOIN messages m ON m.id = r.messageId WHERE m.conversationId = :conversationId")
+    fun observeForConversation(conversationId: String): Flow<List<ReactionEntity>>
+
+    @Upsert
+    suspend fun upsert(reaction: ReactionEntity)
+
+    @Query("DELETE FROM reactions WHERE messageId = :messageId AND senderId = :senderId AND emoji = :emoji")
+    suspend fun delete(messageId: String, senderId: String, emoji: String)
+
+    @Query("SELECT COUNT(*) FROM reactions WHERE messageId = :messageId AND senderId = :senderId AND emoji = :emoji")
+    suspend fun count(messageId: String, senderId: String, emoji: String): Int
+
+    @Query("DELETE FROM reactions WHERE messageId IN (:ids)")
+    suspend fun deleteFor(ids: List<String>)
+}
+
+@Dao
+interface ServerDao {
+    @Query("SELECT * FROM servers ORDER BY position, joinedAt")
+    fun observeAll(): Flow<List<ServerEntity>>
+
+    @Query("SELECT * FROM servers WHERE id = :id")
+    fun observe(id: String): Flow<ServerEntity?>
+
+    @Query("SELECT * FROM servers")
+    suspend fun all(): List<ServerEntity>
+
+    @Query("SELECT * FROM servers WHERE id = :id")
+    suspend fun get(id: String): ServerEntity?
+
+    @Upsert
+    suspend fun upsert(server: ServerEntity)
+
+    @Query("UPDATE servers SET lastBeat = :at, activeHost = :host, term = :term WHERE id = :id")
+    suspend fun beat(id: String, at: Long, host: String, term: Long)
+
+    @Query("UPDATE servers SET syncedAt = :at WHERE id = :id")
+    suspend fun synced(id: String, at: Long)
+
+    @Query("UPDATE servers SET notify = :notify WHERE id = :id")
+    suspend fun setNotify(id: String, notify: String)
+
+    @Query("DELETE FROM servers WHERE id = :id")
+    suspend fun delete(id: String)
+
+    // Keys
+
+    @Upsert
+    suspend fun putKeys(keys: List<ServerKeyEntity>)
+
+    @Query("SELECT * FROM server_keys WHERE serverId = :serverId")
+    suspend fun keys(serverId: String): List<ServerKeyEntity>
+
+    @Query("DELETE FROM server_keys WHERE serverId = :serverId AND epoch < :epoch")
+    suspend fun dropKeysBefore(serverId: String, epoch: Long)
+
+    @Query("DELETE FROM server_keys WHERE serverId = :serverId")
+    suspend fun dropKeys(serverId: String)
+
+    // Log
+
+    @Upsert
+    suspend fun putLog(entry: ServerLogEntity)
+
+    @Query("SELECT * FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND seq = :seq")
+    suspend fun logAt(serverId: String, roomId: String, seq: Long): ServerLogEntity?
+
+    @Query("SELECT * FROM server_log WHERE serverId = :serverId AND opId = :opId LIMIT 1")
+    suspend fun logByOp(serverId: String, opId: String): ServerLogEntity?
+
+    @Query("SELECT * FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND seq BETWEEN :from AND :to ORDER BY seq LIMIT :limit")
+    suspend fun logRange(serverId: String, roomId: String, from: Long, to: Long, limit: Int): List<ServerLogEntity>
+
+    @Query("SELECT * FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND target = :target ORDER BY seq")
+    suspend fun logTargeting(serverId: String, roomId: String, target: String): List<ServerLogEntity>
+
+    @Query("SELECT COALESCE(MAX(seq), 0) FROM server_log WHERE serverId = :serverId AND roomId = :roomId")
+    suspend fun head(serverId: String, roomId: String): Long
+
+    @Query("SELECT COUNT(*) FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND seq <= :head")
+    suspend fun countUpTo(serverId: String, roomId: String, head: Long): Long
+
+    @Query("SELECT seq FROM server_log WHERE serverId = :serverId AND roomId = :roomId ORDER BY seq")
+    suspend fun seqs(serverId: String, roomId: String): List<Long>
+
+    @Query("SELECT hash FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND seq <= :head ORDER BY seq")
+    suspend fun hashes(serverId: String, roomId: String, head: Long): List<String>
+
+    @Query("SELECT MAX(at) FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND author = :author AND target IS NULL")
+    suspend fun lastPostAt(serverId: String, roomId: String, author: String): Long?
+
+    @Query("DELETE FROM server_log WHERE serverId = :serverId AND roomId = :roomId AND seq = :seq")
+    suspend fun dropLogAt(serverId: String, roomId: String, seq: Long)
+
+    @Query("DELETE FROM server_log WHERE serverId = :serverId AND roomId = :roomId")
+    suspend fun dropRoomLog(serverId: String, roomId: String)
+
+    @Query("DELETE FROM server_log WHERE serverId = :serverId")
+    suspend fun dropLog(serverId: String)
+
+    @Query("SELECT DISTINCT roomId FROM server_log WHERE serverId = :serverId")
+    suspend fun loggedRooms(serverId: String): List<String>
+
+    // Pictures
+
+    @Upsert
+    suspend fun putAsset(asset: ServerAssetEntity)
+
+    @Query("DELETE FROM server_assets WHERE serverId = :serverId AND assetKey = :key")
+    suspend fun dropAsset(serverId: String, key: String)
+
+    @Query("DELETE FROM server_assets WHERE serverId = :serverId")
+    suspend fun dropAssets(serverId: String)
+
+    @Query("SELECT * FROM server_assets WHERE serverId = :serverId")
+    fun observeAssets(serverId: String): Flow<List<ServerAssetEntity>>
+
+    @Query("SELECT * FROM server_assets WHERE assetKey = 'icon'")
+    fun observeIcons(): Flow<List<ServerAssetEntity>>
+
+    // Invite codes made here
+
+    @Upsert
+    suspend fun putCode(code: InviteCodeEntity)
+
+    @Query("SELECT * FROM server_invite_codes WHERE serverId = :serverId")
+    fun observeCodes(serverId: String): Flow<List<InviteCodeEntity>>
+
+    @Query("DELETE FROM server_invite_codes WHERE serverId = :serverId")
+    suspend fun dropCodes(serverId: String)
+
+    // Votes
+
+    @Query("DELETE FROM poll_votes WHERE messageId = :messageId AND senderId = :senderId")
+    suspend fun clearVote(messageId: String, senderId: String)
+
+    @Query("DELETE FROM poll_votes WHERE messageId = :messageId")
+    suspend fun clearVotes(messageId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putVotes(votes: List<PollVoteEntity>)
+
+    @Query("SELECT v.* FROM poll_votes v JOIN messages m ON m.id = v.messageId WHERE m.conversationId = :conversationId")
+    fun observeVotes(conversationId: String): Flow<List<PollVoteEntity>>
+}
+
+@Dao
+interface OutboxDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: OutboxEntity)
+
+    @Query("SELECT * FROM outbox WHERE acked = 0 AND nextAttemptAt <= :now AND createdAt > :cutoff ORDER BY createdAt LIMIT 100")
+    suspend fun due(now: Long, cutoff: Long): List<OutboxEntity>
+
+    @Query("SELECT * FROM outbox WHERE acked = 0 AND relayAccepted = 0 AND createdAt > :cutoff ORDER BY createdAt")
+    suspend fun unsent(cutoff: Long): List<OutboxEntity>
+
+    @Query("UPDATE outbox SET attempts = attempts + 1, nextAttemptAt = :next, relayAccepted = relayAccepted + :accepted WHERE eventId = :eventId")
+    suspend fun attempted(eventId: String, next: Long, accepted: Int)
+
+    @Query("UPDATE outbox SET acked = 1 WHERE messageId IN (:messageIds) AND recipientId = :recipientId")
+    suspend fun ack(messageIds: List<String>, recipientId: String)
+
+    @Query("SELECT messageId FROM outbox WHERE acked = 0 AND createdAt <= :cutoff AND messageId IS NOT NULL")
+    suspend fun expiredUnacked(cutoff: Long): List<String>
+
+    @Query("DELETE FROM outbox WHERE messageId IN (:messageIds)")
+    suspend fun deleteForMessages(messageIds: List<String>)
+
+    @Query("DELETE FROM outbox WHERE (acked = 1 AND createdAt < :ackedBefore) OR createdAt < :hardCutoff")
+    suspend fun prune(ackedBefore: Long, hardCutoff: Long)
+}
+
+@Dao
+interface SequenceDao {
+    @Query("SELECT * FROM sequences WHERE conversationId = :conversationId AND senderId = :senderId")
+    suspend fun get(conversationId: String, senderId: String): SequenceEntity?
+
+    @Query("SELECT * FROM sequences WHERE gapState LIKE '%:%' AND senderId != 'me'")
+    suspend fun withGaps(): List<SequenceEntity>
+
+    @Upsert
+    suspend fun upsert(seq: SequenceEntity)
+}
+
+@Dao
+interface GroupDao {
+    @Query("SELECT * FROM sender_chains WHERE groupId = :groupId AND senderId = :senderId")
+    suspend fun chain(groupId: String, senderId: String): SenderChainEntity?
+
+    @Upsert
+    suspend fun upsertChain(chain: SenderChainEntity)
+
+    @Query("DELETE FROM sender_chains WHERE groupId = :groupId")
+    suspend fun deleteChains(groupId: String)
+
+    @Query("DELETE FROM sender_chains WHERE groupId = :groupId AND senderId = :senderId")
+    suspend fun deleteChain(groupId: String, senderId: String)
+
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId ORDER BY role, displayName")
+    fun observeMembers(groupId: String): Flow<List<GroupMemberEntity>>
+
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId")
+    suspend fun members(groupId: String): List<GroupMemberEntity>
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId")
+    suspend fun clearMembers(groupId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMembers(members: List<GroupMemberEntity>)
+}
+
+@Dao
+interface EventDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun markProcessed(e: ProcessedEventEntity): Long
+
+    @Query("DELETE FROM processed_events WHERE at < :before")
+    suspend fun prune(before: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun park(frame: PendingFrameEntity)
+
+    @Query("SELECT * FROM pending_frames WHERE waitingFor = :key ORDER BY receivedAt")
+    suspend fun parked(key: String): List<PendingFrameEntity>
+
+    @Query("DELETE FROM pending_frames WHERE eventId = :eventId")
+    suspend fun unpark(eventId: String)
+}
+
+@Dao
+interface CallDao {
+    @Query("SELECT * FROM calls ORDER BY startedAt DESC LIMIT 200")
+    fun observeAll(): Flow<List<CallEntity>>
+
+    @Query("SELECT COUNT(*) FROM calls WHERE seen = 0")
+    fun observeUnseen(): Flow<Int>
+
+    /** The first record of a call wins: a ring that arrives twice is still one missed call. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(call: CallEntity): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM calls WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
+
+    @Query("UPDATE calls SET seen = 1 WHERE seen = 0")
+    suspend fun markSeen()
+
+    @Query("DELETE FROM calls WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM calls")
+    suspend fun clear()
+}

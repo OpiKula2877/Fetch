@@ -1,0 +1,70 @@
+package com.fetch.core.model
+
+enum class IntroLength { FULL, SHORT, OFF }
+enum class BubbleStyle { ROUNDED, SHARP, MINIMAL }
+enum class Density { COMPACT, COMFORTABLE }
+/** How sharp our camera and screen are sent. AUTO follows what the connection can carry. */
+enum class CallQuality(val label: String, val height: Int) { AUTO("Auto", 1080), LOW("360p", 360), MEDIUM("720p", 720), HIGH("1080p", 1080) }
+enum class ConnectionMode { ALWAYS_ON, ECONOMY }
+
+/** How dark the dark is. */
+enum class Tone { BLACK, GRAPHITE, MIDNIGHT }
+
+data class AppSettings(
+    val accent: Long = 0xFFEDEDEDL,
+    /** Second colour: our own bubbles run from [accent] to it. 0 for a plain one. */
+    val accent2: Long = 0,
+    val tone: Tone = Tone.BLACK,
+    /** Percent of the normal text size. */
+    val textScale: Int = 100,
+    /** Moving pictures, frames and effects on profiles. Off means they stand still. */
+    val motion: Boolean = true,
+    /** Rooms use their server's colours and background unless we picked our own. */
+    val serverLooks: Boolean = true,
+    val bubbleStyle: BubbleStyle = BubbleStyle.ROUNDED,
+    val density: Density = Density.COMFORTABLE,
+    val crtEffect: Boolean = false,
+    val grain: Boolean = true,
+    val introLength: IntroLength = IntroLength.FULL,
+    val introSound: Boolean = true,
+    /** A buzz each time the skull laughs. */
+    val introVibration: Boolean = true,
+    val sendReadReceipts: Boolean = true,
+    val sendTyping: Boolean = true,
+    val shareOnline: Boolean = true,
+    val shareLastSeen: Boolean = true,
+    val screenshotNotice: Boolean = true,
+    val defaultDisappearingSeconds: Long = 0,
+    val appLockEnabled: Boolean = false,
+    val appLockBiometric: Boolean = false,
+    val appLockDelaySeconds: Long = 0,
+    val panicPinEnabled: Boolean = false,
+    val connectionMode: ConnectionMode = ConnectionMode.ALWAYS_ON,
+    val notificationsEnabled: Boolean = true,
+    val notificationPreview: Boolean = false,
+    val relays: List<String> = DEFAULT_RELAYS,
+    val blossomServer: String = "https://nostr.download",
+    val globalChatBackground: String? = null,
+    val callQuality: CallQuality = CallQuality.AUTO,
+    /** Tells phones their public address so they can find each other. */
+    val stunServers: List<String> = DEFAULT_STUN,
+    /** Our own relay for calls, for networks where phones can't reach each other. The password lives in the key vault. */
+    val turnUrl: String = "",
+    val turnUser: String = "",
+    /** Send calls only through the TURN server, so the other side never sees our address. */
+    val hideAddress: Boolean = false,
+) {
+    companion object {
+        val TEXT_SCALES = 90..130
+        val DEFAULT_STUN = listOf("stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302")
+        val DEFAULT_RELAYS = listOf(
+            "wss://relay.damus.io",
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://relay.nostr.band",
+            "wss://offchain.pub",
+            "wss://nostr.mom",
+        )
+        val DISAPPEARING_OPTIONS = listOf(0L, 30L, 300L, 3600L, 8 * 3600L, 86400L, 7 * 86400L)
+    }
+}

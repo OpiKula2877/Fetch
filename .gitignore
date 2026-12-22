@@ -1,0 +1,16 @@
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+/screens/
+
+# The release key and its passwords
+signing.properties
+*.jks
+*.keystore

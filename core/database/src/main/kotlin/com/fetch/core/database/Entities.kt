@@ -1,0 +1,243 @@
+package com.fetch.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "contacts")
+data class ContactEntity(
+    @PrimaryKey val id: String,
+    val dhKey: String,
+    val inboxKey: String,
+    val displayName: String,
+    val about: String,
+    val avatar: ByteArray?,
+    val state: String,
+    val verified: Boolean,
+    val safetyCode: String,
+    val presence: String,
+    val lastSeen: Long?,
+    val addedAt: Long,
+    val introducedBy: String?,
+    /** For an outgoing request: our ephemeral X25519 private key, hex. Cleared once the session exists. */
+    val pendingEphemeral: String?,
+    /** For an incoming request: their ephemeral key, hex. */
+    val theirEphemeral: String?,
+    val requestedAt: Long?,
+    /** ProfileLookW JSON: colours, picture frame, effect. */
+    val lookJson: String? = null,
+    val banner: ByteArray? = null,
+    val motion: ByteArray? = null,
+)
+
+@Entity(tableName = "sessions")
+data class SessionEntity(
+    @PrimaryKey val contactId: String,
+    val stateJson: String,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "conversations")
+data class ConversationEntity(
+    @PrimaryKey val id: String,
+    val type: String,
+    val title: String,
+    val avatar: ByteArray?,
+    val peerId: String?,
+    val muted: Boolean = false,
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val disappearingSeconds: Long = 0,
+    val background: String? = null,
+    val lastMessageAt: Long,
+    val draft: String? = null,
+    /** Signed group snapshot (GroupW JSON) for group conversations. */
+    val groupJson: String? = null,
+    val myRole: String? = null,
+    val left: Boolean = false,
+    /** Set for rooms of a server; the id is then `srv:<server>:<room>`. */
+    val serverId: String? = null,
+)
+
+@Entity(
+    tableName = "messages",
+    indices = [Index("conversationId", "createdAt"), Index("threadRootId"), Index("expiresAt")],
+)
+data class MessageEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val senderId: String,
+    val mine: Boolean,
+    val kind: String,
+    val body: String,
+    val createdAt: Long,
+    val receivedAt: Long,
+    val editedAt: Long? = null,
+    val deleted: Boolean = false,
+    val state: String,
+    val replyToId: String? = null,
+    val threadRootId: String? = null,
+    val expiresIn: Long = 0,
+    val expiresAt: Long? = null,
+    val attachmentJson: String? = null,
+    val system: String? = null,
+    val seq: Long = 0,
+    val readAt: Long? = null,
+    /** Name at the time of writing: server members aren't contacts and may have left. */
+    val senderName: String? = null,
+    /** Serialized Body for kinds the plain columns can't hold: polls, stickers, forum titles. */
+    val extraJson: String? = null,
+    val pinnedAt: Long? = null,
+)
+
+@Entity(tableName = "reactions", primaryKeys = ["messageId", "senderId", "emoji"], indices = [Index("messageId")])
+data class ReactionEntity(
+    val messageId: String,
+    val senderId: String,
+    val emoji: String,
+    val at: Long,
+)
+
+/**
+ * Every wrapped event we've sent, kept until the recipient confirms delivery so it can be
+ * re-published if relays dropped it (offline window up to 14 days).
+ */
+@Entity(tableName = "outbox", indices = [Index("messageId"), Index("acked", "nextAttemptAt")])
+data class OutboxEntity(
+    @PrimaryKey val eventId: String,
+    val messageId: String?,
+    val recipientId: String,
+    val eventJson: String,
+    val createdAt: Long,
+    val attempts: Int = 0,
+    val nextAttemptAt: Long,
+    val acked: Boolean = false,
+    val relayAccepted: Int = 0,
+)
+
+/** Receive-side gap tracking per sender per conversation, plus our own send counter (senderId = "me"). */
+@Entity(tableName = "sequences", primaryKeys = ["conversationId", "senderId"])
+data class SequenceEntity(
+    val conversationId: String,
+    val senderId: String,
+    val gapState: String,
+    val lastGapSeenAt: Long?,
+    val nextSendSeq: Long = 1,
+)
+
+@Entity(tableName = "sender_chains", primaryKeys = ["groupId", "senderId"])
+data class SenderChainEntity(
+    val groupId: String,
+    val senderId: String,
+    val chainJson: String,
+)
+
+@Entity(tableName = "group_members", primaryKeys = ["groupId", "memberId"], indices = [Index("memberId")])
+data class GroupMemberEntity(
+    val groupId: String,
+    val memberId: String,
+    val displayName: String,
+    val role: String,
+    val introducedBy: String?,
+)
+
+@Entity(tableName = "processed_events")
+data class ProcessedEventEntity(
+    @PrimaryKey val eventId: String,
+    @ColumnInfo(index = true) val at: Long,
+)
+
+/** Messages that arrived before the session or sender key needed to read them. */
+@Entity(tableName = "pending_frames", indices = [Index("waitingFor")])
+data class PendingFrameEntity(
+    @PrimaryKey val eventId: String,
+    val waitingFor: String,
+    val frameJson: String,
+    val fromSign: String,
+    val receivedAt: Long,
+)
+
+// ───────────────────────── servers ─────────────────────────
+
+@Entity(tableName = "servers")
+data class ServerEntity(
+    /** Hex of the server's Ed25519 key. */
+    @PrimaryKey val id: String,
+    val name: String,
+    val dhKey: String,
+    val inboxKey: String,
+    /** PENDING, ACTIVE, DENIED, REMOVED, CLOSED. */
+    val status: String,
+    /** ServerStateW with every room we may see; null until we're let in. */
+    val stateJson: String? = null,
+    val epoch: Long = 0,
+    val term: Long = 0,
+    /** Member whose phone currently hosts. */
+    val activeHost: String? = null,
+    /** This phone is the active host. */
+    val hosting: Boolean = false,
+    /** Set on phones able to host: the owner's and the backup's. ServerSecretsW JSON. */
+    val secretsJson: String? = null,
+    val privateJson: String? = null,
+    val lastBeat: Long = 0,
+    val syncedAt: Long = 0,
+    val note: String? = null,
+    val notify: String = "ALL",
+    val position: Int = 0,
+    val joinedAt: Long,
+    /** Invite code while we wait to be let in, so the request can be sent again. */
+    val inviteCode: String? = null,
+)
+
+/** Epoch keys. roomId is empty for the key everyone on the server holds. */
+@Entity(tableName = "server_keys", primaryKeys = ["serverId", "epoch", "roomId"])
+data class ServerKeyEntity(val serverId: String, val epoch: Long, val roomId: String, val keyBytes: ByteArray, val at: Long)
+
+/** The rooms' append-only log, the source of truth that syncs. Messages and reactions are derived from it. */
+@Entity(
+    tableName = "server_log",
+    primaryKeys = ["serverId", "roomId", "seq"],
+    indices = [Index("serverId", "opId"), Index("serverId", "roomId", "target")],
+)
+data class ServerLogEntity(
+    val serverId: String,
+    val roomId: String,
+    val seq: Long,
+    val opId: String,
+    val author: String,
+    val authorName: String,
+    val at: Long,
+    val target: String?,
+    val kills: Boolean,
+    val body: String,
+    val signature: ByteArray?,
+    val hash: String,
+)
+
+@Entity(tableName = "server_assets", primaryKeys = ["serverId", "assetKey"])
+data class ServerAssetEntity(val serverId: String, val assetKey: String, val data: ByteArray, val seq: Long)
+
+/** Secrets of invites made on this phone, so their codes can be shown again. */
+@Entity(tableName = "server_invite_codes")
+data class InviteCodeEntity(@PrimaryKey val inviteId: String, val serverId: String, val code: String)
+
+@Entity(tableName = "poll_votes", primaryKeys = ["messageId", "senderId", "choice"])
+data class PollVoteEntity(val messageId: String, val senderId: String, val choice: Int)
+
+/** One line of the call history. Stays on this phone. */
+@Entity(tableName = "calls", indices = [Index("startedAt")])
+data class CallEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    /** Who rang: a contact's id, or ours. */
+    val callerId: String,
+    val incoming: Boolean,
+    val video: Boolean,
+    /** ANSWERED, MISSED, DECLINED, NO_ANSWER, BUSY or FAILED. */
+    val outcome: String,
+    val startedAt: Long,
+    /** Talking time; 0 when nobody connected. */
+    val durationMs: Long,
+    val seen: Boolean,
+)

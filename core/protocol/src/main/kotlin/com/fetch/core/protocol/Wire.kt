@@ -1,0 +1,305 @@
+package com.fetch.core.protocol
+
+import com.fetch.core.crypto.b64
+import com.fetch.core.crypto.unb64
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.Json
+
+object B64Serializer : KSerializer<ByteArray> {
+    override val descriptor = PrimitiveSerialDescriptor("B64", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: ByteArray) = encoder.encodeString(value.b64())
+    override fun deserialize(decoder: Decoder): ByteArray = decoder.decodeString().unb64()
+}
+
+typealias Bytes = @Serializable(with = B64Serializer::class) ByteArray
+
+val WireJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = false
+    classDiscriminator = "t"
+}
+
+/** Public keys of a person, hex encoded. */
+@Serializable
+data class IdentityW(
+    @SerialName("s") val sign: String,
+    @SerialName("d") val dh: String,
+    @SerialName("i") val inbox: String,
+)
+
+@Serializable
+data class ProfileW(
+    @SerialName("n") val name: String,
+    @SerialName("a") val about: String = "",
+    @SerialName("p") val avatar: Bytes? = null,
+    @SerialName("l") val look: ProfileLookW? = null,
+)
+
+/** Colours, picture frame and effect of a profile. Keys a phone doesn't know are drawn as nothing. */
+@Serializable
+data class ProfileLookW(
+    @SerialName("c") val accent: Long = 0,
+    @SerialName("c2") val accent2: Long = 0,
+    @SerialName("f") val frame: String = "",
+    @SerialName("x") val effect: String = "",
+)
+
+/**
+ * Outer layer, carried (sealed) inside every envelope. Only the frame types
+ * that establish sessions travel without a ratchet.
+ */
+@Serializable
+sealed class Frame {
+    /** Asks to become a contact. [proof] binds the request to the recipient's contact password. */
+    @Serializable
+    @SerialName("req")
+    data class ContactRequest(
+        val profile: ProfileW,
+        @SerialName("ek") val ephemeral: String,
+        @SerialName("pf") val proof: String,
+        @SerialName("ts") val timestamp: Long,
+    ) : Frame()
+
+    @Serializable
+    @SerialName("acc")
+    data class ContactAccept(
+        val profile: ProfileW,
+        @SerialName("ek") val ephemeral: String,
+        @SerialName("rek") val requestEphemeral: String,
+    ) : Frame()
+
+    /** Session request that is authorized by a group admin's signed introduction instead of a password. */
+    @Serializable
+    @SerialName("gsi")
+    data class GroupSessionInit(
+        val profile: ProfileW,
+        @SerialName("ek") val ephemeral: String,
+        @SerialName("g") val groupId: String,
+    ) : Frame()
+
+    /** Signed group snapshot; self-authenticating, so it needs no session. */
+    @Serializable
+    @SerialName("gst")
+    data class GroupState(@SerialName("g") val group: GroupW) : Frame()
+
+    /** The sender leaves the group. The envelope signature proves who is leaving. */
+    @Serializable
+    @SerialName("glv")
+    data class GroupLeave(@SerialName("g") val groupId: String) : Frame()
+
+    /** Call signalling. Mostly sent as events that relays don't keep. */
+    @Serializable
+    @SerialName("call")
+    data class Call(@SerialName("s") val signal: CallSignal) : Frame()
+
+    @Serializable
+    @SerialName("dm")
+    data class Ratchet(
+        @SerialName("h") val header: RatchetHeader,
+        @SerialName("c") val ciphertext: Bytes,
+    ) : Frame()
+
+    @Serializable
+    @SerialName("gm")
+    data class GroupMessage(
+        @SerialName("g") val groupId: String,
+        @SerialName("ch") val chainId: String,
+        @SerialName("it") val iteration: Int,
+        @SerialName("c") val ciphertext: Bytes,
+        @SerialName("sg") val signature: Bytes,
+    ) : Frame()
+
+    /**
+     * A piece of a deflated [UpW] (member to server) or [ServerDown] (server to member).
+     * The envelope around it proves who sent it.
+     */
+    @Serializable
+    @SerialName("srv")
+    data class ServerChunk(
+        @SerialName("s") val server: String,
+        @SerialName("x") val transfer: String,
+        @SerialName("i") val index: Int,
+        @SerialName("n") val total: Int,
+        @SerialName("d") val data: Bytes,
+    ) : Frame()
+}
+
+@Serializable
+data class RatchetHeader(
+    @SerialName("k") val dh: String,
+    @SerialName("pn") val previousCount: Int,
+    @SerialName("n") val number: Int,
+)
+
+/** What the frame is wrapped in: the sender's identity plus an Ed25519 signature. */
+@Serializable
+data class SignedFrame(
+    @SerialName("f") val from: IdentityW,
+    /** Recipient DH key, signed, so a frame can't be re-sealed to somebody else. */
+    @SerialName("to") val to: String,
+    @SerialName("ts") val timestamp: Long,
+    @SerialName("b") val body: String,
+    @SerialName("sg") val signature: Bytes,
+)
+
+/**
+ * The plaintext inside a ratchet or group message. [seq] counts per sender per
+ * conversation so receivers can detect gaps and ask for a resend.
+ */
+@Serializable
+data class Content(
+    @SerialName("id") val messageId: String,
+    @SerialName("cv") val conversationId: String,
+    @SerialName("sq") val seq: Long,
+    @SerialName("ts") val sentAt: Long,
+    @SerialName("b") val body: Body,
+    /** Seconds until the message disappears after being read; 0 = never. */
+    @SerialName("ex") val expiresIn: Long = 0,
+)
+
+@Serializable
+sealed class Body {
+    @Serializable @SerialName("text")
+    data class Text(
+        val text: String,
+        @SerialName("rp") val replyTo: String? = null,
+        @SerialName("th") val threadRoot: String? = null,
+        /** Post title, forum rooms only. */
+        @SerialName("ti") val title: String? = null,
+    ) : Body()
+
+    @Serializable @SerialName("media")
+    data class Media(
+        val mime: String,
+        val size: Long,
+        @SerialName("cap") val caption: String = "",
+        /** Inline bytes for small items (voice notes, thumbnails). */
+        @SerialName("in") val inline: Bytes? = null,
+        val url: String? = null,
+        val sha256: String? = null,
+        val key: Bytes? = null,
+        @SerialName("dur") val durationMs: Long? = null,
+        @SerialName("w") val width: Int? = null,
+        @SerialName("h") val height: Int? = null,
+        @SerialName("wf") val waveform: List<Int>? = null,
+        @SerialName("rp") val replyTo: String? = null,
+        @SerialName("th") val threadRoot: String? = null,
+    ) : Body()
+
+    @Serializable @SerialName("edit")
+    data class Edit(val target: String, val text: String) : Body()
+
+    @Serializable @SerialName("del")
+    data class Delete(val target: String) : Body()
+
+    @Serializable @SerialName("react")
+    data class React(val target: String, val emoji: String, val remove: Boolean = false) : Body()
+
+    @Serializable @SerialName("rcpt")
+    data class Receipt(val ids: List<String>, val read: Boolean) : Body()
+
+    @Serializable @SerialName("typing")
+    data class Typing(val active: Boolean) : Body()
+
+    @Serializable @SerialName("presence")
+    data class Presence(val status: String, @SerialName("ls") val lastSeen: Long? = null) : Body()
+
+    @Serializable @SerialName("resend")
+    data class ResendRequest(val sender: String, val from: Long, val to: Long) : Body()
+
+    @Serializable @SerialName("timer")
+    data class DisappearingTimer(val seconds: Long) : Body()
+
+    @Serializable @SerialName("shot")
+    data object Screenshot : Body()
+
+    @Serializable @SerialName("profile")
+    data class ProfileUpdate(val profile: ProfileW) : Body()
+
+    /** The heavy parts of a profile, each in a message of its own so none outgrows a relay's limit. No [data] removes it. */
+    @Serializable @SerialName("part")
+    data class ProfilePart(val kind: String, @SerialName("d") val data: Bytes? = null) : Body() {
+        companion object {
+            const val BANNER = "banner"
+            const val MOTION = "motion"
+            const val MAX = 20 * 1024
+        }
+    }
+
+    /** First message after accepting, so the accepting side's ratchet can start sending. */
+    @Serializable @SerialName("hello")
+    data object Hello : Body()
+
+    @Serializable @SerialName("skd")
+    data class SenderKeyDistribution(
+        @SerialName("g") val groupId: String,
+        @SerialName("ch") val chainId: String,
+        @SerialName("ck") val chainKey: Bytes,
+        @SerialName("it") val iteration: Int,
+        @SerialName("sp") val signPublic: Bytes,
+    ) : Body()
+
+    /** "I hold your group messages but not your key": asks a member to re-send their current sender key. */
+    @Serializable @SerialName("skr")
+    data class SenderKeyRequest(@SerialName("g") val groupId: String) : Body()
+
+    @Serializable @SerialName("group")
+    data class GroupState(val group: GroupW) : Body()
+
+    @Serializable @SerialName("leave")
+    data class GroupLeave(@SerialName("g") val groupId: String) : Body()
+
+    // Server rooms only:
+
+    @Serializable @SerialName("poll")
+    data class Poll(
+        val question: String,
+        val options: List<String>,
+        val multi: Boolean = false,
+        @SerialName("cl") val closesAt: Long = 0,
+    ) : Body()
+
+    /** Replaces the voter's earlier choice; empty takes the vote back. */
+    @Serializable @SerialName("vote")
+    data class Vote(val target: String, val options: List<Int>) : Body()
+
+    @Serializable @SerialName("pin")
+    data class Pin(val target: String, val pinned: Boolean) : Body()
+
+    @Serializable @SerialName("sticker")
+    data class Sticker(val name: String, @SerialName("th") val threadRoot: String? = null) : Body()
+
+    /** A small picture shared by the whole server: custom emoji, sticker, icon, banner, member avatar. */
+    @Serializable @SerialName("asset")
+    data class Asset(val key: String, @SerialName("d") val data: Bytes? = null) : Body()
+
+    /** A line written by the server itself, such as "Ada joined". */
+    @Serializable @SerialName("notice")
+    data class Notice(val text: String, val event: String? = null) : Body()
+}
+
+@Serializable
+data class GroupMemberW(
+    val identity: IdentityW,
+    val name: String,
+    val role: String,
+    @SerialName("by") val introducedBy: String? = null,
+)
+
+/** Signed snapshot of a group's membership. Higher [epoch] wins; ties go to the lower signer key. */
+@Serializable
+data class GroupW(
+    val id: String,
+    val title: String,
+    val avatar: Bytes? = null,
+    val epoch: Long,
+    val members: List<GroupMemberW>,
+    @SerialName("sb") val signedBy: String,
+    @SerialName("sg") val signature: Bytes? = null,
+)
