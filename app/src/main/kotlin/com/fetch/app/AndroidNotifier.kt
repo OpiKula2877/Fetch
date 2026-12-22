@@ -18,6 +18,7 @@ import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.graphics.drawable.IconCompat
 import com.fetch.core.data.Notifier
+import com.fetch.core.data.PlannedEvent
 import com.fetch.core.data.engine.MessagingEngine
 import dagger.Binds
 import dagger.Module
@@ -63,10 +64,31 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
         )
     }
 
+    fun updated(version: String) {
+        val n = NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch $version is installed")
+            .setContentText("Tap to open it").setContentIntent(openApp(null)).setAutoCancel(true).build()
+        runCatching { manager.notify("updated", 0, n) }
+    }
+
+    /** Something we said we would come to. [secret]: notifications may not say what. */
+    fun event(e: PlannedEvent, now: Long, secret: Boolean) {
+        val min = ((e.event.at - now + 30_000) / 60_000).toInt()
+        val starts = when { min > 1 -> "Starts in $min min"; min >= -1 -> "Starts now"; else -> "Has started" }
+        val n = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_fetch)
+            .setContentTitle(if (secret) "An event" else e.event.title)
+            .setContentText(if (secret || e.event.place.isBlank()) starts else "$starts · ${e.event.place}")
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setContentIntent(openApp(e.conversationId))
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify("event", e.messageId.hashCode(), n) }
+    }
+
     private fun openServer(serverId: String): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java)
+        val intent = Intent(context, HomeActivity::class.java)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(MainActivity.EXTRA_SERVER, serverId)
+            .putExtra(HomeActivity.EXTRA_SERVER, serverId)
         return PendingIntent.getActivity(context, serverId.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -91,9 +113,9 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
     }
 
     fun openApp(conversationId: String?): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(context, HomeActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (conversationId != null) putExtra(MainActivity.EXTRA_CONVERSATION, conversationId)
+            if (conversationId != null) putExtra(HomeActivity.EXTRA_CONVERSATION, conversationId)
         }
         return PendingIntent.getActivity(context, conversationId?.hashCode() ?: 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -116,7 +138,7 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             R.drawable.ic_stat_fetch, "Reply",
             PendingIntent.getBroadcast(
                 context, conversationId.hashCode(),
-                Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_REPLY).putExtra(MainActivity.EXTRA_CONVERSATION, conversationId),
+                Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_REPLY).putExtra(HomeActivity.EXTRA_CONVERSATION, conversationId),
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             ),
         ).addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel("Reply").build()).setAllowGeneratedReplies(false).build()
@@ -124,7 +146,7 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             R.drawable.ic_stat_fetch, "Mark read",
             PendingIntent.getBroadcast(
                 context, conversationId.hashCode() + 1,
-                Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_READ).putExtra(MainActivity.EXTRA_CONVERSATION, conversationId),
+                Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_READ).putExtra(HomeActivity.EXTRA_CONVERSATION, conversationId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             ),
         ).build()
@@ -199,7 +221,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     @Inject lateinit var notifier: AndroidNotifier
 
     override fun onReceive(context: Context, intent: Intent) {
-        val id = intent.getStringExtra(MainActivity.EXTRA_CONVERSATION) ?: return
+        val id = intent.getStringExtra(HomeActivity.EXTRA_CONVERSATION) ?: return
         val pending = goAsync()
         scope.launch {
             try {

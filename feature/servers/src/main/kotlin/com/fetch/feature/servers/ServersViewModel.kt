@@ -9,9 +9,14 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.ChatRepository
+import com.fetch.core.data.EventRepository
+import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.PlannedEvent
 import com.fetch.core.data.ServerRepository
+import com.fetch.core.database.ClipEntity
 import com.fetch.core.data.ServerSummary
 import com.fetch.core.data.ServerView
+import com.fetch.core.data.engine.Mask
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.model.Message
 import com.fetch.core.model.MessageKind
@@ -69,7 +74,7 @@ class ServersViewModel @Inject constructor(private val servers: ServerRepository
     fun forget(id: String) = act { servers.forget(id) }
 }
 
-data class CreateState(val name: String = "", val accent: Long = 0, val icon: ByteArray? = null, val busy: Boolean = false, val error: String? = null, val created: String? = null)
+data class CreateState(val name: String = "", val accent: Long = 0, val icon: ByteArray? = null, val busy: Boolean = false, val error: String? = null, val created: String? = null, val mask: Mask? = null)
 
 @HiltViewModel
 class CreateServerViewModel @Inject constructor(
@@ -81,6 +86,7 @@ class CreateServerViewModel @Inject constructor(
 
     fun setName(v: String) = _state.update { it.copy(name = v.take(48), error = null) }
     fun setAccent(v: Long) = _state.update { it.copy(accent = v) }
+    fun setMask(m: Mask?) = _state.update { it.copy(mask = m, error = null) }
     fun setIcon(uri: Uri) { viewModelScope.launch { val bytes = context.read(uri); _state.update { it.copy(icon = bytes) } } }
 
     fun create() {
@@ -90,7 +96,7 @@ class CreateServerViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val id = servers.create(s.name, s.accent)
+                    val id = servers.create(s.name, s.accent, s.mask)
                     if (s.icon != null) runCatching { servers.setPicture(id, "icon", s.icon) }
                     id
                 }
@@ -100,7 +106,7 @@ class CreateServerViewModel @Inject constructor(
     }
 }
 
-data class JoinState(val code: String = "", val busy: Boolean = false, val error: String? = null, /** Set once the request is on its way. */ val serverId: String? = null)
+data class JoinState(val code: String = "", val busy: Boolean = false, val error: String? = null, /** Set once the request is on its way. */ val serverId: String? = null, val mask: Mask? = null)
 
 @HiltViewModel
 class JoinServerViewModel @Inject constructor(private val servers: ServerRepository) : ViewModel() {
@@ -113,6 +119,7 @@ class JoinServerViewModel @Inject constructor(private val servers: ServerReposit
         .flatMapLatest { id -> if (id == null) flowOf(null) else servers.server(id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    fun setMask(m: Mask?) = _state.update { it.copy(mask = m, error = null) }
     fun setCode(v: String) = _state.update { it.copy(code = v, error = null) }
 
     /** Back to the code field after a "no". */
@@ -123,7 +130,7 @@ class JoinServerViewModel @Inject constructor(private val servers: ServerReposit
         if (s.code.isBlank() || s.busy) return
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { servers.join(s.code) } }
+            runCatching { withContext(Dispatchers.IO) { servers.join(s.code, s.mask) } }
                 .onSuccess { id -> _state.update { it.copy(busy = false, serverId = id) } }
                 .onFailure { e -> _state.update { it.copy(busy = false, error = e.message ?: "That code doesn't work") } }
         }
@@ -140,10 +147,13 @@ class ServerViewModel @Inject constructor(
     private val chats: ChatRepository,
     calls: CallManager,
     settings: SettingsStore,
+    private val library: LibraryRepository,
+    events: EventRepository,
 ) : ActionViewModel(servers.errors) {
     /** Off: servers keep the app's own colours. */
     val looks: StateFlow<Boolean> = settings.settings.map { it.serverLooks }.state(true)
     val serverId: String = checkNotNull(saved["serverId"])
+    val planned: StateFlow<List<PlannedEvent>> = events.onServer(serverId).state(emptyList())
     /** Voice room -> who sits in it. For the room we are in ourselves we also know who speaks. */
     val voice: StateFlow<Map<String, List<Sitting>>> = combine(calls.ongoing, calls.state) { all, mine ->
         all.filterKeys { it.startsWith("srv:$serverId:") }.mapValues { (conv, o) ->
@@ -179,8 +189,14 @@ class ServerViewModel @Inject constructor(
     fun invite(maxUses: Int, validMs: Long) = act { _freshCode.value = servers.invite(serverId, maxUses, validMs) }
     fun showCode(code: String?) { _freshCode.value = code }
 
+    fun setMask(mask: Mask?) = act("Done") { servers.setMask(serverId, mask) }
     fun setNotify(level: String) = act { servers.setNotify(serverId, level) }
     fun muteRoom(conversationId: String, muted: Boolean) = act { chats.setMuted(conversationId, muted) }
+
+    val clips: StateFlow<List<ClipEntity>> = library.clips.state(emptyList())
+    fun setSound(name: String, data: ByteArray?) = act { servers.setSound(serverId, name, data) }
+    fun keepSound(name: String, data: ByteArray) = act("Saved to your sounds") { library.keepClip(name, "audio/mp4", data, library.samples(data)?.durationMs ?: 0, LibraryRepository.SERVER) }
+    suspend fun samples(data: ByteArray) = library.samples(data)
 
     fun setPicture(key: String, uri: Uri?) = act {
         servers.setPicture(serverId, key, uri?.let { context.read(it) ?: throw IllegalStateException("Couldn't read that picture") })

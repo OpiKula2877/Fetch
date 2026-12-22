@@ -4,6 +4,7 @@ import com.fetch.core.common.SystemClock
 import com.fetch.core.crypto.Ed25519
 import com.fetch.core.crypto.toHex
 import com.fetch.core.data.engine.FetchException
+import com.fetch.core.data.engine.Mask
 import com.fetch.core.data.engine.ServerCore
 import com.fetch.core.data.engine.ServerEngine
 import com.fetch.core.database.ConversationDao
@@ -11,6 +12,7 @@ import com.fetch.core.database.FetchDatabase
 import com.fetch.core.database.RoomRow
 import com.fetch.core.database.ServerEntity
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.protocol.BadgeW
 import com.fetch.core.protocol.BanW
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.BotRuleW
@@ -18,6 +20,8 @@ import com.fetch.core.protocol.BotW
 import com.fetch.core.protocol.HostPrivateW
 import com.fetch.core.protocol.InviteW
 import com.fetch.core.protocol.JoinRequestW
+import com.fetch.core.protocol.Levels
+import com.fetch.core.protocol.ScoresW
 import com.fetch.core.protocol.MemberW
 import com.fetch.core.protocol.Perm
 import com.fetch.core.protocol.ProfileLookW
@@ -80,7 +84,15 @@ data class ServerView(
     val online: Set<String>,
     val notify: String,
     val bots: List<BotItem> = emptyList(),
+    /** Name and picture we use here instead of our profile's. */
+    val mask: Mask? = null,
+    val points: Map<String, Long> = emptyMap(),
 ) {
+    /** The hosting phone knows what 1.1 brought: personal rights, only members, levels. */
+    val modern: Boolean get() = (state?.features ?: 0) >= 1
+    val sounds: Map<String, ByteArray> get() = named("sound:")
+    fun level(member: String): Int = if (state?.levels?.off != false) 0 else Levels.of(points[member] ?: 0)
+    fun badges(member: String): List<BadgeW> = state?.member(member)?.badges.orEmpty().mapNotNull { b -> state?.badges?.firstOrNull { it.id == b } }
     val isOwner: Boolean get() = state?.owner == me
     val members: List<MemberW> get() = state?.members.orEmpty()
     fun can(perm: Long) = state?.let { ServerRules.can(it, me, perm) } == true
@@ -105,6 +117,9 @@ data class ServerView(
 
     fun color(member: String): Long = colors(member).first
 }
+
+/** A room we may write in, for sending things there from elsewhere. */
+data class RoomTarget(val conversationId: String, val name: String, val server: String, val icon: ByteArray?)
 
 /** Everything a room's chat screen needs beyond a normal conversation. */
 data class RoomView(val server: ServerView, val room: RoomW) {
@@ -137,11 +152,20 @@ class ServerRepository @Inject constructor(
                     id = row.id, name = row.name, icon = icon[row.id], accent = state?.accent ?: 0, status = row.status(), note = row.note,
                     hosting = row.hosting, hostOnline = row.hostOnline(),
                     unread = if (row.notify == "NONE") 0 else byServer[row.id].orEmpty().filterNot { it.muted }.sumOf { it.unread },
-                    requests = if (state != null && ServerRules.can(state, me, Perm.APPROVE)) row.private().requests.size else 0,
+                    requests = if (state != null && ServerRules.can(state, row.me(), Perm.APPROVE)) row.private().requests.size else 0,
                     members = state?.members?.size ?: 0,
                 )
             }
         }
+
+    fun writable(): Flow<List<RoomTarget>> = combine(dao.observeAll(), dao.observeIcons()) { rows, icons ->
+        val icon = icons.associate { it.serverId to it.data }
+        rows.filter { it.status() == ServerStatus.ACTIVE }.flatMap { row ->
+            val s = row.state() ?: return@flatMap emptyList()
+            s.rooms.filter { it.kind == RoomKind.TEXT && ServerRules.canView(s, row.me(), it.id) && ServerRules.canIn(s, row.me(), it, Perm.SEND) }.sortedBy { it.position }
+                .map { RoomTarget(ServerCore.roomConversation(row.id, it.id), it.name, row.name, icon[row.id]) }
+        }
+    }
 
     /** How many servers this phone hosts right now. */
     val hosted: Flow<Int> = dao.observeAll().map { l -> l.count { it.hosting } }.distinctUntilChanged()
@@ -155,7 +179,7 @@ class ServerRepository @Inject constructor(
         }
         return combine(base, dao.observe(id), ticker) { v, row, _ -> 
             val up = row?.hostOnline() == true
-            v?.copy(hostOnline = up, online = if (up) v.online + setOfNotNull(row?.activeHost) else v.online - setOfNotNull(row?.activeHost?.takeIf { it != me }))
+            v?.copy(hostOnline = up, online = if (up) v.online + setOfNotNull(row?.activeHost) else v.online - setOfNotNull(row?.activeHost?.takeIf { it != row.me() }))
         }
     }
 
@@ -166,6 +190,7 @@ class ServerRepository @Inject constructor(
 
     private fun view(row: ServerEntity, all: List<RoomRow>, assets: Map<String, ByteArray>, codes: Map<String, String>, online: Set<String>): ServerView {
         val state = row.state()
+        val me = row.me()
         val rows = all.filter { it.serverId == row.id }.associateBy { it.id }
         val private = row.private()
         val now = SystemClock.now()
@@ -182,17 +207,21 @@ class ServerRepository @Inject constructor(
             requests = private.requests.sortedBy { it.at }, bans = private.bans,
             online = online + setOf(me) + setOfNotNull(row.activeHost.takeIf { row.hostOnline() }), notify = row.notify,
             bots = state?.bots.orEmpty().map { b -> BotItem(b, private.bots.firstOrNull { it.id == b.id }?.rules.orEmpty()) },
+            mask = row.myName?.let { Mask(it, row.myAvatar, row.ownKeys) },
+            points = assets[ServerRules.SCORES]?.let { runCatching { WireJson.decodeFromString(ScoresW.serializer(), it.decodeToString()) }.getOrNull() }?.points.orEmpty(),
         )
     }
 
+    private fun ServerEntity.me() = myId ?: me
     private fun ServerEntity.state(): ServerStateW? = stateJson?.let { runCatching { WireJson.decodeFromString(ServerStateW.serializer(), it) }.getOrNull() }
     private fun ServerEntity.private(): HostPrivateW =
         privateJson?.let { runCatching { WireJson.decodeFromString(HostPrivateW.serializer(), it) }.getOrNull() } ?: HostPrivateW()
     private fun ServerEntity.status() = ServerStatus.entries.firstOrNull { it.name == status } ?: ServerStatus.REMOVED
     private fun ServerEntity.hostOnline() = hosting || SystemClock.now() - lastBeat < HOST_ALIVE
 
-    suspend fun create(name: String, accent: Long) = engine.create(name, accent)
-    suspend fun join(code: String) = engine.join(code)
+    suspend fun create(name: String, accent: Long, mask: Mask? = null) = engine.create(name, accent, mask)
+    suspend fun join(code: String, mask: Mask? = null) = engine.join(code, mask)
+    suspend fun setMask(serverId: String, mask: Mask?) = engine.setMask(serverId, mask)
     suspend fun invite(serverId: String, maxUses: Int, validMs: Long) = engine.invite(serverId, maxUses, validMs)
     suspend fun admin(serverId: String, op: ServerOp) = engine.admin(serverId, op)
     suspend fun setNotify(serverId: String, level: String) = engine.setNotify(serverId, level)
@@ -224,6 +253,8 @@ class ServerRepository @Inject constructor(
         val data = picture?.let { ServerEngine.shrink(it, side, bytes) ?: throw FetchException("That isn't a picture") }
         engine.putAsset(serverId, key, data)
     }
+
+    suspend fun setSound(serverId: String, name: String, data: ByteArray?) = engine.putAsset(serverId, "sound:$name", data)
 
     companion object {
         /** A little more than two missed beats. */

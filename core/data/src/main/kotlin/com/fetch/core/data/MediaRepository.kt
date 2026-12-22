@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import com.fetch.core.crypto.Rand
 import com.fetch.core.crypto.XChaCha20Poly1305
@@ -13,10 +15,17 @@ import com.fetch.core.crypto.toHex
 import com.fetch.core.crypto.unb64
 import com.fetch.core.data.engine.AttachmentCodec
 import com.fetch.core.data.engine.MessagingEngine
+import com.fetch.core.database.ConversationDao
+import com.fetch.core.database.FetchDatabase
+import com.fetch.core.database.FileEntity
 import com.fetch.core.database.MessageDao
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.nostr.Blossom
 import com.fetch.core.protocol.Body
+import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.Pieces
+import com.fetch.core.protocol.WireJson
+import com.fetch.core.protocol.wire
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,7 +48,9 @@ class MediaRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val engine: MessagingEngine,
     private val messages: MessageDao,
+    private val conversations: ConversationDao,
     private val settings: SettingsStore,
+    private val db: FetchDatabase,
 ) {
     private val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build()
     private val blossom = Blossom(http)
@@ -49,26 +60,209 @@ class MediaRepository @Inject constructor(
         engine.mediaSink = { id, mime, bytes -> runCatching { save(id, mime, bytes).absolutePath }.getOrNull() }
     }
 
-    fun newRecordingFile(): File = File(dir, "rec_${MessagingEngine.newId()}.m4a")
+    fun newRecordingFile(ext: String = "m4a"): File = File(dir, "rec_${MessagingEngine.newId()}.$ext")
 
     suspend fun sendVoice(conversationId: String, file: File, durationMs: Long, waveform: List<Int>, replyTo: String?, threadRoot: String? = null) =
         withContext(Dispatchers.IO) {
-            val bytes = file.readBytes()
-            val body = if (bytes.size <= INLINE_LIMIT) {
-                Body.Media(mime = "audio/mp4", size = bytes.size.toLong(), inline = bytes, durationMs = durationMs, waveform = waveform, replyTo = replyTo, threadRoot = threadRoot)
-            } else {
-                val up = upload(bytes)
-                Body.Media(mime = "audio/mp4", size = bytes.size.toLong(), url = up.url, sha256 = up.sha256, key = up.key, durationMs = durationMs, waveform = waveform, replyTo = replyTo, threadRoot = threadRoot)
-            }
-            engine.sendMedia(conversationId, body, file.absolutePath)
+            val body = ship(file.readBytes(), Body.Media(mime = "audio/mp4", size = file.length(), durationMs = durationMs, waveform = waveform, replyTo = replyTo, threadRoot = threadRoot))
+            keep(engine.sendMedia(conversationId, body, file.absolutePath), conversationId, body, file)
         }
 
     suspend fun sendImage(conversationId: String, uri: Uri, caption: String, replyTo: String?, threadRoot: String? = null) = withContext(Dispatchers.IO) {
         val (jpeg, w, h) = compress(uri)
+        sendJpeg(conversationId, jpeg, w, h, caption, replyTo, threadRoot)
+    }
+
+    /** Sends a finished picture as it is, for instance one drawn into. */
+    suspend fun sendJpeg(conversationId: String, jpeg: ByteArray, w: Int, h: Int, caption: String, replyTo: String?, threadRoot: String? = null) = withContext(Dispatchers.IO) {
         val local = File(dir, "img_${MessagingEngine.newId()}.jpg").apply { writeBytes(jpeg) }
         val base = Body.Media(mime = "image/jpeg", size = jpeg.size.toLong(), caption = caption.trim(), width = w, height = h, replyTo = replyTo, threadRoot = threadRoot)
-        val body = if (jpeg.size <= INLINE_LIMIT) base.copy(inline = jpeg) else upload(jpeg).let { base.copy(url = it.url, sha256 = it.sha256, key = it.key) }
-        engine.sendMedia(conversationId, body, local.absolutePath)
+        val body = ship(jpeg, base)
+        keep(engine.sendMedia(conversationId, body, local.absolutePath), conversationId, body, local)
+    }
+
+    /** A video shot as a circle. It arrives by itself, like a voice message. */
+    suspend fun sendRound(conversationId: String, video: File, durationMs: Long, replyTo: String?, threadRoot: String? = null) = withContext(Dispatchers.IO) {
+        val look = look(video, "video/mp4")
+        val body = ship(video.readBytes(), Body.Media(mime = "video/mp4", size = video.length(), width = look?.width, height = look?.height, durationMs = durationMs, replyTo = replyTo, threadRoot = threadRoot, fxw = Fx.Round.wire()))
+        keep(engine.sendMedia(conversationId, body, video.absolutePath), conversationId, body, video)
+    }
+
+    /** Puts [bytes] into the message, or on a media server if they are too many. */
+    private suspend fun ship(bytes: ByteArray, base: Body.Media): Body.Media =
+        if (bytes.size <= INLINE_LIMIT) base.copy(inline = bytes)
+        else upload(bytes).let { base.copy(url = it.url, sha256 = it.sha256, key = it.key, root = Pieces.of(bytes).root) }
+
+    // ───────────────────────── files ─────────────────────────
+
+    /**
+     * Offers a file. Only its name, size and fingerprint leave the phone; the file itself goes straight to whoever
+     * asks for it. A copy is kept, because the original may be moved or deleted before that.
+     */
+    suspend fun sendFile(conversationId: String, uri: Uri, replyTo: String?, threadRoot: String? = null, onProgress: (Float) -> Unit = {}): String = withContext(Dispatchers.IO) {
+        val (name, expected) = describe(uri)
+        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        if (expected > Pieces.MAX_FILE) throw FetchMediaException("That file is too big. 8 GB is the most.")
+        if (dir.usableSpace < expected + SPARE) throw FetchMediaException("There isn't enough free space for a copy of that file")
+        val temp = File(filesDir, "new_${MessagingEngine.newId()}")
+        try {
+            val sum = context.contentResolver.openInputStream(uri)?.use { from ->
+                temp.outputStream().use { to -> Pieces.copy(from, to) { if (expected > 0) onProgress((it.toFloat() / expected).coerceAtMost(1f)) } }
+            } ?: throw FetchMediaException("Couldn't read that file")
+            if (sum.size == 0L) throw FetchMediaException("That file is empty")
+            val file = home(sum.root, name)
+            if (file.exists()) temp.delete() else { file.parentFile?.mkdirs(); if (!temp.renameTo(file)) throw FetchMediaException("Couldn't keep a copy of that file") }
+            val look = look(file, mime)
+            val row = FileEntity(sum.root, name, mime, sum.size, "READY", file.absolutePath, sum.size, "", conversationId, System.currentTimeMillis())
+            db.files().upsert(row)
+            val id = engine.sendMedia(
+                conversationId,
+                Body.Media(
+                    mime = mime, size = sum.size, caption = name, durationMs = look?.durationMs, width = look?.width, height = look?.height,
+                    replyTo = replyTo, threadRoot = threadRoot, fxw = Fx.File(name, sum.root, look?.preview).wire(),
+                ),
+                file.absolutePath,
+            )
+            db.files().upsert(row.copy(messageId = id))
+            id
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private val filesDir: File get() = File(dir, "files").apply { mkdirs() }
+    private fun home(hash: String, name: String) = File(File(filesDir, hash.take(40)), safeName(name))
+
+    private fun describe(uri: Uri): Pair<String, Long> {
+        val row = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) (c.getString(0) ?: "file") to (if (c.isNull(1)) 0L else c.getLong(1)) else null
+            }
+        }.getOrNull()
+        return row?.let { safeName(it.first) to it.second } ?: (safeName(uri.lastPathSegment ?: "file") to 0L)
+    }
+
+    private class Look(val width: Int?, val height: Int?, val durationMs: Long?, val preview: ByteArray?)
+
+    /** What a picture or a video shows before anybody loads it. */
+    private fun look(file: File, mime: String): Look? = runCatching {
+        when {
+            mime.startsWith("video") -> MediaMetadataRetriever().let { r ->
+                try {
+                    r.setDataSource(file.absolutePath)
+                    fun number(key: Int) = r.extractMetadata(key)?.toLongOrNull()
+                    val turned = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0) % 180 != 0L
+                    val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toInt()
+                    val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toInt()
+                    val ms = number(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    Look(if (turned) h else w, if (turned) w else h, ms, r.getFrameAtTime(minOf(1_000_000L, (ms ?: 0) * 500))?.let(::small))
+                } finally { r.release() }
+            }
+            mime.startsWith("image") -> {
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, o)
+                var sample = 1
+                while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 320) sample *= 2
+                val b = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
+                val turn = ExifInterface(file.absolutePath).rotationDegrees
+                val up = if (turn == 0) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn.toFloat()) }, true)
+                if (turn % 180 == 0) Look(o.outWidth, o.outHeight, null, small(up)) else Look(o.outHeight, o.outWidth, null, small(up))
+            }
+            mime.startsWith("audio") -> MediaMetadataRetriever().let { r -> try { r.setDataSource(file.absolutePath); Look(null, null, r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(), null) } finally { r.release() } }
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun small(b: Bitmap): ByteArray? {
+        for ((side, q) in listOf(280 to 55, 200 to 50, 140 to 45)) {
+            val k = minOf(1f, side.toFloat() / maxOf(b.width, b.height))
+            val s = Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true)
+            val out = ByteArrayOutputStream().also { s.compress(Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
+            if (out.size <= PREVIEW) return out
+        }
+        return null
+    }
+
+    /** Remembers which bytes a message stands for, so others in the chat can get them from us. */
+    private suspend fun keep(messageId: String, conversationId: String, body: Body.Media, file: File) {
+        val root = body.root ?: return
+        db.files().upsert(FileEntity(root, file.name, body.mime, body.size, "READY", file.absolutePath, body.size, messageId, conversationId, System.currentTimeMillis()))
+    }
+
+    /** Puts the file of a message on the list of things to get. */
+    suspend fun wantFile(messageId: String) = withContext(Dispatchers.IO) {
+        val m = messages.get(messageId) ?: throw FetchMediaException("That message is gone")
+        val hash = m.fxRef ?: throw FetchMediaException("There is no file in that message")
+        val a = AttachmentCodec.decode(m.attachmentJson) ?: return@withContext
+        val known = db.files().get(hash)
+        if (known?.state == "READY" && known.path?.let { File(it).exists() } == true) return@withContext
+        if (a.size <= 0 || a.size > Pieces.MAX_FILE) throw FetchMediaException("That file can't be loaded")
+        if (dir.usableSpace < a.size - (known?.done ?: 0) + SPARE) throw FetchMediaException("There isn't enough free space for it")
+        db.files().upsert(FileEntity(hash, safeName(a.caption.ifEmpty { "file" }), a.mime, a.size, "WAITING", null, known?.takeIf { it.state != "READY" }?.done ?: 0, messageId, m.conversationId, System.currentTimeMillis()))
+    }
+
+    fun partOf(hash: String) = File(filesDir, "${hash.take(40)}.part")
+
+    /** The last piece is here: gives the file its name and tells every message that has it. */
+    suspend fun arrived(f: FileEntity) = withContext(Dispatchers.IO) {
+        val file = home(f.hash, f.name)
+        file.parentFile?.mkdirs()
+        if (!partOf(f.hash).renameTo(file)) throw IOException("Couldn't keep the file")
+        db.files().upsert(f.copy(state = "READY", path = file.absolutePath, done = f.size, updatedAt = System.currentTimeMillis()))
+        messages.withFile(f.hash).forEach { m ->
+            AttachmentCodec.decode(m.attachmentJson)?.let { messages.setAttachment(m.id, it.copy(localPath = file.absolutePath).encode()) }
+        }
+    }
+
+    /** Lets go of files whose last message is gone, and forgets the ones Android or a restored backup lost. */
+    suspend fun tidyFiles() = withContext(Dispatchers.IO) {
+        val old = System.currentTimeMillis() - 600_000
+        db.files().all().forEach { f ->
+            val lost = f.state == "READY" && f.path?.let { File(it).exists() } != true
+            if (lost || f.updatedAt < old && messages.withFile(f.hash).isEmpty()) {
+                f.path?.let { File(it).delete() }
+                partOf(f.hash).delete()
+                File(filesDir, f.hash.take(40)).delete()
+                db.files().delete(f.hash)
+            }
+        }
+    }
+
+    /** Small things that always fit into the message: stickers and sounds. */
+    suspend fun sendSmall(conversationId: String, mime: String, bytes: ByteArray, fx: Fx, width: Int? = null, height: Int? = null, durationMs: Long? = null, replyTo: String? = null, threadRoot: String? = null, forwarded: Boolean = false) =
+        withContext(Dispatchers.IO) {
+            if (bytes.size > INLINE_LIMIT) throw FetchMediaException("That's too big to send this way")
+            val local = save("own_${MessagingEngine.newId()}", mime, bytes)
+            engine.sendMedia(
+                conversationId,
+                Body.Media(mime = mime, size = bytes.size.toLong(), inline = bytes, width = width, height = height, durationMs = durationMs, replyTo = replyTo, threadRoot = threadRoot, fxw = fx.wire(), forwarded = forwarded),
+                local.absolutePath,
+            )
+        }
+
+    /** Makes a photo the background of everybody in the chat. */
+    suspend fun shareBackground(conversationId: String, uri: Uri) = withContext(Dispatchers.IO) {
+        val (jpeg, w, h) = compress(uri)
+        val local = File(dir, "shared_${MessagingEngine.newId()}.jpg").apply { writeBytes(jpeg) }
+        val base = Body.Media(mime = "image/jpeg", size = jpeg.size.toLong(), width = w, height = h)
+        val body = ship(jpeg, base).copy(root = null)
+        engine.setShared(conversationId, "", body, local.absolutePath)
+    }
+
+    /** Fetches a shared background somebody else set. */
+    suspend fun fetchBackground(conversationId: String): Unit = withContext(Dispatchers.IO) {
+        val conv = conversations.get(conversationId) ?: return@withContext
+        val value = conv.sharedBackground?.takeIf { it.startsWith(MessagingEngine.REMOTE) } ?: return@withContext
+        val b = runCatching { WireJson.decodeFromString(Body.serializer(), value.removePrefix(MessagingEngine.REMOTE)) }.getOrNull() as? Body.Media ?: return@withContext
+        val plain = b.inline ?: download(b.url ?: return@withContext, b.key ?: return@withContext, b.sha256) ?: return@withContext
+        val file = File(dir, "shared_${MessagingEngine.newId()}.jpg").apply { writeBytes(plain) }
+        conversations.fillShared(conversationId, "image:${file.absolutePath}", conv.sharedAt)
+    }
+
+    private fun download(url: String, key: ByteArray, hash: String?): ByteArray? {
+        val cipher = http.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null } ?: return null
+        if (hash != null && sha256(cipher).toHex() != hash) return null
+        return runCatching { XChaCha20Poly1305.open(key, cipher) }.getOrNull()
     }
 
     /** Returns a local file for the attachment of [messageId], downloading and decrypting it if needed. */
@@ -78,14 +272,15 @@ class MediaRepository @Inject constructor(
         a.localPath?.let { File(it) }?.takeIf { it.exists() }?.let { return@withContext it }
         val url = a.remoteUrl ?: return@withContext null
         val key = a.key?.unb64() ?: return@withContext null
-        val cipher = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) return@withContext null
-            r.body?.bytes() ?: return@withContext null
+        val plain = download(url, key, a.sha256)
+        if (plain == null) {
+            // The media server forgot it. Somebody in the chat may still have it.
+            if (m.fxRef != null) runCatching { wantFile(messageId) }
+            return@withContext null
         }
-        if (a.sha256 != null && sha256(cipher).toHex() != a.sha256) return@withContext null
-        val plain = runCatching { XChaCha20Poly1305.open(key, cipher) }.getOrNull() ?: return@withContext null
         val file = save(messageId, a.mime, plain)
-        messages.upsert(m.copy(attachmentJson = a.copy(localPath = file.absolutePath).encode()))
+        messages.setAttachment(m.id, a.copy(localPath = file.absolutePath).encode())
+        m.fxRef?.takeIf { it == Pieces.of(plain).root }?.let { db.files().upsert(FileEntity(it, file.name, a.mime, plain.size.toLong(), "READY", file.absolutePath, plain.size.toLong(), m.id, m.conversationId, System.currentTimeMillis())) }
         file
     }
 
@@ -136,6 +331,7 @@ class MediaRepository @Inject constructor(
         val ext = when {
             mime.startsWith("image") -> "jpg"
             mime.startsWith("audio") -> "m4a"
+            mime.startsWith("video") -> "mp4"
             else -> "bin"
         }
         return File(dir, "$id.$ext").apply { writeBytes(bytes) }
@@ -145,6 +341,18 @@ class MediaRepository @Inject constructor(
         /** Base64 is applied three times on the way out; above this an event would pass the 64 KB many relays allow. */
         const val INLINE_LIMIT = 20 * 1024
         const val MAX_IMAGE = 1600
+        /** Bytes a file's little picture may take up in its message. */
+        private const val PREVIEW = 7_000
+        /** Free space left alone, so the phone doesn't choke. */
+        private const val SPARE = 100L * 1024 * 1024
+
+        /** A name that is only a name, whatever the other side called it. */
+        fun safeName(name: String): String {
+            val clean = name.substringAfterLast('/').substringAfterLast('\\').filter { it.code >= 32 && it !in "<>:\"|?*\u202e\u202d\u2066\u2067" }.trim().trim('.')
+            if (clean.length <= 100) return clean.ifEmpty { "file" }
+            val ext = clean.substringAfterLast('.', "").take(12)
+            return clean.take(100 - ext.length - 1) + if (ext.isEmpty()) "" else ".$ext"
+        }
     }
 }
 

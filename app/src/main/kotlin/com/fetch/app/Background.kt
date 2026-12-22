@@ -128,33 +128,39 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // FetchApp.onCreate applies the connection mode, which starts the service or schedules sync.
         (context.applicationContext as? FetchApp)?.onIdentityReady()
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) (context.applicationContext as? FetchApp)?.onUpdated()
     }
 }
 
 /**
- * Sleeping phones stop their timers. An alarm wakes this one when a bot on a server it hosts
- * is due, so a message set for nine comes at nine.
+ * Sleeping phones stop their timers. An alarm wakes this one when something is due: a bot on a server
+ * it hosts, a message written for later. A message set for nine comes at nine.
  */
-object BotAlarm {
-    /** Long enough to reconnect after a deep sleep and hand the message to the relays. */
-    private const val AWAKE = 30_000L
+object WakeAlarm {
+    enum class Kind { BOT, LATER, EVENT }
 
-    fun set(context: Context, at: Long?) {
+    /** Long enough to reconnect after a deep sleep and hand the message to the relays. */
+    const val AWAKE = 30_000L
+
+    fun set(context: Context, kind: Kind, at: Long?) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val intent = PendingIntent.getBroadcast(context, 0, Intent(context, BotAlarmReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val intent = PendingIntent.getBroadcast(
+            context, kind.ordinal, Intent(context, WakeReceiver::class.java).setAction(kind.name), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         if (at == null) return alarms.cancel(intent)
         if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
     }
 
     fun stayAwake(context: Context) {
-        context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fetch:bot").acquire(AWAKE)
+        context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fetch:wake").acquire(AWAKE)
     }
 }
 
-class BotAlarmReceiver : BroadcastReceiver() {
+class WakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        BotAlarm.stayAwake(context)
-        (context.applicationContext as? FetchApp)?.onBotAlarm()
+        WakeAlarm.stayAwake(context)
+        val kind = WakeAlarm.Kind.entries.firstOrNull { it.name == intent.action } ?: return
+        (context.applicationContext as? FetchApp)?.onAlarm(kind)
     }
 }

@@ -26,6 +26,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
+    <!-- Installing newer versions of itself, after they are checked -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -42,17 +46,50 @@
         tools:targetApi="35">
 
         <activity
-            android:name=".MainActivity"
-            android:exported="true"
+            android:name=".HomeActivity"
+            android:exported="false"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Fetch.Splash"
-            android:configChanges="uiMode">
+            android:configChanges="uiMode" />
+
+        <!-- One icon each; the app switches between them. The first has the name the activity had in 1.0. -->
+        <activity-alias android:name=".MainActivity" android:targetActivity=".HomeActivity" android:enabled="true" android:exported="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".IconSolid" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_solid" android:roundIcon="@mipmap/ic_launcher_solid" android:label="Fetch">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconPaper" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_paper" android:roundIcon="@mipmap/ic_launcher_paper" android:label="Fetch">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconStealth" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_stealth" android:roundIcon="@mipmap/ic_launcher_stealth" android:label="Fetch">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconEssence" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_essence" android:roundIcon="@mipmap/ic_launcher_essence" android:label="Fetch">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconEmber" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_ember" android:roundIcon="@mipmap/ic_launcher_ember" android:label="Fetch">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- A window of its own: it may show over the lock screen without showing any chats. -->
         <activity
@@ -82,6 +119,17 @@
                 android:value="Keeps a WebSocket connection to Nostr relays open so end-to-end encrypted messages from contacts arrive without a push server." />
         </service>
 
+        <!-- Lends a received file to the app that opens it. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
+
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -90,8 +138,15 @@
         </receiver>
 
         <receiver android:name=".NotificationActionReceiver" android:exported="false" />
-        <receiver android:name=".BotAlarmReceiver" android:exported="false" />
+        <receiver android:name=".WakeReceiver" android:exported="false" />
         <receiver android:name=".CallActionReceiver" android:exported="false" />
+        <receiver android:name="com.fetch.core.data.InstallReceiver" android:exported="false" />
+        <receiver android:name=".ChatsWidget" android:exported="false" android:label="Fetch chats">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/chats_widget" />
+        </receiver>
 
     </application>
 </manifest>

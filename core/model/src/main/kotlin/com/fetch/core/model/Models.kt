@@ -29,7 +29,7 @@ data class Profile(
 }
 
 /** Still or moving line around a profile picture. */
-enum class PictureFrame { NONE, RING, PULSE, ORBIT, DIAL, GLITCH }
+enum class PictureFrame { NONE, RING, PULSE, ORBIT, DIAL, GLITCH, CLOUDS, FLAMES, ESSENCE, LIGHTNING, PETALS, STARS }
 
 /** Drawn over a profile's banner. */
 enum class ProfileEffect { NONE, STATIC, RAIN, SWEEP, DUST, GLITCH }
@@ -63,15 +63,17 @@ data class Contact(
     val look: ProfileLook = ProfileLook(),
     val banner: ByteArray? = null,
     val motion: ByteArray? = null,
+    /** The name they gave themselves; [displayName] may be a nickname of ours. */
+    val realName: String = displayName,
 ) {
-    override fun equals(other: Any?) = other is Contact && other.id == id && other.state == state &&
+    override fun equals(other: Any?) = other is Contact && other.realName == realName && other.id == id && other.state == state &&
         other.displayName == displayName && other.verified == verified && other.presence == presence &&
         other.lastSeen == lastSeen && other.avatar.contentEqualsNullable(avatar) && other.about == about &&
         other.look == look && other.banner.contentEqualsNullable(banner) && other.motion.contentEqualsNullable(motion)
     override fun hashCode() = id.hashCode()
 }
 
-enum class ConversationType { DIRECT, GROUP, ROOM }
+enum class ConversationType { DIRECT, GROUP, ROOM, /** Notes to ourselves, on this phone only. */ SELF }
 
 data class Conversation(
     val id: String,
@@ -100,7 +102,7 @@ enum class MessageKind { TEXT, VOICE, IMAGE, FILE, SYSTEM, POLL, STICKER }
 
 enum class DeliveryState { SENDING, SENT, DELIVERED, READ, FAILED, RECEIVED }
 
-enum class SystemEvent { SCREENSHOT, DISAPPEARING_CHANGED, MEMBER_ADDED, MEMBER_REMOVED, MEMBER_LEFT, KEY_CHANGED, GROUP_CREATED, VERIFIED, CALL, CALL_MISSED }
+enum class SystemEvent { SCREENSHOT, DISAPPEARING_CHANGED, MEMBER_ADDED, MEMBER_REMOVED, MEMBER_LEFT, KEY_CHANGED, GROUP_CREATED, VERIFIED, CALL, CALL_MISSED, BACKGROUND, LEVEL_UP }
 
 data class Reaction(val emoji: String, val senderIds: List<String>)
 
@@ -145,7 +147,14 @@ data class Message(
     val sticker: String? = null,
     val pinned: Boolean = false,
     val lastReplyAt: Long? = null,
+    val effect: MessageEffect? = null,
+    val forwarded: Boolean = false,
+    /** A message that burned after everybody had read it, and when. */
+    val burnedAt: Long? = null,
 )
+
+/** What a message does beyond showing its words. The kinds are in :core:protocol, because they travel. */
+interface MessageEffect
 
 data class Poll(
     val question: String,

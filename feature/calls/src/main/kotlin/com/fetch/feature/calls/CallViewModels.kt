@@ -3,6 +3,7 @@ package com.fetch.feature.calls
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -16,19 +17,30 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.call.CallHistoryItem
+import com.fetch.core.call.CallKind
 import com.fetch.core.call.CallManager
+import com.fetch.core.call.Heard
 import com.fetch.core.call.CallState
 import com.fetch.core.call.PeerVideo
 import com.fetch.core.data.ChatRepository
 import com.fetch.core.data.IdentityRepository
+import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.ServerRepository
+import com.fetch.core.database.ClipEntity
 import com.fetch.core.model.Profile
 import kotlinx.coroutines.flow.map
 import com.fetch.core.model.Conversation
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -40,7 +52,18 @@ fun Context.may(permission: String) = ContextCompat.checkSelfPermission(this, pe
 
 /** The call on the screen, and every button on it. */
 @HiltViewModel
-class CallViewModel @Inject constructor(val calls: CallManager, identity: IdentityRepository) : ViewModel() {
+@OptIn(ExperimentalCoroutinesApi::class)
+class CallViewModel @Inject constructor(val calls: CallManager, identity: IdentityRepository, private val library: LibraryRepository, servers: ServerRepository) : ViewModel() {
+    val clips: StateFlow<List<ClipEntity>> = library.clips.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Name and sounds of the server whose voice room we are in. */
+    val serverSounds: StateFlow<Pair<String, Map<String, ByteArray>>?> = calls.state.map { it?.takeIf { s -> s.kind == CallKind.ROOM }?.conversationId }.distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(null) else servers.room(id).map { r -> r?.let { it.server.name to it.server.sounds } } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /** What was played last, for a moment. */
+    val heard: StateFlow<Heard?> = calls.board.heard.transformLatest { emit(it); delay(2_600); emit(null) }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    suspend fun readSound(uri: Uri) = library.readSound(uri)
+    suspend fun addSound(name: String, samples: ShortArray, rate: Int) { library.keepSound(name, samples, rate) }
+
     /** Our own name and picture, for our own square. */
     val self: StateFlow<Profile?> = identity.identity.map { it?.profile }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val state: StateFlow<CallState?> = calls.state

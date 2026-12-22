@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the list of widgets shows before one is placed. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" tools:ignore="HardcodedText"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_back"
+    android:orientation="vertical" android:paddingHorizontal="14dp" android:paddingVertical="11dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="22dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:layout_width="15dp" android:layout_height="15dp" android:contentDescription="@null" android:src="@drawable/ic_stat_fetch" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:letterSpacing="0.22" android:text="FETCH" android:textColor="#EDEDED" android:textSize="10sp" />
+        <TextView android:text="4 unread" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:textColor="#8C8F96" android:textSize="10sp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="46dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:src="@drawable/widget_face" android:layout_width="32dp" android:layout_height="32dp" android:contentDescription="@null" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:text="Night owls" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#EDEDED" android:textSize="13sp" />
+            <TextView android:text="Movie at nine?" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#8C8F96" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:text="3" android:layout_width="wrap_content" android:layout_height="18dp" android:layout_marginStart="8dp" android:background="@drawable/widget_count" android:gravity="center" android:minWidth="18dp" android:paddingHorizontal="5dp" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="46dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:src="@drawable/widget_face" android:layout_width="32dp" android:layout_height="32dp" android:contentDescription="@null" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:text="Robin" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#EDEDED" android:textSize="13sp" />
+            <TextView android:text="You: on my way" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#8C8F96" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:visibility="invisible" android:layout_width="wrap_content" android:layout_height="18dp" android:layout_marginStart="8dp" android:background="@drawable/widget_count" android:gravity="center" android:minWidth="18dp" android:paddingHorizontal="5dp" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="46dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:src="@drawable/widget_face" android:layout_width="32dp" android:layout_height="32dp" android:contentDescription="@null" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:text="The Den" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#EDEDED" android:textSize="13sp" />
+            <TextView android:text="new sticker" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#8C8F96" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:visibility="invisible" android:layout_width="wrap_content" android:layout_height="18dp" android:layout_marginStart="8dp" android:background="@drawable/widget_count" android:gravity="center" android:minWidth="18dp" android:paddingHorizontal="5dp" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="46dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:src="@drawable/widget_face" android:layout_width="32dp" android:layout_height="32dp" android:contentDescription="@null" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:text="Mika" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#EDEDED" android:textSize="13sp" />
+            <TextView android:text="voice message" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="#8C8F96" android:textSize="11sp" />
+        </LinearLayout>
+        <TextView android:text="1" android:layout_width="wrap_content" android:layout_height="18dp" android:layout_marginStart="8dp" android:background="@drawable/widget_count" android:gravity="center" android:minWidth="18dp" android:paddingHorizontal="5dp" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

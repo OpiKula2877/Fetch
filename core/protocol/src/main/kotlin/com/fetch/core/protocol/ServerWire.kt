@@ -23,10 +23,19 @@ object Perm {
     const val BAN = 1L shl 18
     const val MANAGE_BOTS = 1L shl 19
 
-    const val ALL = (1L shl 20) - 1
+    /** Since 1.1: a nuke covers a whole room, so it has to be earned. */
+    const val NUKE = 1L shl 20
+    /** Colours, banner, background and picture, without the right to rename the server. */
+    const val CHANGE_LOOK = 1L shl 21
+    const val EVENTS = 1L shl 22
+    const val MANAGE_SOUNDS = 1L shl 23
+
+    const val ALL = (1L shl 24) - 1
     const val DEFAULT = VIEW or SEND or ATTACH or REACT or POLLS or SPEAK
     /** Bits a room may override per role. Everything else is server-wide. */
     const val ROOM_SCOPED = VIEW or SEND or ATTACH or REACT or POLLS or MENTION_ALL or SPEAK or MANAGE_MESSAGES
+    /** Bits that can be set for a single person. Who sees a room decides who holds its key, so that stays with roles. */
+    const val PERSONAL = ALL and VIEW.inv()
 }
 
 @Serializable
@@ -69,6 +78,10 @@ data class MemberW(
     @SerialName("n") val name: String,
     @SerialName("r") val roles: List<String> = emptyList(),
     @SerialName("j") val joinedAt: Long = 0,
+    /** Set for this person alone, on top of their roles. */
+    @SerialName("a") val allow: Long = 0,
+    @SerialName("d") val deny: Long = 0,
+    @SerialName("b") val badges: List<String> = emptyList(),
 ) {
     val id: String get() = identity.sign
 }
@@ -113,6 +126,12 @@ data class ServerStateW(
     @SerialName("m") val members: List<MemberW>,
     @SerialName("lk") val look: LookW = LookW(),
     @SerialName("bt") val bots: List<BotW> = emptyList(),
+    /** Only members: nobody can be invited and no code lets anybody in. */
+    @SerialName("om") val onlyMembers: Boolean = false,
+    @SerialName("lv") val levels: LevelsW = LevelsW(),
+    @SerialName("bd") val badges: List<BadgeW> = emptyList(),
+    /** What the hosting phone understands. A phone on 1.0.0 doesn't know this field and drops it: 0. */
+    @SerialName("hf") val features: Int = 0,
 ) {
     val id: String get() = identity.sign
     fun member(id: String) = members.firstOrNull { it.id == id }
@@ -227,6 +246,25 @@ sealed class ServerOp {
     @Serializable @SerialName("set_roles")
     data class SetRoles(val member: String, val roles: List<String>) : ServerOp()
 
+    /** What one person may and may not do, whatever their roles say. */
+    @Serializable @SerialName("set_perms")
+    data class SetPerms(val member: String, @SerialName("a") val allow: Long, @SerialName("d") val deny: Long) : ServerOp()
+
+    @Serializable @SerialName("only_members")
+    data class OnlyMembers(val on: Boolean) : ServerOp()
+
+    @Serializable @SerialName("levels")
+    data class SetLevels(val levels: LevelsW) : ServerOp()
+
+    @Serializable @SerialName("put_badge")
+    data class PutBadge(val badge: BadgeW) : ServerOp()
+
+    @Serializable @SerialName("del_badge")
+    data class DeleteBadge(val id: String) : ServerOp()
+
+    @Serializable @SerialName("set_badges")
+    data class SetBadges(val member: String, val badges: List<String>) : ServerOp()
+
     @Serializable @SerialName("kick")
     data class Kick(val member: String, val ban: Boolean = false) : ServerOp()
 
@@ -291,7 +329,7 @@ sealed class ServerDown {
     data class Welcome(val state: ServerStateW, val keys: KeysW, val term: Long, val host: String) : ServerDown()
 
     @Serializable @SerialName("denied")
-    data class JoinDenied(val reason: String) : ServerDown()
+    data class JoinDenied(val reason: String, /** Proof that a stand-in may say so: whoever knocks doesn't know the server yet. */ @SerialName("c") val cert: Bytes? = null) : ServerDown()
 
     @Serializable @SerialName("keys")
     data class Keys(val keys: KeysW, val state: ServerStateW, val term: Long, val host: String) : ServerDown()

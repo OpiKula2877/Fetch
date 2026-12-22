@@ -115,6 +115,11 @@ sealed class Frame {
         @SerialName("sg") val signature: Bytes,
     ) : Frame()
 
+    /** Finding and handing over files between two phones, since 1.1. Relays don't keep these. */
+    @Serializable
+    @SerialName("peer")
+    data class Peer(@SerialName("s") val signal: PeerSignal) : Frame()
+
     /**
      * A piece of a deflated [UpW] (member to server) or [ServerDown] (server to member).
      * The envelope around it proves who sent it.
@@ -172,6 +177,9 @@ sealed class Body {
         @SerialName("th") val threadRoot: String? = null,
         /** Post title, forum rooms only. */
         @SerialName("ti") val title: String? = null,
+        @SerialName("fx") val fxw: FxW? = null,
+        /** Written somewhere else first. */
+        @SerialName("fw") val forwarded: Boolean = false,
     ) : Body()
 
     @Serializable @SerialName("media")
@@ -190,6 +198,10 @@ sealed class Body {
         @SerialName("wf") val waveform: List<Int>? = null,
         @SerialName("rp") val replyTo: String? = null,
         @SerialName("th") val threadRoot: String? = null,
+        @SerialName("fx") val fxw: FxW? = null,
+        @SerialName("fw") val forwarded: Boolean = false,
+        /** [Pieces.root] of the bytes themselves, so others in the chat can pass them on once the media server forgot them. */
+        @SerialName("rt") val root: String? = null,
     ) : Body()
 
     @Serializable @SerialName("edit")
@@ -254,6 +266,16 @@ sealed class Body {
 
     @Serializable @SerialName("leave")
     data class GroupLeave(@SerialName("g") val groupId: String) : Body()
+
+    // Since 1.1. Older versions drop kinds they don't know, so these are never numbered: a number would leave a hole.
+
+    /** The background everybody in a chat may share. The latest [at] wins; an empty [value] takes it away. */
+    @Serializable @SerialName("backdrop")
+    data class Backdrop(val value: String, val at: Long, @SerialName("p") val picture: Media? = null) : Body()
+
+    /** "I opened these and they burned." */
+    @Serializable @SerialName("burned")
+    data class Burned(val ids: List<String>) : Body()
 
     // Server rooms only:
 

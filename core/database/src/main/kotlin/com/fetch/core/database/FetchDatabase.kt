@@ -20,9 +20,10 @@ import javax.inject.Singleton
         GroupMemberEntity::class, ProcessedEventEntity::class, PendingFrameEntity::class,
         ServerEntity::class, ServerKeyEntity::class, ServerLogEntity::class, ServerAssetEntity::class,
         InviteCodeEntity::class, PollVoteEntity::class, CallEntity::class,
+        StickerEntity::class, ClipEntity::class, FileEntity::class, ScheduledEntity::class,
     ],
-    version = 4,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    version = 5,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
     exportSchema = true,
 )
 abstract class FetchDatabase : RoomDatabase() {
@@ -37,6 +38,9 @@ abstract class FetchDatabase : RoomDatabase() {
     abstract fun events(): EventDao
     abstract fun servers(): ServerDao
     abstract fun calls(): CallDao
+    abstract fun library(): LibraryDao
+    abstract fun files(): FileDao
+    abstract fun scheduled(): ScheduledDao
 
     companion object {
         const val NAME = "fetch.db"
@@ -73,4 +77,7 @@ object DatabaseModule {
     @Provides fun events(db: FetchDatabase) = db.events()
     @Provides fun servers(db: FetchDatabase) = db.servers()
     @Provides fun calls(db: FetchDatabase) = db.calls()
+    @Provides fun library(db: FetchDatabase) = db.library()
+    @Provides fun files(db: FetchDatabase) = db.files()
+    @Provides fun scheduled(db: FetchDatabase) = db.scheduled()
 }

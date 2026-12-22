@@ -45,11 +45,11 @@ class CallCoreTest {
         val core = CallCore(this, this, this, w.scope.backgroundScope, { w.scope.currentTime + 1_000_000 }, onFinished = { records += it })
         val state get() = core.state.value
 
-        override suspend fun send(to: IdentityW, signal: CallSignal, stored: Boolean) {
-            w.log += Triple(id, to.sign, signal)
-            if (!online || w.lose(id, to.sign, signal)) return
+        override suspend fun send(to: Party, signal: CallSignal, stored: Boolean) {
+            w.log += Triple(id, to.id, signal)
+            if (!online || w.lose(id, to.id, signal)) return
             delay(w.latency(signal))
-            val other = w.phones[to.sign] ?: return
+            val other = w.phones[to.id] ?: return
             if (other.online) other.core.onSignal(identity, signal) else if (stored) other.kept += identity to signal
         }
 

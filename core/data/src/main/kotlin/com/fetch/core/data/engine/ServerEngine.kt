@@ -92,6 +92,13 @@ class ServerEngine @Inject constructor(
         override fun typing(conversationId: String, name: String, active: Boolean) = engine.noteTyping(conversationId, name, active)
         override suspend fun voice(conversationId: String, who: IdentityW, tag: String, inside: Boolean) { voice?.onVoice(conversationId, who, tag, inside) }
         override suspend fun voiceProbe(serverId: String) { voice?.onProbe(serverId) }
+        override suspend fun direct(from: IdentityW, frame: Frame) {
+            when (frame) {
+                is Frame.Call -> engine.calls?.onSignal(from, frame.signal)
+                is Frame.Peer -> engine.peers?.onPeer(from, frame.signal)
+                else -> Unit
+            }
+        }
         override fun error(text: String) { _errors.tryEmit(text) }
         override fun saveMedia(id: String, mime: String, bytes: ByteArray): String? = engine.mediaSink?.invoke(id, mime, bytes)
         override suspend fun markRead(conversationId: String) = engine.markRead(conversationId)
@@ -114,6 +121,8 @@ class ServerEngine @Inject constructor(
             override suspend fun submit(conversationId: String, opId: String, body: Body) = core.submit(conversationId, opId, body)
             override suspend fun typing(conversationId: String, active: Boolean) = core.typing(conversationId, active)
             override suspend fun onProfileChanged() = core.profileChanged()
+            override suspend fun myId(conversationId: String) = core.keysIn(conversationId)?.identity?.sign
+            override suspend fun mayBlast(conversationId: String) = core.mayBlast(conversationId)
             override suspend fun onPresence(online: Boolean) {
                 core.setForeground(online)
                 core.announce(online)
@@ -121,8 +130,13 @@ class ServerEngine @Inject constructor(
         }
     }
 
-    suspend fun create(name: String, accent: Long) = core.create(name, accent)
-    suspend fun join(code: String): String = try { core.join(code) } catch (e: ProtocolException) { throw FetchException(e.message ?: "That's not an invite code") }
+    suspend fun create(name: String, accent: Long, mask: Mask? = null) = core.create(name, accent, mask?.fit())
+    suspend fun setMask(serverId: String, mask: Mask?) = core.setMask(serverId, mask?.fit())
+    private fun Mask.fit() = copy(name = name.trim().take(48).ifEmpty { throw FetchException("Pick a name") }, avatar = avatar?.let { shrink(it, 128, 7_500) })
+
+    /** Our keys in this room: on some servers we go by others than our own. */
+    suspend fun keysIn(conversationId: String): LocalKeys = core.keysIn(conversationId) ?: identity.keys()
+    suspend fun join(code: String, mask: Mask? = null): String = try { core.join(code, mask?.fit()) } catch (e: ProtocolException) { throw FetchException(e.message ?: "That's not an invite code") }
     suspend fun invite(serverId: String, maxUses: Int, validMs: Long) = core.invite(serverId, maxUses, validMs)
     suspend fun admin(serverId: String, op: ServerOp) = core.admin(serverId, op)
     suspend fun putAsset(serverId: String, key: String, data: ByteArray?) = core.putAsset(serverId, key, data)

@@ -51,6 +51,7 @@ import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchTextField
 import com.fetch.core.designsystem.FetchTopBar
+import com.fetch.core.designsystem.PictureBadge
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.Pill
 import com.fetch.core.designsystem.tint
@@ -72,14 +73,13 @@ fun CreateServerScreen(onBack: () -> Unit, onCreated: (String) -> Unit, vm: Crea
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(28.dp))
             Box(
-                Modifier.clip(RoundedCornerShape(26.dp)).clickable(onClickLabel = "Pick a picture") {
+                Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "Pick a picture") {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
             ) {
                 if (s.icon != null || s.name.isNotBlank()) Avatar(s.name.ifBlank { "?" }, s.icon, size = 84.dp, square = true)
-                else Box(Modifier.size(84.dp).background(c.surfaceHigh).border(0.5.dp, c.stroke, RoundedCornerShape(26.dp)), contentAlignment = Alignment.Center) {
-                    Icon(FetchIcons.Camera, null, tint = c.textSecondary, modifier = Modifier.size(22.dp))
-                }
+                else Box(Modifier.size(84.dp).background(c.surfaceHigh, RoundedCornerShape(26.dp)).border(0.5.dp, c.stroke, RoundedCornerShape(26.dp)))
+                PictureBadge(84.dp, Modifier.matchParentSize(), square = true)
             }
             Spacer(Modifier.height(24.dp))
             FetchTextField(s.name, vm::setName, Modifier.fillMaxWidth(), label = "Server name", placeholder = "The Den", onDone = vm::create, error = s.error)
@@ -89,13 +89,15 @@ fun CreateServerScreen(onBack: () -> Unit, onCreated: (String) -> Unit, vm: Crea
                 Spacer(Modifier.height(8.dp))
                 ColourPicker(s.accent, vm::setAccent)
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(18.dp))
+            MaskChoice(s.mask, vm::setMask, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(18.dp))
             Fact(FetchIcons.Storage, "Runs on this phone", "Everything is stored here and stays encrypted on the way to members. While your phone is off, messages wait for it.")
             Fact(FetchIcons.Shield, "You approve every guest", "An invite code only lets someone knock. You can take access back at any time.")
             Fact(FetchIcons.Eye, "The host can read it all", "Like any server, the phone that runs this one sees every room on it.")
             Spacer(Modifier.height(16.dp))
         }
-        FetchButton("Create server", vm::create, Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), enabled = s.name.isNotBlank() && !s.busy, loading = s.busy)
+        FetchButton("Create server", vm::create, Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), enabled = s.name.isNotBlank() && s.mask?.name?.isBlank() != true && !s.busy, loading = s.busy)
     }
 }
 
@@ -171,8 +173,11 @@ fun JoinServerScreen(onBack: () -> Unit, onDone: () -> Unit, onOpen: (serverId: 
                 )
                 Spacer(Modifier.height(14.dp))
                 Text("Members of a server make these codes. After you send it, someone there has to let you in.", style = Fetch.type.small, color = c.textMuted)
+                Spacer(Modifier.height(22.dp))
+                MaskChoice(s.mask, vm::setMask)
+                Spacer(Modifier.height(16.dp))
             }
         }
-        FetchButton("Ask to join", vm::join, Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), enabled = s.code.isNotBlank() && !s.busy, loading = s.busy)
+        FetchButton("Ask to join", vm::join, Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), enabled = s.code.isNotBlank() && s.mask?.name?.isBlank() != true && !s.busy, loading = s.busy)
     }
 }

@@ -20,10 +20,18 @@ data class MediaFlags(
     @SerialName("m") val mic: Boolean = true,
     @SerialName("c") val camera: Boolean = false,
     @SerialName("s") val screen: Boolean = false,
+    /** This phone has a second channel for short sounds. 1.0 doesn't. */
+    @SerialName("b") val sounds: Boolean = false,
 )
 
 /** Somebody we may be in a call with. */
-data class Party(val identity: IdentityW, val name: String, val avatar: ByteArray?, val maySpeak: Boolean = true) {
+data class Party(
+    val identity: IdentityW, val name: String, val avatar: ByteArray?, val maySpeak: Boolean = true,
+    /** Who we are to them, when it isn't who we usually are. */
+    val me: String? = null,
+    /** Room we know them from. Our keys may differ there. */
+    val room: String? = null,
+) {
     val id: String get() = identity.sign
     override fun equals(other: Any?) = other is Party && other.identity == identity && other.name == name &&
         other.maySpeak == maySpeak && other.avatar.contentEquals(avatar)

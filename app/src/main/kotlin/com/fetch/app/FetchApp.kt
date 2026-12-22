@@ -10,10 +10,20 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.fetch.core.call.CallManager
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.LockRepository
+import com.fetch.core.data.ChatRepository
+import com.fetch.core.data.EventRepository
+import com.fetch.core.data.PlannedEvent
+import com.fetch.core.data.UpdateRepository
+import com.fetch.core.data.ScheduleRepository
 import com.fetch.core.data.ServerRepository
+import kotlinx.coroutines.flow.collectLatest
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.ConnectionMode
+import com.fetch.core.model.Conversation
+import com.fetch.core.model.ConversationType
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +48,12 @@ class FetchApp : Application() {
     @Inject lateinit var servers: ServerRepository
 
     @Inject lateinit var calls: CallManager
+    @Inject lateinit var files: com.fetch.core.call.FileShare
+    @Inject lateinit var later: ScheduleRepository
     @Inject lateinit var callPresenter: CallPresenter
+    @Inject lateinit var events: EventRepository
+    @Inject lateinit var chats: ChatRepository
+    @Inject lateinit var updates: UpdateRepository
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -58,12 +73,46 @@ class FetchApp : Application() {
             ) { has, mode, hosted -> has to effective(mode, hosted) }.distinctUntilChanged().collect { (has, mode) ->
                 if (has) {
                     engine.start()
+                    files.start()
                     applyConnectionMode(mode)
                 }
             }
         }
         // Null right after a start only means nothing is known yet: an alarm set earlier stays.
-        scope.launch { servers.nextBotRun.drop(1).distinctUntilChanged().collect { BotAlarm.set(this@FetchApp, it) } }
+        scope.launch { servers.nextBotRun.drop(1).distinctUntilChanged().collect { WakeAlarm.set(this@FetchApp, WakeAlarm.Kind.BOT, it) } }
+        scope.launch {
+            later.next.collectLatest { at ->
+                WakeAlarm.set(this@FetchApp, WakeAlarm.Kind.LATER, at)
+                if (at == null) return@collectLatest
+                kotlinx.coroutines.delay((at - System.currentTimeMillis()).coerceAtLeast(0))
+                // On its own: sending changes what is next, which would cancel this block halfway through.
+                scope.launch { sendLater() }
+            }
+        }
+        // Trial builds can be pointed at a test server; released ones only ever ask GitHub.
+        if (BuildConfig.DEBUG) java.io.File(filesDir, "update-feed").takeIf { it.exists() }?.readText()?.trim()?.let { updates.feed = "$it/latest"; updates.home = "$it/" }
+        scope.launch {
+            identity.identity.first { it != null }
+            while (true) { updates.check(now = false); kotlinx.coroutines.delay(3_600_000) }
+        }
+        scope.launch {
+            events.reminders.collectLatest { all ->
+                while (true) {
+                    remind(all)
+                    val next = all.firstOrNull { it.first > System.currentTimeMillis() }?.first
+                    WakeAlarm.set(this@FetchApp, WakeAlarm.Kind.EVENT, next)
+                    if (next == null) return@collectLatest
+                    kotlinx.coroutines.delay((next - System.currentTimeMillis()).coerceAtLeast(0) + 200)
+                }
+            }
+        }
+        scope.launch {
+            kotlinx.coroutines.flow.combine(chats.conversations(), settings.settings) { list, s -> list to (s.notificationPreview && !s.appLockEnabled) }.collectLatest { (list, open) ->
+                // Many changes come at once; one drawing is enough.
+                kotlinx.coroutines.delay(400)
+                drawWidget(list, open)
+            }
+        }
         com.fetch.core.data.engine.EngineTrace.enabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) scope.launch {
             engine.relayStatus.collect { st ->
@@ -100,10 +149,51 @@ class FetchApp : Application() {
         })
     }
 
-    /** The alarm for a bot went off. If the process was gone, starting it already brings the connection back. */
-    fun onBotAlarm() {
+    /** Something is due. If the process was gone, starting it already brings the connection back. */
+    fun onAlarm(kind: WakeAlarm.Kind) {
         onIdentityReady()
-        scope.launch { servers.wakeBots() }
+        scope.launch {
+            when (kind) {
+                WakeAlarm.Kind.BOT -> servers.wakeBots()
+                WakeAlarm.Kind.LATER -> sendLater()
+                WakeAlarm.Kind.EVENT -> remind(events.reminders.first())
+            }
+        }
+    }
+
+    private val remembered by lazy { getSharedPreferences("reminders", MODE_PRIVATE) }
+    private val reminding = Mutex()
+
+    /** Speaks up once about everything that came due since the last look, unless it is long over. */
+    private suspend fun remind(all: List<Pair<Long, PlannedEvent>>) = reminding.withLock {
+        val s = settings.current()
+        val now = System.currentTimeMillis()
+        val since = remembered.getLong("seen", now)
+        remembered.edit().putLong("seen", now).apply()
+        if (!s.notificationsEnabled) return@withLock
+        all.filter { it.first in (since + 1)..now && it.second.event.at > now - 2 * 3_600_000 }.distinctBy { it.second.messageId }
+            .forEach { (_, e) -> notifier.event(e, now, secret = !s.notificationPreview) }
+    }
+
+    /** A new version has just taken over. The old one was on screen a moment ago, so say where it went. */
+    fun onUpdated() = notifier.updated(updates.installed)
+
+    fun refreshWidget() {
+        scope.launch { val s = settings.current(); drawWidget(chats.conversations().first(), s.notificationPreview && !s.appLockEnabled) }
+    }
+
+    private fun drawWidget(list: List<Conversation>, open: Boolean) {
+        if (!ChatsWidget.placed(this)) return
+        ChatsWidget.draw(this, notifier, list.filterNot { it.muted }.sumOf { it.unread }, if (open) list.filter { it.type != ConversationType.SELF }.take(5) else null)
+    }
+
+    private suspend fun sendLater() {
+        if (!identity.hasIdentity) return
+        engine.start()
+        later.run()
+        // In economy mode nothing else would keep the connection until the message has left.
+        kotlinx.coroutines.delay(WakeAlarm.AWAKE - 5_000)
+        if (connectionMode() == ConnectionMode.ECONOMY && calls.state.value == null && !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) engine.stop()
     }
 
     /** Called once an identity exists (after onboarding or restore). */

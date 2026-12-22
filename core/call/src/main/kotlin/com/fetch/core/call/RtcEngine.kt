@@ -57,7 +57,25 @@ data class IceSetup(
     val turnPassword: String = "",
     /** Only through the TURN server: the other side sees its address instead of ours. */
     val relayOnly: Boolean = false,
-)
+) {
+    internal fun config(): PeerConnection.RTCConfiguration {
+        val servers = stun.filter { it.isNotBlank() && !relayOnly }.mapNotNull { url ->
+            runCatching { PeerConnection.IceServer.builder(url).createIceServer() }.getOrNull()
+        } + listOfNotNull(
+            turnUrl.takeIf { it.isNotBlank() }?.let { url ->
+                runCatching { PeerConnection.IceServer.builder(url).setUsername(turnUser).setPassword(turnPassword).createIceServer() }.getOrNull()
+            },
+        )
+        return PeerConnection.RTCConfiguration(servers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            iceTransportsType = if (relayOnly) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL
+            keyType = PeerConnection.KeyType.ECDSA
+        }
+    }
+}
 
 data class PeerVideo(val camera: VideoTrack, val screen: VideoTrack)
 
@@ -227,6 +245,11 @@ class RtcEngine(
         return RtcLink(peer, offerer, events).also { connections[peer] = it }
     }
 
+    /** What people's sound boards say, on a thread of WebRTC's. */
+    @Volatile var onSound: (peer: String, data: ByteArray, binary: Boolean) -> Unit = { _, _, _ -> }
+
+    fun sound(peer: String, data: ByteArray, binary: Boolean) { connections[peer]?.sound(data, binary) }
+
     /** Asks every connection how it is doing, and lets it adapt its picture. */
     suspend fun measure(adapt: Boolean = true): Map<String, Measured> {
         val tiers = mutableListOf<Tier>()
@@ -271,6 +294,7 @@ class RtcEngine(
     private inner class RtcLink(val peer: String, offerer: Boolean, private val events: LinkEvents) : Link, PeerConnection.Observer {
         private val pc: PeerConnection
         private val channel: DataChannel
+        private val board: DataChannel
         private var gathered = CompletableDeferred<Unit>()
         /** Candidates found while the description is still being written travel inside it. */
         private var holding = true
@@ -285,24 +309,17 @@ class RtcEngine(
         private var places = emptyList<RtpTransceiver>()
 
         init {
-            val setup = ice
-            val servers = setup.stun.filter { it.isNotBlank() && !setup.relayOnly }.mapNotNull { url ->
-                runCatching { PeerConnection.IceServer.builder(url).createIceServer() }.getOrNull()
-            } + listOfNotNull(
-                setup.turnUrl.takeIf { it.isNotBlank() }?.let { url ->
-                    runCatching { PeerConnection.IceServer.builder(url).setUsername(setup.turnUser).setPassword(setup.turnPassword).createIceServer() }.getOrNull()
-                },
-            )
-            val config = PeerConnection.RTCConfiguration(servers).apply {
-                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-                bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
-                rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
-                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-                iceTransportsType = if (setup.relayOnly) PeerConnection.IceTransportsType.RELAY else PeerConnection.IceTransportsType.ALL
-                keyType = PeerConnection.KeyType.ECDSA
-            }
-            pc = factory.createPeerConnection(config, this) ?: throw CallException("Couldn't open a connection")
+            pc = factory.createPeerConnection(ice.config(), this) ?: throw CallException("Couldn't open a connection")
             channel = pc.createDataChannel("state", DataChannel.Init().apply { negotiated = true; id = 1 })
+            board = pc.createDataChannel("sounds", DataChannel.Init().apply { negotiated = true; id = 2 })
+            board.registerObserver(object : DataChannel.Observer {
+                override fun onBufferedAmountChange(previous: Long) = Unit
+                override fun onStateChange() = Unit
+                override fun onMessage(buffer: DataChannel.Buffer) {
+                    if (closed || buffer.data.remaining() > SoundTalk.PIECE) return
+                    onSound(peer, ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }, buffer.binary)
+                }
+            })
             channel.registerObserver(object : DataChannel.Observer {
                 override fun onBufferedAmountChange(previous: Long) = Unit
                 override fun onStateChange() { if (!closed && channel.state() == DataChannel.State.OPEN) flags?.let(::tell) }
@@ -407,7 +424,11 @@ class RtcEngine(
         override fun tell(flags: MediaFlags) {
             this.flags = flags
             if (closed || channel.state() != DataChannel.State.OPEN) return
-            channel.send(DataChannel.Buffer(ByteBuffer.wrap(WireJson.encodeToString(MediaFlags.serializer(), flags).toByteArray()), false))
+            channel.send(DataChannel.Buffer(ByteBuffer.wrap(WireJson.encodeToString(MediaFlags.serializer(), flags.copy(sounds = true)).toByteArray()), false))
+        }
+
+        fun sound(data: ByteArray, binary: Boolean) {
+            if (!closed && board.state() == DataChannel.State.OPEN) board.send(DataChannel.Buffer(ByteBuffer.wrap(data), binary))
         }
 
         override fun silence(on: Boolean) {
@@ -424,6 +445,8 @@ class RtcEngine(
             _videos.update { it - peer }
             channel.unregisterObserver()
             channel.close()
+            board.unregisterObserver()
+            board.close()
             pc.dispose()
         }
 

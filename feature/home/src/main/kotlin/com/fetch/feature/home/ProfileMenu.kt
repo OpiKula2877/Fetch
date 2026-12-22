@@ -48,7 +48,7 @@ import com.fetch.core.model.PresenceStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class MenuTarget { PROFILE, SHARE_CODE, SETTINGS, PRIVACY, APPEARANCE, RELAYS, ABOUT }
+enum class MenuTarget { PROFILE, SAVED, SHARE_CODE, SETTINGS, PRIVACY, APPEARANCE, RELAYS, ABOUT }
 
 /**
  * The top-right avatar. A tap makes it wobble on a spring with a brief chromatic
@@ -130,6 +130,7 @@ fun ProfileMenu(
             Hairline(Modifier.padding(top = 8.dp))
             val items = buildList {
                 add(Triple("My profile", FetchIcons.User, MenuTarget.PROFILE))
+                add(Triple("Saved messages", FetchIcons.Bookmark, MenuTarget.SAVED))
                 add(Triple("Share code & password", FetchIcons.Qr, MenuTarget.SHARE_CODE))
                 add(Triple("Settings", FetchIcons.Sliders, MenuTarget.SETTINGS))
                 add(Triple("Privacy & security", FetchIcons.Shield, MenuTarget.PRIVACY))

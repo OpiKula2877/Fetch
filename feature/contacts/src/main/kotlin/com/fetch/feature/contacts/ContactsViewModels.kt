@@ -129,7 +129,7 @@ class MyCodeViewModel @Inject constructor(private val identity: IdentityReposito
 @HiltViewModel
 class ContactDetailViewModel @Inject constructor(
     savedState: SavedStateHandle,
-    chats: ChatRepository,
+    private val chats: ChatRepository,
     private val engine: MessagingEngine,
 ) : ViewModel() {
     private val id: String = checkNotNull(savedState["contactId"])
@@ -137,6 +137,7 @@ class ContactDetailViewModel @Inject constructor(
     private val _opened = Channel<String>(Channel.BUFFERED)
     val opened = _opened.receiveAsFlow()
 
+    fun setNickname(name: String) = viewModelScope.launch { chats.setNickname(id, name) }
     fun setVerified(v: Boolean) = viewModelScope.launch { engine.setVerified(id, v) }
     fun block() = viewModelScope.launch { engine.blockContact(id) }
     fun accept() = viewModelScope.launch { runCatching { engine.acceptContact(id) } }

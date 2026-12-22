@@ -82,6 +82,12 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             turnUrl = p[TURN_URL] ?: d.turnUrl,
             turnUser = p[TURN_USER] ?: d.turnUser,
             hideAddress = p[HIDE_ADDRESS] ?: d.hideAddress,
+            nukeFlash = p[NUKE_FLASH] ?: d.nukeFlash,
+            shareOnWifi = p[SHARE_ON_WIFI] ?: d.shareOnWifi,
+            checkUpdates = p[CHECK_UPDATES] ?: d.checkUpdates,
+            entrance = p[ENTRANCE] ?: d.entrance,
+            hearEntrances = p[HEAR_ENTRANCES] ?: d.hearEntrances,
+            hearBoard = p[HEAR_BOARD] ?: d.hearBoard,
         )
     }
 
@@ -119,6 +125,12 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         p[TURN_URL] = s.turnUrl
         p[TURN_USER] = s.turnUser
         p[HIDE_ADDRESS] = s.hideAddress
+        p[NUKE_FLASH] = s.nukeFlash
+        p[SHARE_ON_WIFI] = s.shareOnWifi
+        p[CHECK_UPDATES] = s.checkUpdates
+        p[ENTRANCE] = s.entrance
+        p[HEAR_ENTRANCES] = s.hearEntrances
+        p[HEAR_BOARD] = s.hearBoard
         val bg = s.globalChatBackground
         if (bg != null) p[BACKGROUND] = bg else p.remove(BACKGROUND)
     }
@@ -161,6 +173,12 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val TURN_URL = stringPreferencesKey("turn_url")
         val TURN_USER = stringPreferencesKey("turn_user")
         val HIDE_ADDRESS = booleanPreferencesKey("hide_address")
+        val NUKE_FLASH = booleanPreferencesKey("nuke_flash")
+        val SHARE_ON_WIFI = booleanPreferencesKey("share_on_wifi")
+        val CHECK_UPDATES = booleanPreferencesKey("check_updates")
+        val ENTRANCE = stringPreferencesKey("entrance")
+        val HEAR_ENTRANCES = booleanPreferencesKey("hear_entrances")
+        val HEAR_BOARD = booleanPreferencesKey("hear_board")
         val LAST_SYNC = longPreferencesKey("last_sync")
     }
 }

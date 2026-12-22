@@ -59,7 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import javax.inject.Inject
 
 @AndroidEntryPoint
-class MainActivity : FragmentActivity() {
+class HomeActivity : FragmentActivity() {
     @Inject lateinit var settingsStore: SettingsStore
     @Inject lateinit var identity: IdentityRepository
     @Inject lateinit var lock: LockRepository
@@ -117,7 +117,7 @@ class MainActivity : FragmentActivity() {
                         pendingServer = pendingServer,
                         isForum = ::isForum,
                         onIdentityReady = app::onIdentityReady,
-                        onRestart = { FetchApp.restart(this@MainActivity) },
+                        onRestart = { FetchApp.restart(this@HomeActivity) },
                         onPreviewIntro = { previewIntro = true },
                         onOpenCall = ::openCall,
                     )
@@ -126,7 +126,7 @@ class MainActivity : FragmentActivity() {
                     }
                     Effects(s)
                     AnimatedVisibility(locked && me != null && introDone, enter = fadeIn(tween(120)), exit = fadeOut(tween(220))) {
-                        LockScreen(onWiped = { FetchApp.restart(this@MainActivity) })
+                        LockScreen(onWiped = { FetchApp.restart(this@HomeActivity) })
                     }
                     if (obscured.value) PrivacyCover()
                     if (!introDone) {

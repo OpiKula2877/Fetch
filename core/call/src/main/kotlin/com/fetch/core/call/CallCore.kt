@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 /** How signals reach other phones. */
 interface CallNet {
     /** Seals [signal] for one person. [stored] ones wait on relays for a phone that is offline. */
-    suspend fun send(to: IdentityW, signal: CallSignal, stored: Boolean)
+    suspend fun send(to: Party, signal: CallSignal, stored: Boolean)
     /** Tells a server that we are in one of its voice rooms, or left it. */
     suspend fun sayVoice(conversationId: String, tag: String, inside: Boolean)
 }
@@ -34,7 +34,7 @@ interface CallDirectory {
     suspend fun people(conversationId: String): List<Party>
     suspend fun person(conversationId: String, id: String): Party? = people(conversationId).firstOrNull { it.id == id }
 
-    data class Place(val title: String, val avatar: ByteArray?, val maySpeak: Boolean = true)
+    data class Place(val title: String, val avatar: ByteArray?, val maySpeak: Boolean = true, /** Our id there, if it isn't [me]. */ val me: String? = null)
 }
 
 /** A media connection to one phone. Implemented with WebRTC, and by a fake in tests. */
@@ -118,7 +118,7 @@ class CallCore(
         var tend: Job? = null
         val id get() = party.id
         /** The lower id offers. */
-        val weOffer get() = directory.me < id
+        val weOffer get() = (party.me ?: directory.me) < id
 
         fun reset() {
             tend?.cancel(); flush?.cancel(); link?.close()
@@ -139,6 +139,7 @@ class CallCore(
         var connectedAt: Long? = null
         val peers = linkedMapOf<String, Peer>()
         val jobs = mutableListOf<Job>()
+        val me get() = place.me ?: directory.me
         val group get() = conv.takeIf { kind == CallKind.GROUP }
         fun here() = CallSignal.Here(call, tag, group, video, clock())
     }
@@ -186,7 +187,7 @@ class CallCore(
         val call = if (kind == CallKind.ROOM) conv else running?.call ?: newId()
         val people = directory.people(conv)
         if (kind != CallKind.ROOM && people.isEmpty()) throw CallException("There's nobody to call")
-        val s = Session(call, conv, kind, false, video, directory.me, place)
+        val s = Session(call, conv, kind, false, video, place.me ?: directory.me, place)
         session = s
         over -= call
         mine = MediaFlags(mic = place.maySpeak, camera = video && place.maySpeak)
@@ -195,7 +196,7 @@ class CallCore(
             people.take(MAX_RING).forEach { s.peers[it.id] = Peer(it) }
             ring(s)
         } else {
-            running?.people?.forEach { (id, seat) -> if (id != directory.me) people.firstOrNull { it.id == id }?.let { s.peers[id] = Peer(it).apply { tag = seat.tag } } }
+            running?.people?.forEach { (id, seat) -> if (id != s.me) people.firstOrNull { it.id == id }?.let { s.peers[id] = Peer(it).apply { tag = seat.tag } } }
         }
         settle(s)
     }
@@ -216,7 +217,7 @@ class CallCore(
 
     /** We are in: let everyone know, connect to those we know of and keep both going. */
     private suspend fun settle(s: Session) {
-        seat(s.conv, s.call, s.video, directory.me, s.tag, Long.MAX_VALUE)
+        seat(s.conv, s.call, s.video, s.me, s.tag, Long.MAX_VALUE)
         s.peers.values.filter { it.tag != null }.forEach { it.state = LinkState.CONNECTING; connect(s, it) }
         publish()
         if (s.incoming || s.kind == CallKind.ROOM || s.peers.values.any { it.tag != null }) announce(s)
@@ -335,7 +336,7 @@ class CallCore(
         val s = Session(r.call, conv, kind, true, r.video, from.id, place)
         s.peers[from.id] = Peer(from).apply { tag = r.tag }
         _ongoing.value[conv]?.takeIf { it.call == r.call }?.people?.forEach { (id, seat) ->
-            if (id != directory.me && id != from.id) directory.person(conv, id)?.let { p -> s.peers[id] = Peer(p).apply { tag = seat.tag } }
+            if (id != s.me && id != from.id) directory.person(conv, id)?.let { p -> s.peers[id] = Peer(p).apply { tag = seat.tag } }
         }
         session = s
         farewell?.cancel()
@@ -521,7 +522,7 @@ class CallCore(
         }
         override fun health(health: Health) = mine { onHealth(s, p, health) }
         override fun flags(flags: MediaFlags) = mine {
-            p.flags = if (p.party.maySpeak) flags else MediaFlags(mic = false)
+            p.flags = if (p.party.maySpeak) flags else MediaFlags(mic = false, sounds = flags.sounds)
             if (!p.flags.mic) p.speaking = false
             publish()
         }
@@ -682,7 +683,7 @@ class CallCore(
                 now != p.party -> {
                     p.party = now
                     p.link?.silence(!now.maySpeak)
-                    if (!now.maySpeak) p.flags = MediaFlags(mic = false)
+                    if (!now.maySpeak) p.flags = MediaFlags(mic = false, sounds = p.flags.sounds)
                 }
             }
         }
@@ -722,7 +723,7 @@ class CallCore(
     private fun drop(s: Session) {
         s.jobs.forEach { it.cancel() }
         s.peers.values.forEach { it.reset() }
-        unseat(s.conv, s.call, directory.me, s.tag)
+        unseat(s.conv, s.call, s.me, s.tag)
         note(over, s.call)
         if (session === s) session = null
     }
@@ -771,7 +772,7 @@ class CallCore(
     )
 
     private fun send(to: Party, signal: CallSignal, stored: Boolean = false) {
-        scope.launch { runCatching { net.send(to.identity, signal, stored) } }
+        scope.launch { runCatching { net.send(to, signal, stored) } }
     }
 
     private fun note(set: LinkedHashSet<String>, id: String) {

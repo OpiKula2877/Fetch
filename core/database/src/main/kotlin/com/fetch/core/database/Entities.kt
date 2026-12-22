@@ -29,7 +29,11 @@ data class ContactEntity(
     val lookJson: String? = null,
     val banner: ByteArray? = null,
     val motion: ByteArray? = null,
-)
+    /** What we call them. Never leaves this phone. */
+    val nickname: String? = null,
+) {
+    val shownName: String get() = nickname ?: displayName
+}
 
 @Entity(tableName = "sessions")
 data class SessionEntity(
@@ -58,11 +62,17 @@ data class ConversationEntity(
     val left: Boolean = false,
     /** Set for rooms of a server; the id is then `srv:<server>:<room>`. */
     val serverId: String? = null,
+    /** The background everybody here may share, who set it and when. [background] stays our own. */
+    val sharedBackground: String? = null,
+    @ColumnInfo(defaultValue = "0") val sharedAt: Long = 0,
+    val sharedBy: String? = null,
+    /** OWN or SHARED once picked. Until then the shared one shows as long as we have none of our own. */
+    val backgroundMode: String? = null,
 )
 
 @Entity(
     tableName = "messages",
-    indices = [Index("conversationId", "createdAt"), Index("threadRootId"), Index("expiresAt")],
+    indices = [Index("conversationId", "createdAt"), Index("threadRootId"), Index("expiresAt"), Index("conversationId", "fx")],
 )
 data class MessageEntity(
     @PrimaryKey val id: String,
@@ -89,6 +99,13 @@ data class MessageEntity(
     /** Serialized Body for kinds the plain columns can't hold: polls, stickers, forum titles. */
     val extraJson: String? = null,
     val pinnedAt: Long? = null,
+    /** Kind of effect, see Fx in :core:protocol. The rest of it is in [extraJson]. */
+    val fx: String? = null,
+    /** When it happens: a bomb, a nuke, a capsule, an event. */
+    val fxAt: Long? = null,
+    /** The message it belongs to: the game of a move. */
+    val fxRef: String? = null,
+    @ColumnInfo(defaultValue = "0") val forwarded: Boolean = false,
 )
 
 @Entity(tableName = "reactions", primaryKeys = ["messageId", "senderId", "emoji"], indices = [Index("messageId")])
@@ -188,6 +205,13 @@ data class ServerEntity(
     val joinedAt: Long,
     /** Invite code while we wait to be let in, so the request can be sent again. */
     val inviteCode: String? = null,
+    /** On this server we go by keys of our own, made from ours and the server's, so nobody can tell it's us. */
+    @ColumnInfo(defaultValue = "0") val ownKeys: Boolean = false,
+    /** Our id there when it isn't our real one. */
+    val myId: String? = null,
+    /** Name and picture we use there instead of our profile's. */
+    val myName: String? = null,
+    val myAvatar: ByteArray? = null,
 )
 
 /** Epoch keys. roomId is empty for the key everyone on the server holds. */
@@ -240,4 +264,67 @@ data class CallEntity(
     /** Talking time; 0 when nobody connected. */
     val durationMs: Long,
     val seen: Boolean,
+)
+
+// ───────────────────────── things kept on this phone ─────────────────────────
+
+/** A sticker that can be sent anywhere. [id] is the hash of its picture, so the same one is never kept twice. */
+@Entity(tableName = "stickers")
+data class StickerEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val data: ByteArray,
+    /** Frames on one sheet, if it moves. */
+    val sheet: ByteArray? = null,
+    /** MINE, OTHERS or SERVER. */
+    val source: String,
+    /** Who or where it came from. */
+    val origin: String? = null,
+    val favourite: Boolean = false,
+    val addedAt: Long,
+    val usedAt: Long = 0,
+)
+
+@Entity(tableName = "clips")
+data class ClipEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val mime: String,
+    val data: ByteArray,
+    val durationMs: Long,
+    val source: String,
+    val favourite: Boolean = false,
+    val addedAt: Long,
+)
+
+/** A file offered in a chat, and how much of it is here. */
+@Entity(tableName = "files", indices = [Index("messageId")])
+data class FileEntity(
+    /** Fingerprint of the whole file; the same file sent twice is stored once. */
+    @PrimaryKey val hash: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    /** OFFERED, WAITING, LOADING, READY or GONE. */
+    val state: String,
+    val path: String? = null,
+    /** Bytes already here and checked. */
+    val done: Long = 0,
+    val messageId: String,
+    val conversationId: String,
+    val updatedAt: Long,
+)
+
+/** A message that leaves at [at]. */
+@Entity(tableName = "scheduled", indices = [Index("at")])
+data class ScheduledEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val text: String,
+    /** FxW JSON. */
+    val fxJson: String? = null,
+    val replyTo: String? = null,
+    val threadRoot: String? = null,
+    val at: Long,
+    val createdAt: Long,
 )

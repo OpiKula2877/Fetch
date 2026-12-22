@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,8 @@ import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
+import com.fetch.core.designsystem.FetchSheet
+import com.fetch.core.designsystem.FetchTextField
 import com.fetch.core.designsystem.FetchTopBar
 import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.Panel
@@ -43,6 +46,7 @@ import com.fetch.core.model.ContactState
 fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit, onCall: (contactId: String, video: Boolean) -> Unit, vm: ContactDetailViewModel = hiltViewModel()) {
     val contact by vm.contact.collectAsStateWithLifecycle()
     val c = Fetch.colors
+    var naming by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.opened.collect(onOpenConversation) }
     val p = contact
@@ -51,6 +55,10 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
         if (p == null) return@Column
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             ProfileHeader(p.id, p.displayName, p.avatar, banner = p.banner, motion = p.motion, look = p.look, presence = p.presence, line = presenceLine(p), about = p.about) {
+                if (p.realName != p.displayName) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("calls themselves ${p.realName}", style = Fetch.type.meta, color = c.textMuted)
+                }
                 if (p.introducedBy != null) {
                     Spacer(Modifier.height(6.dp))
                     Text("added by ${p.introducedBy} · not verified by you", style = Fetch.type.meta, color = c.textMuted)
@@ -90,6 +98,8 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
                 Spacer(Modifier.height(6.dp))
             }
             Spacer(Modifier.height(16.dp))
+            Panel { ListRow("Nickname", subtitle = if (p.realName != p.displayName) p.displayName else "Call them whatever you like. Only you see it.", icon = FetchIcons.Edit, onClick = { naming = true }) }
+            Spacer(Modifier.height(16.dp))
             if (p.state != ContactState.BLOCKED) {
                 Panel { ListRow("Block ${p.displayName}", icon = FetchIcons.Close, destructive = true, onClick = { confirmBlock = true }) }
             } else {
@@ -97,6 +107,16 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
             }
             Spacer(Modifier.height(32.dp))
             }
+        }
+    }
+    if (naming && p != null) FetchSheet(onDismiss = { naming = false }) {
+        var name by remember { mutableStateOf(if (p.realName != p.displayName) p.displayName else "") }
+        Column(Modifier.imePadding().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text("Nickname for ${p.realName}", style = Fetch.type.title, color = c.text)
+            Spacer(Modifier.height(12.dp))
+            FetchTextField(name, { name = it.take(40) }, placeholder = p.realName, onDone = { vm.setNickname(name); naming = false })
+            Spacer(Modifier.height(14.dp))
+            FetchButton(if (name.isBlank()) "Use their own name" else "Save", { vm.setNickname(name); naming = false }, Modifier.fillMaxWidth())
         }
     }
     if (confirmBlock && p != null) {

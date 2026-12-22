@@ -91,6 +91,39 @@ data class IceW(
     @SerialName("c") val sdp: String,
 )
 
+/**
+ * "Who has this file?" and the handshake for passing it on. [hash] names the file, [conversation] the chat it
+ * was sent to: a phone only answers people it shares that chat with. In a private chat it is empty, because
+ * both sides call that chat by the other one's name.
+ */
+@Serializable
+sealed class PeerSignal {
+    abstract val hash: String
+
+    @Serializable
+    @SerialName("want")
+    data class Want(@SerialName("h") override val hash: String, @SerialName("c") val conversation: String = "") : PeerSignal()
+
+    @Serializable
+    @SerialName("have")
+    data class Have(@SerialName("h") override val hash: String) : PeerSignal()
+
+    @Serializable
+    @SerialName("sdp")
+    data class Sdp(
+        @SerialName("h") override val hash: String,
+        /** One handover; a second try gets a new one. */
+        @SerialName("i") val session: String,
+        @SerialName("o") val offer: Boolean,
+        @SerialName("d") val data: Bytes,
+        @SerialName("c") val conversation: String = "",
+    ) : PeerSignal()
+
+    @Serializable
+    @SerialName("ice")
+    data class Ice(@SerialName("h") override val hash: String, @SerialName("i") val session: String, @SerialName("l") val candidates: List<IceW>) : PeerSignal()
+}
+
 /** Session descriptions are long and repetitive; deflated they fit the envelope's 4 KB padding step. */
 object SdpCodec {
     private const val MAX = 256 * 1024

@@ -1,5 +1,6 @@
 package com.fetch.feature.settings
 
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import com.fetch.core.designsystem.AppIcon
+import com.fetch.core.model.LookCode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.designsystem.BannerImage
@@ -82,22 +93,32 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     var motion by remember { mutableStateOf(p.motion) }
     var banner by remember { mutableStateOf(p.banner) }
     var look by remember { mutableStateOf(p.look) }
+    var cutting by remember { mutableStateOf<Bitmap?>(null) }
     val images = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch { vm.loadAvatar(uri)?.let { avatar = it.still; motion = it.motion } }
     }
     val wide = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch { vm.loadBanner(uri)?.let { banner = it } }
+        if (uri != null) scope.launch { cutting = vm.openBanner(uri) }
+    }
+    val template = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri -> if (uri != null) vm.saveTemplate(uri) }
+    cutting?.let { src ->
+        BannerEditor(src, avatar, name.ifBlank { "?" }, look, { part -> scope.launch { vm.cutBanner(src, part)?.let { banner = it }; cutting = null } }, { cutting = null })
     }
     // Exactly what contacts will see, updated with every tap below.
     Box(Modifier.clip(RoundedCornerShape(16.dp)).border(0.5.dp, c.stroke, RoundedCornerShape(16.dp)).background(c.bg).testTag("profile_preview")) {
-        ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, look, about = about)
+        ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, look, about = about, onPicture = { photo.launch(images) }, onBanner = { wide.launch(images) })
     }
     Spacer(Modifier.height(14.dp))
     Group {
-        ListRow(if (avatar == null) "Add a photo or GIF" else "Change photo or GIF", subtitle = if (motion != null) "Moving picture" else null, icon = FetchIcons.Camera, onClick = { photo.launch(images) })
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FetchButton("Photo", { photo.launch(images) }, Modifier.weight(1f), secondary = true, icon = FetchIcons.Camera)
+            FetchButton("GIF", { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif"))) }, Modifier.weight(1f), secondary = true, icon = FetchIcons.Play)
+        }
+        if (motion != null) Text("Your picture moves. Everybody can turn moving profiles off for themselves.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
         if (avatar != null) ListRow("Remove photo", icon = FetchIcons.Close, onClick = { avatar = null; motion = null })
         ListRow(if (banner == null) "Add a banner" else "Change banner", icon = FetchIcons.Image, onClick = { wide.launch(images) })
+        ListRow("Save a banner template", subtitle = "A PNG that shows which part is used", icon = FetchIcons.Download, onClick = { template.launch("fetch-banner.png") })
         if (banner != null) ListRow("Remove banner", icon = FetchIcons.Close, onClick = { banner = null })
     }
     FetchTextField(name, { name = it.take(40) }, label = "Name")
@@ -116,7 +137,7 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     Group("frame") {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PictureFrame.entries.forEach { f ->
-                Choice(f.label(), look.frame == f, "Frame", { look = look.copy(frame = f) }) {
+                Choice(if (f == PictureFrame.ESSENCE) "Blue essence" else f.label(), look.frame == f, "Frame", { look = look.copy(frame = f) }) {
                     ProfilePicture(name.ifBlank { "?" }, avatar, look = look.copy(frame = f), size = 40.dp)
                 }
             }
@@ -192,9 +213,61 @@ internal fun AppearancePage(vm: SettingsViewModel) {
     Group("effects") {
         Toggle("Server looks", "Rooms wear their server's colours and background", s.serverLooks, { v -> vm.update { it.copy(serverLooks = v) } })
         Toggle("Moving profiles", "GIF pictures, frames and effects", s.motion, { v -> vm.update { it.copy(motion = v) } })
+        Toggle("Nuke flash", "A white screen when a nuke goes off. Turn off if flashing light bothers you", s.nukeFlash, { v -> vm.update { it.copy(nukeFlash = v) } })
         Toggle("Film grain", "A faint texture over black", s.grain, { v -> vm.update { it.copy(grain = v) } })
         Toggle("CRT scanlines", "Subtle tube lines over the whole app", s.crtEffect, { v -> vm.update { it.copy(crtEffect = v) } })
     }
+    Icons()
+    ShareLook(vm, s)
+}
+
+@Composable
+private fun Icons() {
+    val c = Fetch.colors
+    val context = LocalContext.current
+    var now by remember { mutableStateOf(AppIcon.current(context)) }
+    Group("app icon") {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            AppIcon.entries.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { i ->
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { AppIcon.use(context, i); now = i }.padding(vertical = 4.dp).semantics { contentDescription = "Icon ${i.label}" + if (now == i) ", in use" else "" }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.border(1.5.dp, if (now == i) c.text else Color.Transparent, RoundedCornerShape(21.dp)).padding(4.dp).size(58.dp).clip(RoundedCornerShape(17.dp)).border(0.5.dp, c.stroke, RoundedCornerShape(17.dp)), contentAlignment = Alignment.Center) {
+                                // Launchers show the middle two thirds of an icon.
+                                Image(painterResource(i.back), null, Modifier.requiredSize(87.dp))
+                                Image(painterResource(i.front), null, Modifier.requiredSize(87.dp))
+                            }
+                            Text(i.label, style = Fetch.type.label, color = if (now == i) c.text else c.textMuted, modifier = Modifier.padding(top = 5.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Note("Your launcher may need a moment, and may move the icon.")
+}
+
+@Composable
+private fun ShareLook(vm: SettingsViewModel, s: AppSettings) {
+    val c = Fetch.colors
+    val clipboard = LocalClipboardManager.current
+    val mine = LookCode.of(s).write()
+    var pasted by rememberSaveable { mutableStateOf("") }
+    val found = LookCode.read(pasted)
+    Group("share your look") {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(mine, style = Fetch.type.meta, color = c.textSecondary, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                Pill("Copy", false, { clipboard.setText(AnnotatedString(mine)); vm.tell("Copied") })
+            }
+            Spacer(Modifier.height(12.dp))
+            FetchTextField(pasted, { pasted = it.take(400) }, label = "Somebody else's look", placeholder = "fetch-look:…")
+            Spacer(Modifier.height(10.dp))
+            FetchButton(if (pasted.isNotBlank() && found == null) "That isn't a look" else "Put it on", { found?.let { l -> vm.update { l.on(it) }; pasted = "" } }, Modifier.fillMaxWidth(), secondary = true, enabled = found != null)
+        }
+    }
+    Note("Colours, tone, bubbles and drawn backgrounds. Photos are never part of it. In a chat, send it with plus, then My look.")
 }
 
 /** A scrap of a chat that shows every choice on the page as it is made. */

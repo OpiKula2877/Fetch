@@ -6,12 +6,18 @@ import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.ChatRepository
+import com.fetch.core.data.FoundMessage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.mapLatest
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.LocalIdentity
 import com.fetch.core.data.LockRepository
 import com.fetch.core.data.ServerRepository
 import com.fetch.core.data.ServerStatus
 import com.fetch.core.data.ServerSummary
+import com.fetch.core.data.UpdateRepository
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.ConnectionMode
@@ -19,6 +25,8 @@ import com.fetch.core.model.ContactState
 import com.fetch.core.model.Conversation
 import com.fetch.core.model.PresenceStatus
 import com.fetch.core.model.RelayState
+import com.fetch.core.model.Release
+import com.fetch.core.model.UpdateState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +49,7 @@ data class HomeState(
     val unreadChats: Int = 0,
 )
 
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -51,6 +60,7 @@ class HomeViewModel @Inject constructor(
     private val settings: SettingsStore,
     servers: ServerRepository,
     calls: CallManager,
+    private val updates: UpdateRepository,
 ) : ViewModel() {
     private fun <T> Flow<T>.state(initial: T) = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
@@ -65,6 +75,12 @@ class HomeViewModel @Inject constructor(
             unreadChats = list.count { it.unread > 0 && !it.muted },
         )
     }.state(HomeState())
+
+    /** A newer version, unless it was left for later. */
+    val update: StateFlow<UpdateState> = combine(updates.state, updates.later) { s, later -> if (s is UpdateState.Ready && s.release.version == later || s is UpdateState.Failed && (s.release == null || s.release?.version == later)) UpdateState.Current() else s }.state(UpdateState.Current())
+    fun later(r: Release) = updates.leaveForLater(r.version)
+    fun askAgain() = updates.ask()
+    fun install(r: Release) { viewModelScope.launch { updates.install(r) } }
 
     /** Servers we're on, for the rail. */
     val servers: StateFlow<List<ServerSummary>> = servers.servers().map { l -> l.filter { it.status == ServerStatus.ACTIVE } }.state(emptyList())
@@ -96,6 +112,13 @@ class HomeViewModel @Inject constructor(
         identity.setStatus(status)
         runCatching { engine.broadcastPresence(foreground = true) }
     }
+
+    private val query = MutableStateFlow("")
+    /** Messages found for what is typed into the search field. */
+    val found: StateFlow<List<FoundMessage>> = query.debounce(200).mapLatest { chats.search(it).take(60) }.state(emptyList())
+    fun search(text: String) { query.value = text }
+
+    suspend fun openSaved(): String = engine.openSaved()
 
     fun lockNow() = lock.lock()
 }

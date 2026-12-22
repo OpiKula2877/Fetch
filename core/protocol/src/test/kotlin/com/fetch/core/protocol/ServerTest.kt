@@ -323,4 +323,104 @@ class ServerTest {
         assertNull(r.add("a", Chunk("00".repeat(8), 0, 1, byteArrayOf(1, 2, 3))))
         assertEquals(32, "ab".repeat(32).hexToBytes().size)
     }
+
+    // ── 1.1: rights of one person, only members, levels ──
+
+    private fun ServerStateW.may(p: Person, bit: Long) = ServerRules.can(this, p.id, bit)
+
+    @Test fun oneMember_getsRightsNobodyElseHas() {
+        var s = fresh().plus(bruno).plus(cleo)
+        assertFalse(s.may(bruno, Perm.CHANGE_LOOK))
+        s = reduce(s, owner, ServerOp.SetPerms(bruno.id, Perm.CHANGE_LOOK or Perm.MANAGE_BOTS, Perm.SEND)).state
+        assertTrue(s.may(bruno, Perm.CHANGE_LOOK))
+        assertTrue(s.may(bruno, Perm.MANAGE_BOTS))
+        assertFalse(s.may(cleo, Perm.CHANGE_LOOK))
+        // A personal no holds in every room.
+        assertFalse(ServerRules.canIn(s, bruno.id, s.text(), Perm.SEND))
+        val open = s.copy(rooms = s.rooms.map { it.copy(overrides = mapOf(RoleW.EVERYONE to OverrideW(allow = Perm.SEND))) })
+        assertFalse(ServerRules.canIn(open, bruno.id, open.text(), Perm.SEND))
+        assertTrue(ServerRules.canIn(open, cleo.id, open.text(), Perm.SEND))
+    }
+
+    @Test fun personalRights_cantHideOrOpenRooms() {
+        val s = reduce(fresh().plus(bruno), owner, ServerOp.SetPerms(bruno.id, 0, Perm.VIEW)).state
+        assertEquals(0L, s.member(bruno.id)!!.deny)
+        assertTrue(ServerRules.canView(s, bruno.id, s.text().id))
+    }
+
+    @Test fun personalRights_followTheRanks() {
+        val base = fresh()
+        val manager = RoleW("manager-1", "Manager", position = 20, permissions = Perm.DEFAULT or Perm.MANAGE_ROLES or Perm.INVITE)
+        val s = reduce(base, owner, ServerOp.PutRole(manager)).state.plus(bruno, manager.id).plus(cleo)
+        reduce(s, bruno, ServerOp.SetPerms(cleo.id, Perm.INVITE, 0))
+        denied { reduce(s, bruno, ServerOp.SetPerms(cleo.id, Perm.BAN, 0)) }
+        denied { reduce(s, bruno, ServerOp.SetPerms(bruno.id, Perm.INVITE, 0)) }
+        denied { reduce(s, bruno, ServerOp.SetPerms(owner.id, 0, Perm.INVITE)) }
+        denied { reduce(s, cleo, ServerOp.SetPerms(bruno.id, 0, Perm.INVITE)) }
+        denied { reduce(s, owner, ServerOp.SetPerms(owner.id, 0, Perm.INVITE)) }
+    }
+
+    @Test fun lookRight_changesColours_butNotTheName() {
+        val s = reduce(fresh().plus(bruno), owner, ServerOp.SetPerms(bruno.id, Perm.CHANGE_LOOK, 0)).state
+        assertEquals(5L, reduce(s, bruno, ServerOp.EditServer(s.name, s.about, 5, LookW(backdrop = "grid"))).state.accent)
+        denied { reduce(s, bruno, ServerOp.EditServer("Mine now", s.about, 5)) }
+        ServerRules.checkPost(s, bruno.id, ServerRules.ASSETS, Body.Asset("banner", ByteArray(10)), null, null, now)
+        // Whoever may change the server still may change its looks, unless told otherwise.
+        val boss = reduce(s, owner, ServerOp.SetPerms(bruno.id, Perm.MANAGE_SERVER, 0)).state
+        assertTrue(boss.may(bruno, Perm.CHANGE_LOOK))
+    }
+
+    @Test fun onlyMembers_stopsNewCodes_oldCodes_andTheQueue_evenForTheOwner() {
+        val token = InviteCode.newToken()
+        val invite = InviteW("invite-01", InviteCode.hash(token), owner.id, now, 0, 0)
+        var o = reduce(fresh(), owner, ServerOp.PutInvite(invite))
+        o = reduce(o.state, bruno, ServerOp.Join("Bruno", token), o.private)
+        assertEquals(1, o.private.requests.size)
+        val shut = reduce(o.state, owner, ServerOp.OnlyMembers(true), o.private)
+        assertTrue(shut.state.onlyMembers)
+        assertEquals(listOf(bruno.id), shut.refused.map { it.id })
+        assertTrue(shut.private.requests.isEmpty())
+        denied { reduce(shut.state, owner, ServerOp.PutInvite(invite.copy(id = "invite-02", tokenHash = InviteCode.hash(InviteCode.newToken()))), shut.private) }
+        denied { reduce(shut.state, cleo, ServerOp.Join("Cleo", token), shut.private) }
+        denied { reduce(shut.state, owner, ServerOp.Decide(bruno.id, true), o.private) }
+        // The code itself was kept: it works again once the doors open.
+        val open = reduce(shut.state, owner, ServerOp.OnlyMembers(false), shut.private)
+        assertEquals(1, reduce(open.state, cleo, ServerOp.Join("Cleo", token), open.private).private.requests.size)
+        denied { reduce(o.state.plus(cleo), cleo, ServerOp.OnlyMembers(false), o.private) }
+    }
+
+    @Test fun nuke_isARightOfItsOwn_andTheHostChecksIt() {
+        val s = fresh().plus(bruno, fresh().modRole())
+        val room = s.text().id
+        val nuke = Body.Text("<NUKE>", fxw = Fx.Nuke(now + 5_000).wire())
+        val sweep = Body.Text("<SWEEP_TIME>", fxw = Fx.Sweep(listOf("x")).wire())
+        ServerRules.checkPost(s, owner.id, room, nuke, null, null, now)
+        denied { ServerRules.checkPost(s, bruno.id, room, nuke, null, null, now) }
+        denied { ServerRules.checkPost(s, bruno.id, room, sweep, null, null, now) }
+        denied { ServerRules.checkPost(s, owner.id, room, Body.Text("<NUKE>", fxw = Fx.Nuke(now - 90_000).wire()), null, null, now) }
+        denied { ServerRules.checkPost(s, owner.id, room, Body.Text("x", fxw = Fx.Burn("x").wire()), null, null, now) }
+        val given = reduce(s, owner, ServerOp.SetPerms(bruno.id, Perm.NUKE, 0)).state
+        ServerRules.checkPost(given, bruno.id, room, nuke, null, null, now)
+        ServerRules.checkPost(given, bruno.id, room, sweep, null, null, now)
+    }
+
+    @Test fun badgesAndRewards_needTheRightToManageRoles() {
+        var s = fresh().plus(bruno)
+        val badge = BadgeW("badge-001", "Early bird", "\uD83D\uDC26")
+        s = reduce(s, owner, ServerOp.PutBadge(badge)).state
+        s = reduce(s, owner, ServerOp.SetBadges(bruno.id, listOf(badge.id, "nonsense"))).state
+        assertEquals(listOf(badge.id), s.member(bruno.id)!!.badges)
+        denied { reduce(s, bruno, ServerOp.SetBadges(bruno.id, emptyList())) }
+        s = reduce(s, owner, ServerOp.SetLevels(LevelsW(rewards = mapOf(5 to s.roles.first { it.name == "Moderator" }.id, 6 to "gone", 0 to RoleW.EVERYONE)))).state
+        assertEquals(setOf(5), s.levels.rewards.keys)
+        assertTrue(reduce(s, owner, ServerOp.DeleteBadge(badge.id)).state.member(bruno.id)!!.badges.isEmpty())
+    }
+
+    @Test fun state_ofAnOlderHost_reads_asNothingNew() {
+        val old = WireJson.encodeToString(ServerStateW.serializer(), fresh().copy(features = 0))
+        val s = WireJson.decodeFromString(ServerStateW.serializer(), old)
+        assertEquals(0, s.features)
+        assertFalse(s.onlyMembers)
+        assertEquals(0L, s.members.first().allow)
+    }
 }

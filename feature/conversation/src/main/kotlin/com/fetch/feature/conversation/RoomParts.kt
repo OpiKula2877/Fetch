@@ -53,7 +53,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
+import com.fetch.core.common.Markup
+import com.fetch.core.designsystem.GeistMono
+import com.fetch.core.protocol.Fx
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fetch.core.designsystem.Fetch
@@ -67,6 +73,7 @@ import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.Pill
 import com.fetch.core.designsystem.Time
 import com.fetch.core.model.Message
+import com.fetch.core.protocol.BadgeW
 import com.fetch.core.protocol.Body
 
 /** What a room's messages need from its server: pictures, names and colours. Null in private chats. */
@@ -77,6 +84,8 @@ class RoomLook(
     val avatar: (String) -> ByteArray?,
     val colors: (String) -> Pair<Long, Long>,
     val isBot: (String) -> Boolean = { false },
+    /** Badges and level of a member. */
+    val marks: (String) -> Pair<List<BadgeW>, Int> = { emptyList<BadgeW>() to 0 },
 )
 
 val LocalRoomLook = staticCompositionLocalOf<RoomLook?> { null }
@@ -93,45 +102,60 @@ fun rememberPicture(bytes: ByteArray?): ImageBitmap? = remember(bytes) {
 
 private val TOKEN = Regex(":([a-z0-9_]{2,24}):")
 
-/** Text with the server's own `:emoji:` drawn as pictures and mentions set in bold. */
+/** Text with its marks (`**bold**`, `||hidden||` and so on), the server's own `:emoji:` as pictures and mentions in bold. */
 @Composable
 fun RichText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val look = LocalRoomLook.current
-    if (look == null) {
-        Text(text, style = style, color = color, modifier = modifier)
+    val marked = remember(text) { Markup.parse(text) }
+    val names = look?.names.orEmpty()
+    val emoji = look?.emoji.orEmpty()
+    if (look == null && marked.spans.isEmpty()) {
+        Text(marked.text, style = style, color = color, modifier = modifier)
         return
     }
-    val found = remember(text, look.emoji) { TOKEN.findAll(text).filter { it.groupValues[1] in look.emoji }.toList() }
+    val shown = remember(text) { mutableStateListOf<Int>() }
+    val found = remember(marked, emoji) {
+        TOKEN.findAll(marked.text).filter { it.groupValues[1] in emoji && marked.spans.none { s -> s.style == Markup.Style.CODE && it.range.first >= s.start && it.range.first < s.end } }.toList()
+    }
     // A message that is nothing but a few emoji shows them large.
-    val only = found.size in 1..6 && TOKEN.replace(text, "").isBlank()
+    val only = found.size in 1..6 && TOKEN.replace(marked.text, "").isBlank()
     val side = if (only) 36 else 19
-    val annotated = remember(text, look.emoji, look.names) {
+    val open = shown.toList()
+    val annotated = remember(marked, emoji, names, open, color) {
         buildAnnotatedString {
-            fun plain(part: String) {
-                var from = 0
-                while (from < part.length) {
-                    val at = part.indexOf('@', from)
-                    val name = if (at < 0) null else (look.names + "everyone").filter { part.startsWith(it, at + 1, ignoreCase = true) }.maxByOrNull { it.length }
-                    if (at < 0) { append(part.substring(from)); return }
-                    append(part.substring(from, at))
-                    if (name == null) { append('@'); from = at + 1 } else {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(part.substring(at, at + 1 + name.length)) }
-                        from = at + 1 + name.length
-                    }
-                }
-            }
             var last = 0
             found.forEach { m ->
-                plain(text.substring(last, m.range.first))
+                append(marked.text.substring(last, m.range.first))
                 appendInlineContent(m.groupValues[1], m.value)
                 last = m.range.last + 1
             }
-            plain(text.substring(last))
+            append(marked.text.substring(last))
+            // The text keeps its length, so positions stay valid.
+            if (names.isNotEmpty()) {
+                var at = marked.text.indexOf('@')
+                while (at >= 0) {
+                    val name = (names + "everyone").filter { marked.text.startsWith(it, at + 1, ignoreCase = true) }.maxByOrNull { it.length }
+                    if (name != null) addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), at, at + 1 + name.length)
+                    at = marked.text.indexOf('@', at + 1)
+                }
+            }
+            marked.spans.forEachIndexed { i, s ->
+                when (s.style) {
+                    Markup.Style.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), s.start, s.end)
+                    Markup.Style.ITALIC -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), s.start, s.end)
+                    Markup.Style.STRIKE -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s.start, s.end)
+                    Markup.Style.CODE -> addStyle(SpanStyle(fontFamily = GeistMono, background = color.copy(alpha = 0.1f)), s.start, s.end)
+                    Markup.Style.SPOILER -> if (i in open) addStyle(SpanStyle(background = color.copy(alpha = 0.12f)), s.start, s.end) else {
+                        addStyle(SpanStyle(color = Color.Transparent, background = color.copy(alpha = 0.75f)), s.start, s.end)
+                        addLink(LinkAnnotation.Clickable("spoiler", TextLinkStyles(SpanStyle(color = Color.Transparent, textDecoration = TextDecoration.None))) { shown += i }, s.start, s.end)
+                    }
+                }
+            }
         }
     }
     val inline = found.map { it.groupValues[1] }.distinct().associateWith { name ->
         InlineTextContent(Placeholder(side.sp, side.sp, PlaceholderVerticalAlign.TextCenter)) {
-            rememberPicture(look.emoji[name])?.let { Image(it, name, Modifier.size(side.dp), contentScale = ContentScale.Fit) }
+            rememberPicture(emoji[name])?.let { Image(it, name, Modifier.size(side.dp), contentScale = ContentScale.Fit) }
         }
     }
     Text(annotated, style = style, color = color, modifier = modifier, inlineContent = inline)
@@ -193,32 +217,6 @@ fun PollBody(m: Message, fg: Color, sub: Color, onVote: (List<Int>) -> Unit) {
 private fun until(at: Long) = if (Time.startOfDay(at) == Time.startOfDay(System.currentTimeMillis())) Time.clock(at) else "${Time.day(at)} ${Time.clock(at)}"
 
 // ───────────────────────── sheets ─────────────────────────
-
-@Composable
-fun PlusSheet(canAttach: Boolean, canPoll: Boolean, look: RoomLook?, onPhoto: () -> Unit, onPoll: () -> Unit, onSticker: (String) -> Unit, onEmoji: (String) -> Unit, onDismiss: () -> Unit) {
-    val c = Fetch.colors
-    FetchSheet(onDismiss = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (canAttach) ListRow("Photo", icon = FetchIcons.Image, onClick = onPhoto)
-            if (canPoll) ListRow("Poll", icon = FetchIcons.Poll, onClick = onPoll)
-            if (look != null && look.emoji.isNotEmpty()) {
-                Text("// emoji", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
-                FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    look.emoji.toSortedMap().forEach { (name, bytes) -> PictureButton(bytes, name, 30) { onEmoji(name) } }
-                }
-            }
-            if (look != null && look.stickers.isNotEmpty()) {
-                Text("// stickers", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
-                FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    look.stickers.toSortedMap().forEach { (name, bytes) -> PictureButton(bytes, name, 84) { onSticker(name) } }
-                }
-            }
-            if (look != null && look.emoji.isEmpty() && look.stickers.isEmpty()) {
-                Text("This server has no emoji or stickers of its own yet.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(16.dp))
-            }
-        }
-    }
-}
 
 @Composable
 fun PictureButton(bytes: ByteArray, name: String, side: Int, onClick: () -> Unit) {
@@ -286,12 +284,23 @@ fun PinnedSheet(pinned: List<Message>, onJump: (Message) -> Unit, onDismiss: () 
 }
 
 /** A message in a few words, for previews. */
-fun describe(m: Message): String = when (m.kind) {
-    com.fetch.core.model.MessageKind.VOICE -> "Voice message"
-    com.fetch.core.model.MessageKind.IMAGE -> m.body.ifBlank { "Photo" }
-    com.fetch.core.model.MessageKind.STICKER -> "Sticker"
-    com.fetch.core.model.MessageKind.POLL -> "Poll: ${m.body}"
-    else -> m.title ?: m.body
+fun describe(m: Message): String {
+    val fx = m.effect as? Fx
+    return when {
+        fx is Fx.Sticker -> "Sticker"
+        fx is Fx.Clip -> "Sound: ${fx.name}"
+        fx is Fx.Round -> "Video message"
+        fx is Fx.File -> fx.name
+        fx == Fx.Ink -> "Message in invisible ink"
+        fx != null && (fx.secret || fx is Fx.Nuke || fx is Fx.Sweep || fx is Fx.Event || fx is Fx.Game) -> Fx.fallback(fx)
+        else -> when (m.kind) {
+            com.fetch.core.model.MessageKind.VOICE -> "Voice message"
+            com.fetch.core.model.MessageKind.IMAGE -> m.body.ifBlank { "Photo" }
+            com.fetch.core.model.MessageKind.STICKER -> "Sticker"
+            com.fetch.core.model.MessageKind.POLL -> "Poll: ${m.body}"
+            else -> m.title ?: m.body
+        }
+    }
 }
 
 // ───────────────────────── suggestions ─────────────────────────

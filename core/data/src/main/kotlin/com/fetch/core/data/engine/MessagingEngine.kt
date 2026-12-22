@@ -42,6 +42,7 @@ import com.fetch.core.model.SystemEvent
 import com.fetch.core.nostr.Filter
 import com.fetch.core.nostr.NostrEvent
 import com.fetch.core.nostr.RelayPool
+import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.ContactCode
 import com.fetch.core.protocol.ContactProof
@@ -49,11 +50,14 @@ import com.fetch.core.protocol.Content
 import com.fetch.core.protocol.DoubleRatchet
 import com.fetch.core.protocol.Envelope
 import com.fetch.core.protocol.Frame
+import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.GapTracker
 import com.fetch.core.protocol.GroupMemberW
 import com.fetch.core.protocol.GroupSigning
 import com.fetch.core.protocol.GroupW
 import com.fetch.core.protocol.IdentityW
+import com.fetch.core.protocol.LocalKeys
+import com.fetch.core.protocol.PeerSignal
 import com.fetch.core.protocol.ProfileW
 import com.fetch.core.protocol.ProtocolException
 import com.fetch.core.protocol.RatchetMessage
@@ -65,6 +69,8 @@ import com.fetch.core.protocol.SenderChain
 import com.fetch.core.protocol.SenderKeys
 import com.fetch.core.protocol.SessionSetup
 import com.fetch.core.protocol.WireJson
+import com.fetch.core.protocol.fx
+import com.fetch.core.protocol.wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,6 +110,15 @@ internal interface RoomLink {
     suspend fun typing(conversationId: String, active: Boolean)
     suspend fun onProfileChanged()
     suspend fun onPresence(online: Boolean)
+    /** Whether we may set off a nuke in this room. */
+    suspend fun mayBlast(conversationId: String): Boolean
+    /** Who we are there: on some servers we go by another id. */
+    suspend fun myId(conversationId: String): String?
+}
+
+/** Hears phones that look for a file, or have one. */
+interface PeerLink {
+    suspend fun onPeer(from: IdentityW, signal: PeerSignal)
 }
 
 /**
@@ -133,6 +148,7 @@ class MessagingEngine @Inject constructor(
     internal val transport = Transport(pool, outbox, messages, clock)
     @Volatile internal var rooms: RoomLink? = null
     @Volatile var calls: CallLink? = null
+    @Volatile var peers: PeerLink? = null
     private val mutex = Mutex()
     private var jobs = emptyList<Job>()
     @Volatile private var started = false
@@ -153,6 +169,7 @@ class MessagingEngine @Inject constructor(
 
     private val pendingReceipts = mutableMapOf<String, MutableMap<String, MutableSet<String>>>()
     private val me: String get() = identity.keys().identity.sign
+    private suspend fun meIn(conv: ConversationEntity): String = (if (conv.type == ConversationType.ROOM.name) rooms?.myId(conv.id) else null) ?: me
 
     // ───────────────────────── lifecycle ─────────────────────────
 
@@ -209,8 +226,14 @@ class MessagingEngine @Inject constructor(
      * Sends a call signal straight to one person. It needs no ratchet session: the envelope is signed and
      * sealed, and everything secret about a call is agreed on by the two phones themselves (DTLS-SRTP).
      */
-    suspend fun sendCall(to: IdentityW, signal: CallSignal, stored: Boolean): Boolean {
-        val event = transport.wrap(identity.keys(), to.target(), Frame.Call(signal), null, track = false, fleeting = !stored)
+    suspend fun sendCall(to: IdentityW, signal: CallSignal, stored: Boolean, keys: LocalKeys = identity.keys()): Boolean {
+        val event = transport.wrap(keys, to.target(), Frame.Call(signal), null, track = false, fleeting = !stored)
+        return transport.publish(event, null, tracked = false)
+    }
+
+    /** Asks for a file, or answers. Relays pass it on and forget it: who isn't there now can't help now. */
+    suspend fun sendPeer(to: IdentityW, signal: PeerSignal, keys: LocalKeys = identity.keys()): Boolean {
+        val event = transport.wrap(keys, to.target(), Frame.Peer(signal), null, track = false, fleeting = true)
         return transport.publish(event, null, tracked = false)
     }
 
@@ -262,7 +285,7 @@ class MessagingEngine @Inject constructor(
                     about = "", avatar = existing?.avatar, state = ContactState.OUTGOING_REQUEST.name, verified = false,
                     safetyCode = SafetyCode.compute(keys.identity, them), presence = PresenceStatus.OFFLINE.name,
                     lastSeen = null, addedAt = ts, introducedBy = null, pendingEphemeral = ek.private.toHex(),
-                    theirEphemeral = null, requestedAt = ts,
+                    theirEphemeral = null, requestedAt = ts, nickname = existing?.nickname,
                 ),
             )
             send(them.target(), Frame.ContactRequest(identity.profileW(), ek.public.toHex(), proof, ts), null)
@@ -364,6 +387,7 @@ class MessagingEngine @Inject constructor(
             is Frame.GroupLeave -> onGroupLeave(from, frame.groupId)
             is Frame.ServerChunk -> afterCommit += { rooms?.onFrame(from, frame) }
             is Frame.Call -> afterCommit += { calls?.onSignal(from, frame.signal) }
+            is Frame.Peer -> afterCommit += { peers?.onPeer(from, frame.signal) }
         }
     }
 
@@ -380,7 +404,7 @@ class MessagingEngine @Inject constructor(
             state = ContactState.INCOMING_REQUEST.name, verified = existing?.verified ?: false,
             safetyCode = SafetyCode.compute(identity.keys().identity, from), presence = PresenceStatus.OFFLINE.name,
             lastSeen = null, addedAt = existing?.addedAt ?: clock.now(), introducedBy = null,
-            pendingEphemeral = null, theirEphemeral = f.ephemeral, requestedAt = f.timestamp,
+            pendingEphemeral = null, theirEphemeral = f.ephemeral, requestedAt = f.timestamp, nickname = existing?.nickname,
         )
         if (existing?.state == ContactState.OUTGOING_REQUEST.name) {
             contacts.upsert(c)
@@ -437,6 +461,7 @@ class MessagingEngine @Inject constructor(
         val (after, plaintext) = try {
             DoubleRatchet.decrypt(before, RatchetMessage(f.header, f.ciphertext))
         } catch (e: Exception) {
+            trace { "can't open a message from ${from.sign.take(8)}: ${e.message}" }
             return
         }
         saveSession(contact.id, after)
@@ -483,18 +508,23 @@ class MessagingEngine @Inject constructor(
         }
         when (val b = c.body) {
             is Body.Text -> receiveMessage(sender, convId, c, MessageKind.TEXT, b.text, b.replyTo, b.threadRoot, null)
+            is Body.Backdrop -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                val named = groupIdOf(c.conversationId)
+                val group = named?.takeIf { groupId == null && groups.members(it).any { m -> m.memberId == sender.id } }
+                applyShared(group ?: convId, b, sender.id, sender.shownName)
+            }
+            is Body.Burned -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                burned(sender, b.ids)
+            }
             is Body.Media -> {
                 val att = AttachmentJ(
                     mime = b.mime, size = b.size, durationMs = b.durationMs, width = b.width, height = b.height,
                     remoteUrl = b.url, sha256 = b.sha256, key = b.key?.b64(), waveform = b.waveform, caption = b.caption,
                     localPath = b.inline?.let { mediaSink?.invoke(c.messageId, b.mime, it) },
                 )
-                val kind = when {
-                    b.mime.startsWith("audio") -> MessageKind.VOICE
-                    b.mime.startsWith("image") -> MessageKind.IMAGE
-                    else -> MessageKind.FILE
-                }
-                receiveMessage(sender, convId, c, kind, b.caption, b.replyTo, b.threadRoot, att.encode())
+                receiveMessage(sender, convId, c, kindOf(b), b.caption, b.replyTo, b.threadRoot, att.encode())
             }
             is Body.Edit -> messages.edit(b.target, sender.id, b.text.take(MAX_TEXT), clock.now())
             is Body.Delete -> if (messages.markDeleted(b.target, sender.id) > 0) reactions.deleteFor(listOf(b.target))
@@ -508,7 +538,7 @@ class MessagingEngine @Inject constructor(
             }
             is Body.Typing -> _typing.update { all ->
                 val conv = (all[convId] ?: emptyMap()).toMutableMap()
-                if (b.active) conv[sender.displayName] = clock.now() + 6_000 else conv.remove(sender.displayName)
+                if (b.active) conv[sender.shownName] = clock.now() + 6_000 else conv.remove(sender.shownName)
                 all + (convId to conv)
             }
             is Body.Presence -> {
@@ -532,9 +562,9 @@ class MessagingEngine @Inject constructor(
             }
             is Body.DisappearingTimer -> {
                 conversations.setDisappearing(convId, b.seconds)
-                systemMessage(convId, SystemEvent.DISAPPEARING_CHANGED, "${sender.displayName} set disappearing messages to ${formatDuration(b.seconds)}")
+                systemMessage(convId, SystemEvent.DISAPPEARING_CHANGED, "${sender.shownName} set disappearing messages to ${formatDuration(b.seconds)}")
             }
-            is Body.Screenshot -> systemMessage(convId, SystemEvent.SCREENSHOT, "${sender.displayName} took a screenshot of this conversation")
+            is Body.Screenshot -> systemMessage(convId, SystemEvent.SCREENSHOT, "${sender.shownName} took a screenshot of this conversation")
             is Body.ProfileUpdate -> {
                 contacts.upsert(sender.copy(displayName = b.profile.name.take(64), about = b.profile.about.take(280), avatar = b.profile.avatar, lookJson = b.profile.look?.json()))
                 conversations.get(dmId(sender.id))?.let { conversations.upsert(it.copy(title = b.profile.name.take(64))) }
@@ -574,29 +604,28 @@ class MessagingEngine @Inject constructor(
         val now = clock.now()
         if (conversations.get(convId) == null && groupIdOf(convId) == null) ensureDirectConversation(sender)
         val conv = conversations.get(convId) ?: return
-        val inserted = messages.insert(
-            MessageEntity(
+        val m = MessageEntity(
                 id = c.messageId, conversationId = convId, senderId = sender.id, mine = false, kind = kind.name,
                 body = body.take(MAX_TEXT), createdAt = c.sentAt.coerceAtMost(now), receivedAt = now,
                 state = DeliveryState.RECEIVED.name, replyToId = replyTo, threadRootId = threadRoot,
                 expiresIn = c.expiresIn, attachmentJson = attachment, seq = c.seq,
-            ),
-        )
-        if (inserted == -1L) return
+            ).effects(c.body) { f -> if (f is Fx.Nuke || f is Fx.Sweep) mayBlast(conv, sender.id) else true }
+        // A bomb that went off before it got here: there's nothing left to show.
+        if (m.fx == Fx.BOMB && (m.fxAt ?: 0) <= now) return
+        if (messages.insert(m) == -1L) return
         conversations.touch(convId, c.sentAt.coerceAtMost(now))
-        _typing.update { all -> all[convId]?.let { all + (convId to (it - sender.displayName)) } ?: all }
+        _typing.update { all -> all[convId]?.let { all + (convId to (it - sender.shownName)) } ?: all }
         if (activeConversation == convId) {
             afterCommit += { markRead(convId) }
         } else if (!conv.muted) {
             val s = settings.current()
             if (s.notificationsEnabled) {
-                val title = if (conv.type == ConversationType.GROUP.name) conv.title else sender.displayName
+                val title = if (conv.type == ConversationType.GROUP.name) conv.title else sender.shownName
+                val line = previewOf(kind.name, body, m.fx).orEmpty()
                 val text = when {
                     !s.notificationPreview -> "New message"
-                    kind == MessageKind.VOICE -> "Voice message"
-                    kind == MessageKind.IMAGE -> "Photo"
-                    conv.type == ConversationType.GROUP.name -> "${sender.displayName}: $body"
-                    else -> body
+                    conv.type == ConversationType.GROUP.name -> "${sender.shownName}: $line"
+                    else -> line
                 }
                 afterCommit += { notifier.message(convId, title, text, sender.avatar) }
             }
@@ -605,32 +634,135 @@ class MessagingEngine @Inject constructor(
 
     // ───────────────────────── outgoing ─────────────────────────
 
-    suspend fun sendText(conversationId: String, text: String, replyTo: String? = null, threadRoot: String? = null): String {
-        val clean = text.trim().take(MAX_TEXT)
+    suspend fun sendText(
+        conversationId: String, text: String, replyTo: String? = null, threadRoot: String? = null, fx: Fx? = null, forwarded: Boolean = false,
+    ): String {
+        val clean = (if (fx == null) text else Fx.fallback(fx, text)).trim().take(MAX_TEXT)
         if (clean.isEmpty()) throw FetchException("Message is empty")
-        return sendMessage(conversationId, MessageKind.TEXT, clean, replyTo, threadRoot, null) {
-            Body.Text(clean, replyTo, threadRoot)
+        return sendMessage(conversationId, MessageKind.TEXT, clean, replyTo, threadRoot, null, Body.Text(clean, replyTo, threadRoot, fxw = fx?.wire(), forwarded = forwarded))
+    }
+
+    // ───────────────────────── effects on a whole chat ─────────────────────────
+
+    /** In a private chat both may; in a group its admins; in a room whoever the server gave the right. */
+    private suspend fun mayBlast(conv: ConversationEntity, who: String): Boolean = when (conv.type) {
+        ConversationType.GROUP.name -> groups.members(conv.id).any { it.memberId == who && it.role in setOf("owner", "admin") }
+        ConversationType.ROOM.name -> rooms?.mayBlast(conv.id) == true
+        else -> true
+    }
+
+    suspend fun mayBlast(conversationId: String): Boolean = conversations.get(conversationId)?.let { mayBlast(it, me) } == true
+
+    private suspend fun blasts(conversationId: String): List<Blasts.Nuke> = settle(messages.blasts(conversationId))
+
+    suspend fun nuke(conversationId: String, fuse: Long): String {
+        if (!mayBlast(conversationId)) throw FetchException("You can't use a nuke here")
+        val now = clock.now()
+        if (blasts(conversationId).any { it.ticking(now) }) throw FetchException("A nuke is already ticking here")
+        return sendText(conversationId, "", fx = Fx.Nuke(now + fuse.coerceIn(Fx.MIN_FUSE, Fx.MAX_FUSE)))
+    }
+
+    /** Takes back every nuke of the chat, ticking or blown. */
+    suspend fun sweep(conversationId: String): String {
+        if (!mayBlast(conversationId)) throw FetchException("You can't turn back time here")
+        val targets = blasts(conversationId).filterNot { it.swept }.map { it.id }
+        if (targets.isEmpty()) throw FetchException("There's nothing to take back")
+        return sendText(conversationId, "", fx = Fx.Sweep(targets))
+    }
+
+    /** Opens a message that burns. From now on it has seconds to live, even if the app is closed. */
+    suspend fun openBurning(messageId: String) = locked {
+        val m = messages.get(messageId) ?: return@locked
+        val f = m.effect as? Fx.Burn ?: return@locked
+        if (m.mine || m.expiresAt != null) return@locked
+        val now = clock.now()
+        messages.light(messageId, now, now + f.seconds.coerceIn(3, 60) * 1000L + AFTERGLOW)
+        contacts.get(m.senderId)?.let { c ->
+            val told = content(m.conversationId, 0, Body.Burned(listOf(messageId)))
+            sendToContact(c, told, told.messageId)
+        }
+    }
+
+    /** Somebody read what we sent to burn. Our own copy goes once nobody is left to read it. */
+    private suspend fun burned(reader: ContactEntity, ids: List<String>) = ids.take(50).forEach { id ->
+        val m = messages.get(id)?.takeIf { it.mine && it.fx == Fx.BURN } ?: return@forEach
+        val conv = conversations.get(m.conversationId) ?: return@forEach
+        val readers = if (conv.type == ConversationType.GROUP.name) groups.members(conv.id).map { it.memberId } - me else listOfNotNull(conv.peerId)
+        if (reader.id !in readers) return@forEach
+        reactions.upsert(ReactionEntity(id, reader.id, "\uD83D\uDD25", clock.now()))
+        val done = reactions.of(id).filter { it.emoji == "\uD83D\uDD25" }.map { it.senderId }.toSet()
+        if (readers.all { it in done }) messages.burnOut(id, clock.now())
+    }
+
+    // ───────────────────────── shared background ─────────────────────────
+
+    /** Sets the background everybody in the chat may use. [value] is a preset, or empty with a [picture]; both empty removes it. */
+    suspend fun setShared(conversationId: String, value: String, picture: Body.Media? = null, localPath: String? = null) = locked {
+        val conv = conversations.get(conversationId) ?: return@locked
+        if (conv.left) throw FetchException("You're no longer in this group")
+        val b = Body.Backdrop(value, maxOf(clock.now(), conv.sharedAt + 1), picture)
+        applyShared(conversationId, b, me, "You", localPath)
+        val c = content(conversationId, 0, b)
+        deliver(conv, c, c.messageId)
+    }
+
+    private suspend fun applyShared(convId: String, b: Body.Backdrop, by: String, name: String, localPath: String? = null) {
+        if (b.at > clock.now() + 10 * 60_000) return
+        val conv = conversations.get(convId) ?: return
+        val stored = when {
+            localPath != null -> "image:$localPath"
+            b.picture != null -> REMOTE + WireJson.encodeToString(Body.serializer(), b.picture!!)
+            else -> b.value.take(64).takeIf { it.isNotEmpty() && !it.startsWith("image:") }
+        }
+        if (conversations.setShared(convId, stored, b.at, by) == 0) return
+        // Known only to be passed on to people who join later.
+        shared[convId] = b
+        if (conv.sharedBackground != stored) {
+            systemMessage(convId, SystemEvent.BACKGROUND, if (stored == null) "$name removed the shared background" else "$name set a shared background")
+        }
+    }
+
+    private val shared = java.util.concurrent.ConcurrentHashMap<String, Body.Backdrop>()
+
+    // ───────────────────────── things to keep ─────────────────────────
+
+    /** The chat with ourselves. It never leaves this phone. */
+    suspend fun openSaved(): String {
+        if (conversations.get(SAVED) == null) {
+            conversations.upsert(ConversationEntity(id = SAVED, type = ConversationType.SELF.name, title = "Saved messages", avatar = null, peerId = null, lastMessageAt = clock.now()))
+        }
+        return SAVED
+    }
+
+    /** Sends a copy of a message somewhere else. */
+    suspend fun forward(messageId: String, to: String): String {
+        val m = messages.get(messageId) ?: throw FetchException("That message is gone")
+        if (!forwardable(m)) throw FetchException("This message can't be forwarded")
+        if (to == SAVED) openSaved()
+        val marked = to != SAVED
+        return when (val b = contentFromEntity(m)?.body) {
+            is Body.Text -> sendText(to, b.text, fx = b.fx, forwarded = marked)
+            is Body.Media -> {
+                val local = AttachmentCodec.decode(m.attachmentJson)?.localPath
+                sendMedia(to, b.copy(replyTo = null, threadRoot = null, forwarded = marked), local)
+            }
+            else -> throw FetchException("This message can't be forwarded")
         }
     }
 
     /** Called by the media layer once the blob is inline-sized or uploaded. */
     suspend fun sendMedia(conversationId: String, body: Body.Media, localPath: String?): String {
-        val kind = when {
-            body.mime.startsWith("audio") -> MessageKind.VOICE
-            body.mime.startsWith("image") -> MessageKind.IMAGE
-            else -> MessageKind.FILE
-        }
         val att = AttachmentJ(
             mime = body.mime, size = body.size, durationMs = body.durationMs, width = body.width, height = body.height,
             localPath = localPath, remoteUrl = body.url, sha256 = body.sha256, key = body.key?.b64(),
             waveform = body.waveform, caption = body.caption,
         )
-        return sendMessage(conversationId, kind, body.caption, body.replyTo, body.threadRoot, att.encode()) { body }
+        return sendMessage(conversationId, kindOf(body), body.caption, body.replyTo, body.threadRoot, att.encode(), body)
     }
 
     private suspend fun sendMessage(
         conversationId: String, kind: MessageKind, text: String, replyTo: String?, threadRoot: String?,
-        attachment: String?, body: () -> Body,
+        attachment: String?, body: Body,
     ): String = locked {
         val conv = conversations.get(conversationId) ?: throw FetchException("Conversation not found")
         if (conv.left) throw FetchException("You're no longer in this group")
@@ -638,18 +770,17 @@ class MessagingEngine @Inject constructor(
         val now = clock.now()
         val seq = nextSeq(conversationId)
         val expiresIn = conv.disappearingSeconds
-        messages.insert(
-            MessageEntity(
-                id = id, conversationId = conversationId, senderId = me, mine = true, kind = kind.name, body = text,
+        val m = MessageEntity(
+                id = id, conversationId = conversationId, senderId = meIn(conv), mine = true, kind = kind.name, body = text,
                 createdAt = now, receivedAt = now, state = DeliveryState.SENDING.name, replyToId = replyTo,
                 threadRootId = threadRoot, expiresIn = expiresIn,
                 expiresAt = if (expiresIn > 0) now + expiresIn * 1000 else null,
                 attachmentJson = attachment, seq = seq,
-            ),
-        )
+            ).effects(body)
+        messages.insert(m)
         conversations.touch(conversationId, now)
         conversations.setDraft(conversationId, null)
-        deliver(conv, Content(id, conversationId, seq, now, body(), expiresIn), id)
+        deliver(conv, Content(id, conversationId, seq, now, body, m.expiresIn), id)
         id
     }
 
@@ -660,6 +791,9 @@ class MessagingEngine @Inject constructor(
             afterCommit += {
                 if (body is Body.Typing) rooms?.typing(conv.id, body.active) else rooms?.submit(conv.id, content.messageId, body)
             }
+            true
+        } else if (conv.type == ConversationType.SELF.name) {
+            if (messageId != null) messages.setState(messageId, DeliveryState.READ.name)
             true
         } else if (conv.type == ConversationType.GROUP.name) {
             sendToGroup(conv.id, content, messageId, onlyTo)
@@ -704,10 +838,10 @@ class MessagingEngine @Inject constructor(
 
     suspend fun editMessage(messageId: String, text: String) = locked {
         val m = messages.get(messageId) ?: return@locked
-        if (!m.mine || m.deleted) return@locked
+        if (!m.mine || m.deleted || m.fx != null && m.fx !in EDITABLE) return@locked
         val clean = text.trim().take(MAX_TEXT)
         if (clean.isEmpty() || clean == m.body) return@locked
-        messages.edit(messageId, me, clean, clock.now())
+        messages.edit(messageId, m.senderId, clean, clock.now())
         val conv = conversations.get(m.conversationId) ?: return@locked
         deliverTracked(conv, Body.Edit(messageId, clean))
     }
@@ -718,7 +852,7 @@ class MessagingEngine @Inject constructor(
         // Moderators may delete other people's messages in rooms; the host decides.
         if (!m.mine && conv.type != ConversationType.ROOM.name) return@locked
         if (m.mine) {
-            messages.markDeleted(messageId, me)
+            messages.markDeleted(messageId, m.senderId)
             reactions.deleteFor(listOf(messageId))
         }
         deliverTracked(conv, Body.Delete(messageId))
@@ -730,10 +864,11 @@ class MessagingEngine @Inject constructor(
     }
 
     suspend fun toggleReaction(messageId: String, emoji: String) = locked {
-        val m = messages.get(messageId) ?: return@locked
+        val m = messages.get(messageId)?.takeIf { !it.deleted } ?: return@locked
         val conv = conversations.get(m.conversationId) ?: return@locked
-        val existing = reactions.count(messageId, me, emoji) > 0
-        if (existing) reactions.delete(messageId, me, emoji) else reactions.upsert(ReactionEntity(messageId, me, emoji, clock.now()))
+        val mine = meIn(conv)
+        val existing = reactions.count(messageId, mine, emoji) > 0
+        if (existing) reactions.delete(messageId, mine, emoji) else reactions.upsert(ReactionEntity(messageId, mine, emoji, clock.now()))
         deliverTracked(conv, Body.React(messageId, emoji, remove = existing))
     }
 
@@ -766,6 +901,15 @@ class MessagingEngine @Inject constructor(
             }
             conv.id
         }
+    }
+
+    /** An answer to an event: of [all], only one stays ours. */
+    suspend fun answer(messageId: String, emoji: String, all: List<String>) {
+        val m = messages.get(messageId) ?: return
+        val mine = conversations.get(m.conversationId)?.let { meIn(it) } ?: return
+        val had = reactions.of(messageId).filter { it.senderId == mine }.map { it.emoji }
+        all.filter { it != emoji && it in had }.forEach { toggleReaction(messageId, it) }
+        toggleReaction(messageId, emoji)
     }
 
     suspend fun setDisappearing(conversationId: String, seconds: Long) = locked {
@@ -959,8 +1103,31 @@ class MessagingEngine @Inject constructor(
                 val chain = myChain(g.id) ?: newMyChain(g.id)
                 distributeChain(g.id, chain, added.toList())
             }
+            // Whoever brought them in hands them the shared background too.
+            if (added.isNotEmpty() && g.signedBy == me) {
+                sharedOf(g.id)?.let { b -> added.forEach { id -> contacts.get(id)?.let { c -> pendingShared[c.id to g.id] = b } } }
+                deliverShared()
+            }
         }
         drainParked("group:${g.id}")
+    }
+
+    /** Waiting for a session with somebody who just joined. */
+    private val pendingShared = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Body.Backdrop>()
+
+    private suspend fun Batch.deliverShared() = pendingShared.entries.toList().forEach { (key, b) ->
+        val c = contacts.get(key.first) ?: return@forEach
+        val told = content(key.second, 0, b)
+        // Over the pairwise session: they may not hold our group key yet.
+        if (sendToContact(c, told, told.messageId)) pendingShared.remove(key)
+    }
+
+    private suspend fun sharedOf(convId: String): Body.Backdrop? {
+        shared[convId]?.let { return it }
+        val c = conversations.get(convId)?.takeIf { it.sharedAt > 0 } ?: return null
+        val v = c.sharedBackground ?: return null
+        // A picture that is on this phone only can't be passed on without uploading it again.
+        return if (v.startsWith("image:") || v.startsWith(REMOTE)) null else Body.Backdrop(v, c.sharedAt)
     }
 
     private suspend fun Batch.onGroupLeave(from: IdentityW, groupId: String) {
@@ -1006,6 +1173,7 @@ class MessagingEngine @Inject constructor(
 
     private suspend fun Batch.flushPending(c: ContactEntity) {
         sendParts(c, removed = false)
+        deliverShared()
         // Hand them our sender keys for every group we share.
         conversations.groups().forEach { g ->
             if (groups.members(g.id).any { it.memberId == c.id }) {
@@ -1136,16 +1304,18 @@ class MessagingEngine @Inject constructor(
     private fun contentFromEntity(m: MessageEntity): Content? {
         val body: Body = when (m.kind) {
             MessageKind.TEXT.name -> if (m.deleted) Body.Delete(m.id) else {
-                val title = m.extraJson?.let { runCatching { (WireJson.decodeFromString(Body.serializer(), it) as? Body.Text)?.title }.getOrNull() }
-                Body.Text(m.body, m.replyToId, m.threadRootId, title)
+                val extra = m.body(m.extraJson) as? Body.Text
+                // Burnt: whoever still asks for it learns that it is gone.
+                if (m.fx != null && extra == null) Body.Delete(m.id)
+                else Body.Text(m.body, m.replyToId, m.threadRootId, extra?.title, extra?.fxw, m.forwarded)
             }
             MessageKind.VOICE.name, MessageKind.IMAGE.name, MessageKind.FILE.name -> {
                 val a = AttachmentCodec.decode(m.attachmentJson) ?: return null
-                val inline = a.localPath?.takeIf { a.remoteUrl == null }?.let { p -> runCatching { java.io.File(p).readBytes() }.getOrNull() }
+                val inline = a.localPath?.takeIf { a.remoteUrl == null && m.fx != Fx.FILE }?.let { p -> runCatching { java.io.File(p).readBytes() }.getOrNull() }
                 Body.Media(
                     mime = a.mime, size = a.size, caption = a.caption, inline = inline, url = a.remoteUrl, sha256 = a.sha256,
                     key = a.key?.unb64(), durationMs = a.durationMs, width = a.width, height = a.height, waveform = a.waveform,
-                    replyTo = m.replyToId, threadRoot = m.threadRootId,
+                    replyTo = m.replyToId, threadRoot = m.threadRootId, fxw = (m.body(m.extraJson) as? Body.Media)?.fxw, forwarded = m.forwarded, root = m.fxRef.takeIf { m.fx != Fx.FILE },
                 )
             }
             MessageKind.POLL.name, MessageKind.STICKER.name ->
@@ -1154,6 +1324,8 @@ class MessagingEngine @Inject constructor(
         }
         return Content(m.id, m.conversationId, m.seq, m.createdAt, body, m.expiresIn)
     }
+
+    private fun MessageEntity.body(json: String?): Body? = json?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it) }.getOrNull() }
 
     private suspend fun nextSeq(convId: String): Long {
         val row = sequences.get(convId, "me")
@@ -1194,7 +1366,21 @@ class MessagingEngine @Inject constructor(
         private const val GAP_RETRY = 5 * 60_000L
 
         fun dmId(contactId: String) = "dm:$contactId"
-        fun groupIdOf(conversationId: String): String? = conversationId.takeUnless { it.startsWith("dm:") || it.startsWith("srv:") }
+        fun groupIdOf(conversationId: String): String? = conversationId.takeUnless { it.startsWith("dm:") || it.startsWith("srv:") || it == SAVED }
+
+        /** The chat with ourselves. */
+        const val SAVED = "saved"
+        /** A shared background whose picture hasn't been fetched yet; its Body.Media follows. */
+        const val REMOTE = "remote:"
+        private val EDITABLE = setOf(Fx.QUAKE, Fx.INK)
+
+        internal fun settle(list: List<MessageEntity>): List<Blasts.Nuke> {
+            val live = list.filter { it.state != DeliveryState.FAILED.name }
+            return Blasts.settle(
+                live.filter { it.fx == Fx.NUKE }.map { Triple(it.id, it.fxAt ?: 0, it.createdAt) },
+                live.filter { it.fx == Fx.SWEEP }.mapNotNull { it.effect as? Fx.Sweep },
+            )
+        }
         fun newId(): String = Rand.bytes(16).toHex()
         fun uuid(): String = UUID.randomUUID().toString()
     }

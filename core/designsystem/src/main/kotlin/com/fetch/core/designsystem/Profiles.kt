@@ -4,15 +4,20 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,12 +52,14 @@ import com.fetch.core.model.PresenceStatus
 import com.fetch.core.model.ProfileEffect
 import com.fetch.core.model.ProfileLook
 import kotlin.math.PI
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlin.math.cos
 import kotlin.math.sin
 
 /** Milliseconds since this came on screen. Stands still when decorations may not move. */
 @Composable
-private fun rememberTicker(moving: Boolean): State<Long> {
+fun rememberTicker(moving: Boolean): State<Long> {
     val on = moving && LocalMotion.current
     // Not zero: a still picture should show the effect, not its empty first moment.
     val at = remember { mutableLongStateOf(1_700L) }
@@ -87,7 +94,8 @@ fun ProfilePicture(
     val now = rememberTicker(moving != null || look.frame != PictureFrame.NONE && look.frame != PictureFrame.RING)
     val a = look.accent.tint(c.text)
     val b = look.accent2.tintOrNull() ?: a
-    Box(modifier.size(size).drawBehind { frame(look.frame, a, b, now.value) }) {
+    val art = rememberPuffs(look.frame in HAZY)
+    Box(modifier.size(size).drawBehind { frame(look.frame, a, b, now.value); wild(look.frame, look.accent != 0L, a, b, art, now.value, front = false) }) {
         Avatar(name, image, size = size)
         if (moving != null) {
             val sheet = remember(moving) { moving.sheet.asImageBitmap() }
@@ -100,12 +108,34 @@ fun ProfilePicture(
                 )
             }
         }
+        if (look.frame >= PictureFrame.CLOUDS) Canvas(Modifier.size(size)) { wild(look.frame, look.accent != 0L, a, b, art, now.value, front = true) }
         if (presence != null && presence != PresenceStatus.INVISIBLE) {
             // Centred on the circle's edge, which is 0.146 of the size away from the corner.
             val dot = (size.value * 0.2f).coerceIn(8f, 16f)
             PresenceDot(presence, Modifier.align(Alignment.BottomEnd).padding((size.value * 0.146f - dot / 2).coerceAtLeast(0f).dp), size = dot.dp)
         }
     }
+}
+
+/** One moment of a moving picture, filling whatever it is drawn into. */
+@Composable
+fun MotionPicture(motion: Motion, modifier: Modifier = Modifier) {
+    val now = rememberTicker(true)
+    val sheet = remember(motion) { motion.sheet.asImageBitmap() }
+    Canvas(modifier) {
+        val i = motion.frameAt(now.value)
+        val s = motion.side
+        drawImage(sheet, IntOffset(i % motion.columns * s, i / motion.columns * s), IntSize(s, s), dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Medium)
+    }
+}
+
+/** A sticker, moving if it can. */
+@Composable
+fun StickerPicture(image: ByteArray?, sheet: ByteArray?, name: String, modifier: Modifier = Modifier) {
+    val moving = remember(sheet?.contentHashCode()) { sheet?.let(Motion::decode) }
+    if (moving != null) return MotionPicture(moving, modifier.semantics { contentDescription = name })
+    val still = remember(image?.contentHashCode()) { image?.let { b -> runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull() } }
+    if (still != null) Image(still, name, modifier, contentScale = ContentScale.Fit) else Box(modifier)
 }
 
 private fun DrawScope.frame(f: PictureFrame, a: Color, b: Color, ms: Long) {
@@ -157,6 +187,8 @@ private fun DrawScope.frame(f: PictureFrame, a: Color, b: Color, ms: Long) {
                 drawArc(ring, start, 30f + 50f * noise(i, 3), false, Offset(center.x - r, center.y - r), Size(2 * r, 2 * r), style = Stroke(1.8f * d))
             }
         }
+        // The rest is drawn by [wild].
+        else -> Unit
     }
 }
 
@@ -284,6 +316,28 @@ fun BannerImage(seed: String, image: ByteArray?, a: Color, b: Color?, modifier: 
     }
 }
 
+/** Shape of a banner, and where the picture covers it. Parts of its width and height. */
+object Banner {
+    const val RATIO = 2.8f
+    /** Middle of the picture and its radius, in banner heights, on a phone of usual width. */
+    const val FACE_Y = 0.93f
+    const val FACE_R = 0.35f
+}
+
+/** A camera sitting on the edge of a round (or [square]) picture, whole and in front of it. */
+@Composable
+fun PictureBadge(size: Dp, modifier: Modifier = Modifier, square: Boolean = false, badge: Dp = (size.value * 0.34f).coerceIn(22f, 30f).dp) {
+    val c = Fetch.colors
+    // The point of the edge at half past four; a square's is its corner.
+    val edge = if (square) size * 0.94f else size * 0.854f
+    Box(modifier) {
+        Box(
+            Modifier.offset(edge - badge / 2, edge - badge / 2).requiredSize(badge).background(c.bg, CircleShape).padding(2.dp).background(c.text, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(FetchIcons.Camera, null, tint = c.bg, modifier = Modifier.size(badge * 0.5f)) }
+    }
+}
+
 /** The top of a profile: banner with its effect, framed picture, name and lines below. */
 @Composable
 fun ProfileHeader(
@@ -297,17 +351,23 @@ fun ProfileHeader(
     presence: PresenceStatus? = null,
     line: String? = null,
     about: String = "",
-    height: Dp = 132.dp,
     nameColors: Pair<Color, Color?>? = null,
+    onPicture: (() -> Unit)? = null,
+    onBanner: (() -> Unit)? = null,
     below: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = Fetch.colors
     val a = look.accent.tint(c.text)
     val b = look.accent2.tintOrNull()
-    Box(modifier.fillMaxWidth()) {
-        BannerImage(id, banner, a, b, Modifier.fillMaxWidth().height(height), effect = look.effect)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Always the same shape, so what was cut out in the editor is what everybody sees.
+        val height = maxWidth / Banner.RATIO
+        BannerImage(id, banner, a, b, Modifier.fillMaxWidth().height(height).then(if (onBanner != null) Modifier.clickable(onClickLabel = "Change the banner", onClick = onBanner) else Modifier), effect = look.effect)
         Column(Modifier.fillMaxWidth().padding(top = height - 56.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.background(c.bg, CircleShape).padding(3.dp)) { ProfilePicture(name, image, motion = motion, look = look, size = 88.dp, presence = presence) }
+            Box(Modifier.background(c.bg, CircleShape).padding(3.dp)) {
+                ProfilePicture(name, image, if (onPicture != null) Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "Change the picture", onClick = onPicture) else Modifier, motion, look, 88.dp, presence)
+                if (onPicture != null) PictureBadge(88.dp, Modifier.matchParentSize().padding(3.dp))
+            }
             Spacer(Modifier.height(14.dp))
             val (first, second) = nameColors ?: (a to b)
             NameText(name, Fetch.type.display, first = first, second = second)

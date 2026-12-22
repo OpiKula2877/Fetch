@@ -89,6 +89,29 @@ Problems this testing found, now fixed: turning on the camera crashed (WebRTC re
 
 Problems this testing found, now fixed: a host that stopped and started again no longer listened to its relays; a bot's answer stood above the deleted message it answered; the Glyph rain background crashed the app; a GIF with one frame counted as moving; the hue slider started on a different colour than the one it mixed.
 
+## Version 1.1.0 (2026-12-22)
+
+The last full runs passed: 182 unit tests and all 15 `ServerCoreTest` tests. A few small fixes came after them. Those were built and partly tried by hand, but the suites weren't run again.
+
+Seen working on the two emulators, over the real relays, in a group and on a server:
+
+- **Message effects**: a sealed message with a wrong and a right password, and locked again after leaving the chat; the bomb; a time capsule that opened on the minute; ink; the earthquake; the nuke with the white flash, the smoke and `<SWEEP_TIME>`; the countdown and burning on the reader's phone.
+- **Chat**: a shared background, reaction bursts, saving a sticker from a person and an emoji from a server, a nickname, search, saved messages, five in a row, connect four, rock paper scissors, events and their notification at the start, a look applied from a message.
+- **Files**: a 14 MB file arrived identical, opened in another app and was saved as a copy. A video plays.
+- **Servers**: rights for one member take effect at once, and so does Only members.
+- **Phone**: changing the app icon, and the widget with and without names.
+- **Updates**, against a small test server on this PC: progress, cancelling, installing and keeping the data. A wrong digest and a forged signature are refused. The real GitHub answered "You have the newest version".
+
+Problems this testing found, now fixed: a message sent later could be lost, because taking it out of the queue cancelled its own sending; rubbing ink from the edge of the screen counted as Android's Back.
+
+**Open in 1.1.0:**
+
+- The one-to-one chat between the two emulators stopped delivering ("Message authentication failed"). The likely cause is that an emulator went back to an older snapshot and its keys no longer match. This isn't confirmed. For the same reason a sender didn't see that a message had burned, since that news travels over the same keys.
+- The upgrade from 1.0.0, a chat between 1.0.0 and 1.1.0, and the release build after R8 (it builds, but was never started).
+- The fix for messages sent later, on a phone.
+- Joining a server with an own key through the app, playing a round video message, fetching a photo that is gone from the media server, and the reminder 15 minutes before an event.
+- What the sounds and voice effects sound like, and any vibration.
+
 ## Screenshots for the README
 
 `DemoData.kt` in `app/src/androidTest` fills an **empty, throwaway** phone with a made-up server, chats and calls. Normal test runs skip it. It replaces the app's identity, so never run it on a phone that is in use.

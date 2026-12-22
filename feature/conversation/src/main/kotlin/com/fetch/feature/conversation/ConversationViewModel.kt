@@ -1,13 +1,36 @@
 package com.fetch.feature.conversation
 
 import com.fetch.core.call.CallManager
+import com.fetch.core.call.FileShare
+import com.fetch.core.call.FileState
 import kotlinx.coroutines.flow.combine
 import android.content.Context
+import com.fetch.core.common.SystemClock
+import com.fetch.core.data.FoundMessage
+import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.ScheduleRepository
+import com.fetch.core.database.ScheduledEntity
+import com.fetch.core.database.ClipEntity
+import com.fetch.core.database.StickerEntity
+import com.fetch.core.model.ConversationType
+import com.fetch.core.protocol.Blasts
+import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.Sealing
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.ChatRepository
+import com.fetch.core.data.GameTable
+import com.fetch.core.data.GameRepository
+import com.fetch.core.data.EventRepository
+import com.fetch.core.data.IdentityRepository
+import com.fetch.core.model.LookCode
 import com.fetch.core.data.ConversationDetail
 import com.fetch.core.data.MediaRepository
 import com.fetch.core.data.RoomView
@@ -50,9 +73,24 @@ data class ComposerState(
     val editing: Message? = null,
     /** Bumped whenever the text is set from outside the field (draft, edit, send), never by typing. */
     val textVersion: Int = 0,
+    /** What the next message will do. */
+    val armed: Armed? = null,
 )
 
-@OptIn(FlowPreview::class)
+/** An effect picked for the message being written. */
+sealed interface Armed {
+    data class Sealed(val password: String, val hint: String) : Armed
+    data class Bomb(val fuse: Long) : Armed
+    data class Capsule(val at: Long) : Armed
+    data object Ink : Armed
+    data object Burn : Armed
+    data object Quake : Armed
+}
+
+/** Somewhere a message can be sent on to. */
+data class Target(val id: String, val title: String, val place: String?, val avatar: ByteArray?, val type: ConversationType)
+
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ConversationViewModel @Inject constructor(
     savedState: SavedStateHandle,
@@ -61,8 +99,14 @@ class ConversationViewModel @Inject constructor(
     private val engine: MessagingEngine,
     private val media: MediaRepository,
     private val servers: ServerRepository,
+    private val library: LibraryRepository,
+    private val schedule: ScheduleRepository,
+    private val shared: FileShare,
+    private val games: GameRepository,
+    private val events: EventRepository,
+    private val identity: IdentityRepository,
     calls: CallManager,
-    settings: SettingsStore,
+    private val store: SettingsStore,
 ) : ViewModel() {
     val conversationId: String = checkNotNull(savedState["conversationId"])
     /** Set when this screen shows a thread rather than the main timeline. */
@@ -73,11 +117,34 @@ class ConversationViewModel @Inject constructor(
     private fun <T> Flow<T>.state(initial: T) = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
     val detail: StateFlow<ConversationDetail?> = chats.conversation(conversationId).state(null)
+    /** A message to go to as soon as the chat opens, from search or a notification. */
+    val startAt: String? = savedState["at"]
+    private val depth = MutableStateFlow(300)
     val messages: StateFlow<List<Message>?> =
-        (if (threadRootId != null) chats.thread(conversationId, threadRootId) else chats.timeline(conversationId)).state(null)
+        (if (threadRootId != null) chats.thread(conversationId, threadRootId) else depth.flatMapLatest { chats.timeline(conversationId, it) }).state(null)
+    val stickers: StateFlow<List<StickerEntity>> = library.stickers.state(emptyList())
+    val scheduled: StateFlow<List<ScheduledEntity>> = schedule.of(conversationId).map { l -> l.filter { it.threadRoot == threadRootId } }.state(emptyList())
+    /** Null until known, so nothing buried shows for a moment. */
+    val blasts: StateFlow<List<Blasts.Nuke>?> = chats.blasts(conversationId).state(null)
+    val table: StateFlow<GameTable?> = games.table(conversationId).state(null)
+    val myId: String get() = identity.identity.value?.id.orEmpty()
+    val targets: Flow<List<Target>> = combine(chats.conversations(), servers.writable()) { list, rooms ->
+        list.map { Target(it.id, it.title, null, it.avatar, it.type) } + rooms.map { Target(it.conversationId, it.name, it.server, it.icon, ConversationType.ROOM) }
+    }
+
+    /** Sealed messages opened with their password. Only in memory: leaving the chat locks them again. */
+    private val _unsealed = MutableStateFlow<Map<String, String>>(emptyMap())
+    val unsealed: StateFlow<Map<String, String>> = _unsealed.asStateFlow()
+
+    private val _mayBlast = MutableStateFlow(false)
+    val mayBlast: StateFlow<Boolean> = _mayBlast.asStateFlow()
+
+    /** The screen should let the user pick the nuke's time. */
+    private val _askFuse = Channel<Unit>(Channel.CONFLATED)
+    val askFuse: Flow<Unit> = _askFuse.receiveAsFlow()
     val room: StateFlow<RoomView?> = (if (isRoom) servers.room(conversationId) else flowOf(null)).state(null)
     val pinned: StateFlow<List<Message>> = (if (isRoom) chats.pinned(conversationId) else flowOf(emptyList())).state(emptyList())
-    val settings: StateFlow<AppSettings> = settings.settings.state(AppSettings())
+    val settings: StateFlow<AppSettings> = store.settings.state(AppSettings())
     /** A group call going on here that we aren't in: how many people, and whether it is a video call. */
     val ongoing: StateFlow<Pair<Int, Boolean>?> = combine(calls.ongoing, calls.state) { all, mine ->
         all[conversationId]?.takeIf { !isRoom && !conversationId.startsWith("dm:") && mine?.conversationId != conversationId }?.let { it.people.size to it.video }
@@ -92,6 +159,10 @@ class ConversationViewModel @Inject constructor(
     private var typingJob: Job? = null
 
     init {
+        viewModelScope.launch { room.collect { _mayBlast.value = engine.mayBlast(conversationId) } }
+        viewModelScope.launch {
+            detail.map { it?.shared }.distinctUntilChanged().collect { if (it?.startsWith(MessagingEngine.REMOTE) == true) runCatching { media.fetchBackground(conversationId) } }
+        }
         // Restore and keep the draft (main timeline only).
         if (threadRootId == null) {
             viewModelScope.launch {
@@ -112,6 +183,7 @@ class ConversationViewModel @Inject constructor(
 
     fun onVisible(visible: Boolean) {
         engine.activeConversation = if (visible) conversationId else engine.activeConversation.takeIf { it != conversationId }
+        if (!visible) _unsealed.value = emptyMap()
         if (visible) viewModelScope.launch { runCatching { engine.markRead(conversationId) } }
     }
 
@@ -128,8 +200,9 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
+    fun arm(a: Armed?) = _composer.update { it.copy(armed = a) }
     fun reply(m: Message) = _composer.update { it.copy(replyTo = m, editing = null) }
-    fun edit(m: Message) = _composer.update { it.copy(editing = m, replyTo = null, text = m.body, textVersion = it.textVersion + 1) }
+    fun edit(m: Message) = _composer.update { it.copy(editing = m, replyTo = null, armed = null, text = m.body, textVersion = it.textVersion + 1) }
     fun cancelContext() = _composer.update {
         if (it.editing != null) ComposerState(textVersion = it.textVersion + 1) else it.copy(replyTo = null)
     }
@@ -138,16 +211,130 @@ class ConversationViewModel @Inject constructor(
         val s = _composer.value
         val text = s.text.trim()
         if (text.isEmpty()) return
+        clear()
+        launchCatching {
+            if (s.editing != null) return@launchCatching engine.editMessage(s.editing.id, text)
+            engine.setTyping(conversationId, false)
+            if (s.armed == null) when (val c = Blasts.command(text)) {
+                is Blasts.Command.Nuke -> { c.fuse?.let { engine.nuke(conversationId, it) } ?: _askFuse.send(Unit); return@launchCatching }
+                Blasts.Command.Sweep -> { engine.sweep(conversationId); return@launchCatching }
+                null -> Unit
+            }
+            engine.sendText(conversationId, text, replyTo = s.replyTo?.id, threadRoot = threadRootId, fx = s.armed?.let { effect(it, text) })
+        }
+    }
+
+    private fun clear() {
         _composer.update { ComposerState(textVersion = it.textVersion + 1) }
         typingJob?.cancel()
+    }
+
+    private suspend fun effect(a: Armed, text: String): Fx = when (a) {
+        // Stretching the password takes a moment, on purpose.
+        is Armed.Sealed -> withContext(Dispatchers.Default) { Sealing.seal(text, a.password, a.hint) }
+        is Armed.Bomb -> Fx.Bomb(text, SystemClock.now() + a.fuse)
+        is Armed.Capsule -> Fx.Capsule(text, a.at)
+        Armed.Ink -> Fx.Ink
+        Armed.Burn -> Fx.Burn(text)
+        Armed.Quake -> Fx.Quake
+    }
+
+    fun sweep() = launchCatching { engine.sweep(conversationId) }
+    /** Messages that have shaken this chat already. */
+    val shaken = HashSet<String>()
+    fun nuke(fuse: Long) = launchCatching { engine.nuke(conversationId, fuse) }
+    fun openBurning(m: Message) = launchCatching { engine.openBurning(m.id) }
+
+    suspend fun unseal(m: Message, password: String): Boolean {
+        val s = m.effect as? Fx.Sealed ?: return false
+        val text = withContext(Dispatchers.Default) { Sealing.open(s, password) } ?: return false
+        _unsealed.update { it + (m.id to text) }
+        return true
+    }
+    fun reseal(m: Message) = _unsealed.update { it - m.id }
+
+    /** Keeps what is written for later. An effect that counts from sending has to be sent by hand. */
+    fun schedule(at: Long) {
+        val s = _composer.value
+        val text = s.text.trim()
+        if (text.isEmpty() || s.editing != null) return
         launchCatching {
-            if (s.editing != null) {
-                engine.editMessage(s.editing.id, text)
-            } else {
-                engine.sendText(conversationId, text, replyTo = s.replyTo?.id, threadRoot = threadRootId)
-                engine.setTyping(conversationId, false)
-            }
+            schedule.put(conversationId, text, at, s.replyTo?.id, threadRootId, s.armed?.takeUnless { it is Armed.Bomb }?.let { effect(it, text) })
+            clear()
+            chats.setDraft(conversationId, null)
         }
+    }
+    fun unschedule(s: ScheduledEntity, edit: Boolean) = launchCatching {
+        if (schedule.drop(s.id) > 0 && edit) insert(s.text)
+    }
+
+    /** Loads the chat far enough back to show message [id]. False if it's gone. */
+    suspend fun reach(id: String): Boolean {
+        if (threadRootId == null) depth.value = maxOf(depth.value, chats.depthOf(id) + 40)
+        return withTimeoutOrNull(4_000) { messages.first { l -> l?.any { it.id == id } == true } } != null
+    }
+    fun older() { if ((messages.value?.size ?: 0) >= depth.value) depth.value += 300 }
+
+    suspend fun search(text: String): List<FoundMessage> = chats.search(text, conversationId)
+
+    fun forward(m: Message, to: List<Target>) = launchCatching {
+        to.forEach { engine.forward(m.id, it.id) }
+        _errors.send(if (to.size == 1) "Sent to ${to[0].title}" else "Sent to ${to.size} chats")
+    }
+    fun save(m: Message) = launchCatching { engine.forward(m.id, MessagingEngine.SAVED); _errors.send("Saved") }
+
+    // ── games, events, looks ──
+
+    fun startGame(kind: String, word: String?) = launchCatching { games.start(conversationId, kind, word, threadRootId) }
+    fun play(game: String, n: Int, move: String) = launchCatching { games.move(conversationId, game, n, move) }
+    fun pick(game: String, n: Int, choice: Char) = launchCatching { games.pick(conversationId, game, n, choice) }
+    fun picked(game: String): Char? = games.picked(game)
+    fun showPick(game: String, n: Int) = launchCatching { games.show(conversationId, game, n) }
+    fun plan(e: Fx.Event) = launchCatching { events.plan(conversationId, e, threadRootId) }
+    fun answer(m: Message, emoji: String) = launchCatching { events.answer(m.id, emoji) }
+    fun sendLook() = launchCatching { engine.sendText(conversationId, "", threadRoot = threadRootId, fx = Fx.Theme(LookCode.of(store.current()).write())) }
+    fun wear(look: LookCode) = launchCatching { store.update { look.on(it) } }
+
+    // ── stickers ──
+
+    fun sendSticker(s: StickerEntity, size: Int) = launchCatching {
+        val (w, h) = withContext(Dispatchers.Default) { pictureSize(s.data) }
+        val reply = _composer.value.replyTo?.id
+        _composer.update { it.copy(replyTo = null) }
+        library.sendSticker(conversationId, s, size, w, h, reply, threadRootId)
+    }
+    fun keepSticker(m: Message) = launchCatching { _errors.send(if (library.keepSticker(m.id, m.senderName)) "Sticker saved" else "You have this one already") }
+    fun keepServerPicture(name: String, bytes: ByteArray) = launchCatching {
+        val small = withContext(Dispatchers.Default) { portable(bytes) } ?: error("Couldn't read that picture")
+        _errors.send(if (library.keepSticker(name, small, null, LibraryRepository.SERVER, room.value?.server?.name)) ":$name: saved to your stickers" else "You have this one already")
+    }
+    /** A server's picture, sent as a sticker of any size so it also works elsewhere. */
+    fun sendServerPicture(name: String, bytes: ByteArray, size: Int) = launchCatching {
+        val small = withContext(Dispatchers.Default) { portable(bytes) } ?: error("Couldn't read that picture")
+        val (w, h) = pictureSize(small)
+        media.sendSmall(conversationId, "image/webp", small, Fx.Sticker(name, size), w, h, replyTo = _composer.value.replyTo?.id, threadRoot = threadRootId)
+        _composer.update { it.copy(replyTo = null) }
+    }
+    fun addSticker(name: String, data: ByteArray, sheet: ByteArray?) = launchCatching { if (!library.keepSticker(name, data, sheet, LibraryRepository.MINE)) _errors.send("You have this one already") }
+    fun favourite(s: StickerEntity) = launchCatching { library.setFavourite(s.id, !s.favourite) }
+    fun dropSticker(s: StickerEntity) = launchCatching { library.dropSticker(s.id) }
+
+    // ── sounds ──
+
+    val clips: StateFlow<List<ClipEntity>> = library.clips.state(emptyList())
+    fun sendClip(c: ClipEntity) = launchCatching {
+        val reply = _composer.value.replyTo?.id
+        _composer.update { it.copy(replyTo = null) }
+        library.sendClip(conversationId, c, reply, threadRootId)
+    }
+    fun keepClip(m: Message) = launchCatching { _errors.send("\"${library.keepClip(m.id).name}\" is in your sounds") }
+    suspend fun readSound(uri: Uri) = library.readSound(uri)
+    suspend fun addSound(name: String, samples: ShortArray, rate: Int) { library.keepSound(name, samples, rate) }
+    suspend fun samples(data: ByteArray) = library.samples(data)
+    fun sendServerSound(name: String, data: ByteArray) = launchCatching {
+        val ms = library.samples(data)?.durationMs ?: 0
+        media.sendSmall(conversationId, "audio/mp4", data, Fx.Clip(name), durationMs = ms, replyTo = _composer.value.replyTo?.id, threadRoot = threadRootId)
+        _composer.update { it.copy(replyTo = null) }
     }
 
     fun sendVoice(file: File, durationMs: Long, waveform: List<Int>) {
@@ -156,11 +343,43 @@ class ConversationViewModel @Inject constructor(
         launchCatching { media.sendVoice(conversationId, file, durationMs, waveform, reply, threadRootId) }
     }
 
-    fun sendImage(uri: Uri) {
+    fun sendImage(uri: Uri, caption: String, drawn: Triple<ByteArray, Int, Int>?) {
         val s = _composer.value
         _composer.update { ComposerState(textVersion = it.textVersion + 1) }
-        launchCatching { media.sendImage(conversationId, uri, s.text, s.replyTo?.id, threadRootId) }
+        launchCatching {
+            if (drawn == null) media.sendImage(conversationId, uri, caption, s.replyTo?.id, threadRootId)
+            else media.sendJpeg(conversationId, drawn.first, drawn.second, drawn.third, caption, s.replyTo?.id, threadRootId)
+        }
     }
+
+    // ── files ──
+
+    val files: StateFlow<Map<String, FileState>> = shared.states.state(emptyMap())
+    /** How far the copy of a file about to be sent is. */
+    private val _preparing = MutableStateFlow<Float?>(null)
+    val preparing: StateFlow<Float?> = _preparing.asStateFlow()
+
+    fun isVideo(uri: Uri) = context.contentResolver.getType(uri)?.startsWith("video") == true
+    fun sendFile(uri: Uri) {
+        if (_preparing.value != null) return launchCatching { _errors.send("One file at a time: the last one isn't ready yet") }
+        val reply = _composer.value.replyTo?.id
+        _composer.update { it.copy(replyTo = null) }
+        _preparing.value = 0f
+        launchCatching { try { media.sendFile(conversationId, uri, reply, threadRootId) { _preparing.value = it } } finally { _preparing.value = null } }
+    }
+    fun sendRound(file: File, durationMs: Long) {
+        val reply = _composer.value.replyTo?.id
+        _composer.update { it.copy(replyTo = null) }
+        launchCatching { media.sendRound(conversationId, file, durationMs, reply, threadRootId) }
+    }
+    fun download(m: Message) = launchCatching { shared.want(m.id) }
+    fun cancelDownload(hash: String) = launchCatching { shared.cancel(hash) }
+    /** Copies a file out of the app, to where the user pointed. */
+    fun saveCopy(file: File, to: Uri) = launchCatching {
+        withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(to)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("Couldn't write there") }
+        _errors.send("Saved")
+    }
+    fun newRoundFile(): File = media.newRecordingFile("mp4")
 
     fun newRecordingFile(): File = media.newRecordingFile()
 
@@ -175,6 +394,9 @@ class ConversationViewModel @Inject constructor(
     fun screenshot() = launchCatching { engine.screenshotTaken(conversationId) }
 
     fun setBackground(value: String?) = launchCatching { chats.setBackground(conversationId, value) }
+    fun useShared(on: Boolean) = launchCatching { chats.useShared(conversationId, on) }
+    fun shareBackground(value: String) = launchCatching { engine.setShared(conversationId, value); chats.useShared(conversationId, true) }
+    fun shareBackground(uri: Uri) = launchCatching { media.shareBackground(conversationId, uri); chats.useShared(conversationId, true) }
 
     fun setBackgroundImage(uri: Uri) = launchCatching {
         val file = File(context.filesDir, "backgrounds").apply { mkdirs() }.let { File(it, "$conversationId.jpg".replace(':', '_')) }
@@ -194,7 +416,10 @@ class ConversationViewModel @Inject constructor(
     fun vote(m: Message, options: List<Int>) = launchCatching { servers.post(conversationId, Body.Vote(m.id, options.sorted())) }
     fun pin(m: Message, on: Boolean) = launchCatching { servers.post(conversationId, Body.Pin(m.id, on)) }
 
-    fun canEdit(m: Message) = m.mine && !m.deleted && m.kind == MessageKind.TEXT
+    fun canEdit(m: Message) = m.mine && !m.deleted && m.kind == MessageKind.TEXT && (m.effect == null || m.effect == Fx.Quake || m.effect == Fx.Ink)
+    /** Everything but what belongs to its chat, its moment or its reader. The engine checks again. */
+    fun canForward(m: Message): Boolean = !m.deleted && m.kind != MessageKind.SYSTEM && m.kind != MessageKind.POLL && (m.kind != MessageKind.STICKER) &&
+        m.effect.let { f -> f !is Fx || !(f.secret || f == Fx.Ink || f is Fx.Nuke || f is Fx.Sweep || f is Fx.Game || f is Fx.Move) }
 
     private fun launchCatching(block: suspend () -> Unit) {
         viewModelScope.launch {

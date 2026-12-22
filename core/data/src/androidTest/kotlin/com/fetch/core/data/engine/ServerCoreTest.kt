@@ -20,6 +20,8 @@ import com.fetch.core.protocol.BotRuleW
 import com.fetch.core.protocol.BotW
 import com.fetch.core.protocol.Envelope
 import com.fetch.core.protocol.Frame
+import com.fetch.core.protocol.wire
+import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.HostPrivateW
 import com.fetch.core.protocol.IdentityW
 import com.fetch.core.protocol.LocalKeys
@@ -111,6 +113,8 @@ class ServerCoreTest {
             if (inside) seated[who.sign] = conversationId else seated.remove(who.sign)
         }
         override suspend fun voiceProbe(serverId: String) { probed++ }
+        val direct = CopyOnWriteArrayList<Pair<String, Frame>>()
+        override suspend fun direct(from: IdentityW, frame: Frame) { direct += from.sign to frame }
         override var openConversation: String? = null
 
         val core = ServerCore(
@@ -220,7 +224,7 @@ class ServerCoreTest {
         assertFalse("old history isn't news", bruno.notified.contains("before you came"))
         bruno.core.typing(room, true)
         until("typing") { ada.typed.contains("Bruno") }
-        until("pictures of both") { ada.db.servers().observeAssets(server).first().size == 2 && bruno.db.servers().observeAssets(server).first().size == 2 }
+        until("pictures of both") { listOf(ada, bruno).all { p -> p.db.servers().observeAssets(server).first().count { it.assetKey.startsWith("avatar:") } == 2 } }
         assertTrue("events stay under 64 KB, biggest was ${relay.biggest}", relay.biggest < 63_000)
     }
 
@@ -525,6 +529,74 @@ class ServerCoreTest {
             val a = ada.db.servers().hashes(server, r, 1_000)
             a == bruno.db.servers().hashes(server, r, 1_000) && a == dora.db.servers().hashes(server, r, 1_000)
         }
+    }
+
+    @Test fun ownKeys_hideWhoSomebodyIs_andEverythingStillWorks() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val server = ada.core.create("Den", 0)
+        val code = ada.core.invite(server, 1, 0)
+        bruno.core.join(code, Mask("Shade", null, ownKeys = true))
+        until("asks under the other name") { ada.private(server)?.requests?.any { it.name == "Shade" } == true }
+        val shade = ada.private(server)!!.requests.first().id
+        assertNotEquals("not his real key", bruno.id, shade)
+        ada.core.admin(server, ServerOp.Decide(shade, true))
+        until("is in") { bruno.row(server)?.status == "ACTIVE" && (bruno.row(server)?.syncedAt ?: 0) > 0 }
+        val room = ada.general(server)
+        bruno.say(room, "boo")
+        until("delivered") { ada.texts(room).lastOrNull() == "boo" && bruno.log(room).last().let { it.state == "DELIVERED" && it.mine } }
+        ada.say(room, "who's there?")
+        until("reaches him") { bruno.texts(room).last() == "who's there?" }
+        assertTrue(ada.log(room).none { it.senderId == bruno.id || it.senderName == "Bruno" })
+        assertTrue("nothing about the real key", WireJson.encodeToString(ServerStateW.serializer(), ada.state(server)!!).let { bruno.id !in it && "Bruno" !in it })
+        assertTrue("no picture of his either", ada.db.servers().observeAssets(server).first().none { it.assetKey.endsWith(shade) || it.assetKey.endsWith(bruno.id) })
+        // The app starts again: the same keys come back.
+        bruno.offline()
+        ada.say(room, "still here?")
+        bruno.online()
+        until("catches up", 20_000) { bruno.texts(room).last() == "still here?" }
+    }
+
+    @Test fun bombs_leaveTheLog_nukesNeedARight_andLevelsCount() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val server = ada.core.create("Den", 0)
+        joinAll(ada, server, bruno)
+        val room = ada.general(server)
+        val at = SystemClock.now() + 6_000
+        val bomb = bruno.core.post(room, Body.Text("Message with a timer", fxw = Fx.Bomb("tick tock", at).wire()))
+        until("both see it") { ada.log(room).any { it.id == bomb && it.fx == Fx.BOMB } && bruno.log(room).any { it.id == bomb } }
+        bruno.core.post(room, Body.Text("<NUKE>", fxw = Fx.Nuke(SystemClock.now() + 10_000).wire()))
+        until("refused") { bruno.errors.isNotEmpty() }
+        ada.core.admin(server, ServerOp.SetPerms(bruno.id, allow = com.fetch.core.protocol.Perm.NUKE, deny = 0))
+        until("may now") { bruno.core.mayBlast(room) }
+        val nuke = bruno.core.post(room, Body.Text("<NUKE>", fxw = Fx.Nuke(SystemClock.now() + 10_000).wire()))
+        until("ticks at Ada's") { ada.db.messages().get(nuke)?.fx == Fx.NUKE }
+        until("gone everywhere") { listOf(ada, bruno).all { p -> p.db.messages().get(bomb)!!.let { it.deleted && it.extraJson == null } } }
+        until("and from the log") { listOf(ada, bruno).all { p -> p.db.servers().logByOp(server, bomb)!!.body.isEmpty() } }
+        until("points are out") { bruno.db.servers().asset(server, com.fetch.core.protocol.ServerRules.SCORES) != null }
+    }
+
+    @Test fun onlyMembers_andPersonalRights_outliveTheHost() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val cleo = Phone("Cleo").apply { online() }
+        val server = ada.core.create("Den", 0)
+        val old = ada.core.invite(server, 5, 0)
+        joinAll(ada, server, bruno)
+        ada.core.admin(server, ServerOp.SetPerms(bruno.id, allow = com.fetch.core.protocol.Perm.MANAGE_BOTS, deny = com.fetch.core.protocol.Perm.SEND))
+        ada.core.admin(server, ServerOp.SetBackup(bruno.id))
+        until("asked") { bruno.state(server)!!.backupInvited == bruno.id }
+        bruno.core.admin(server, ServerOp.AnswerBackup(true))
+        ada.core.admin(server, ServerOp.OnlyMembers(true))
+        until("known") { bruno.state(server)!!.onlyMembers && bruno.row(server)!!.secretsJson != null }
+        ada.offline()
+        until("Bruno hosts") { bruno.row(server)!!.hosting }
+        cleo.core.join(old)
+        until("turned away") { cleo.row(server)?.status !in setOf("PENDING", "ACTIVE") }
+        val me = bruno.state(server)!!.member(bruno.id)!!
+        assertEquals(com.fetch.core.protocol.Perm.SEND, me.deny)
+        assertFalse(com.fetch.core.protocol.ServerRules.can(bruno.state(server)!!, bruno.id, com.fetch.core.protocol.Perm.SEND))
     }
 
     @Test fun longHistory_downloadsQuickly() = runBlocking {

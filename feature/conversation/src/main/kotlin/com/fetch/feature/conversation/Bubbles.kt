@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -63,16 +64,21 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.fetch.core.common.formatDuration
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.Time
+import com.fetch.core.designsystem.soundLength
 import com.fetch.core.model.BubbleStyle
 import com.fetch.core.model.DeliveryState
 import com.fetch.core.model.Message
 import com.fetch.core.model.MessageKind
+import com.fetch.core.model.Reaction
 import com.fetch.core.model.SystemEvent
+import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.Rsvp
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,6 +98,8 @@ interface BubbleCallbacks {
     fun onJumpTo(id: String)
     fun onToggleVoice(m: Message, file: File)
     fun onVote(m: Message, options: List<Int>)
+    fun onOpenFile(m: Message, file: File)
+    fun onKeepSound(m: Message)
     suspend fun load(m: Message): File?
 }
 
@@ -113,6 +121,15 @@ fun MessageItem(
     val drag = remember { Animatable(0f) }
     var fired by remember { mutableStateOf(false) }
     val threshold = 64f
+    // A reaction that arrives while we watch bursts out of the bubble.
+    val bursts = LocalBursts.current
+    var place by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val reactors = m.reactions.flatMap { r -> r.senderIds.map { r.emoji to it } }.toSet()
+    val seen = remember { arrayOf(reactors) }
+    LaunchedEffect(reactors) {
+        (reactors - seen[0]).map { it.first }.distinct().take(3).forEach { bursts?.emoji(it, androidx.compose.ui.geometry.Offset(place.center.x, place.bottom)) }
+        seen[0] = reactors
+    }
     Box(
         Modifier
             .fillMaxWidth()
@@ -163,13 +180,24 @@ fun MessageItem(
                 Row(Modifier.padding(start = if (pictured) 4.dp else 12.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     NameText(m.senderName, Fetch.type.meta, first = first.tint(c.textSecondary), second = second.tintOrNull())
                     if (look?.isBot?.invoke(m.senderId) == true) { Spacer(Modifier.width(6.dp)); Tag("bot") }
+                    look?.marks?.invoke(m.senderId)?.let { (badges, level) ->
+                        badges.take(3).forEach { Spacer(Modifier.width(5.dp)); Text(it.icon, style = Fetch.type.meta, color = it.color.tint(c.text)) }
+                        if (level > 0) { Spacer(Modifier.width(6.dp)); Text("lv $level", style = Fetch.type.meta, color = c.textMuted) }
+                    }
                 }
             }
-            Bubble(m, pos, style, playing, progress, cb, Modifier.combinedClickable(
+            if (m.forwarded && !m.deleted) Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(FetchIcons.Forward, null, tint = c.textMuted, modifier = Modifier.size(10.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("forwarded", style = Fetch.type.meta, color = c.textMuted)
+            }
+            Bubble(m, pos, style, playing, progress, cb, Modifier.onGloballyPositioned { place = it.boundsInRoot() }.combinedClickable(
                 onClick = { if (m.state == DeliveryState.FAILED) cb.onRetry(m) },
                 onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); cb.onLongPress(m) },
             ))
-            if (m.reactions.isNotEmpty()) Reactions(m, cb)
+            // An event shows its answers itself.
+            val loose = if (m.effect is Fx.Event) m.reactions.filter { it.emoji !in Rsvp.all } else m.reactions
+            if (loose.isNotEmpty()) Reactions(m, loose, cb)
             if (m.threadCount > 0) {
                 Text(
                     "↳ ${m.threadCount} ${if (m.threadCount == 1) "reply" else "replies"}",
@@ -208,17 +236,18 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
     val c = Fetch.colors
     val shape = shapeFor(m.mine, pos, style)
     val minimal = style == BubbleStyle.MINIMAL
+    val fx = (m.effect as? Fx)?.takeUnless { m.deleted }
+    val sticker = !m.deleted && (m.kind == MessageKind.STICKER || fx is Fx.Sticker || fx is Fx.Round)
     val bg = when {
-        m.deleted || m.kind == MessageKind.STICKER -> Color.Transparent
+        m.deleted || sticker -> Color.Transparent
         m.mine && !minimal -> c.accent
         m.mine -> c.surfaceHighest
         else -> c.surfaceHigh
     }
-    val sticker = m.kind == MessageKind.STICKER && !m.deleted
     val onAccent = m.mine && !minimal && !m.deleted && !sticker
     val fg = if (onAccent) c.onAccent else c.text
     val sub = if (onAccent) c.onAccent.copy(alpha = 0.62f) else c.textMuted
-    val isImage = m.kind == MessageKind.IMAGE && !m.deleted
+    val isImage = m.kind == MessageKind.IMAGE && !m.deleted && !sticker
     Column(
         modifier
             .widthIn(max = 300.dp)
@@ -233,11 +262,16 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
         }
         when {
             m.deleted -> Text(
-                "message deleted",
+                m.burnedAt?.let { "burned after reading · ${Time.clock(it)}" } ?: "message deleted",
                 style = Fetch.type.small.copy(fontStyle = FontStyle.Italic),
                 color = c.textMuted,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
+            fx is Fx.Sticker -> SentSticker(m, fx, cb::load)
+            fx is Fx.Round -> RoundBody(m, cb)
+            fx is Fx.File -> FileBody(m, fx, fg, sub, cb)
+            fx is Fx.Clip -> ClipBody(m, fx, fg, sub, playing, progress, cb)
+            fx != null && fx.drawn -> EffectBody(m, fx, fg, sub)
             m.kind == MessageKind.VOICE -> VoiceBody(m, fg, sub, playing, progress, cb)
             m.kind == MessageKind.IMAGE -> ImageBody(m, cb)
             m.kind == MessageKind.POLL -> PollBody(m, fg, sub) { cb.onVote(m, it) }
@@ -245,7 +279,7 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
             m.title != null -> Text(m.title!!, style = Fetch.type.title, color = fg, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 9.dp))
             else -> {}
         }
-        val text = if (m.kind == MessageKind.TEXT || (m.kind == MessageKind.IMAGE && m.body.isNotBlank())) m.body else null
+        val text = if (fx != null && (fx.drawn || sticker || fx is Fx.File || fx is Fx.Clip)) null else if (m.kind == MessageKind.TEXT || (m.kind == MessageKind.IMAGE && m.body.isNotBlank())) m.body else null
         if (!m.deleted) {
             TextWithMeta(text, m, fg, sub, Modifier.padding(start = 12.dp, end = 10.dp, top = if (text == null) 0.dp else 7.dp, bottom = 6.dp))
         }
@@ -259,6 +293,13 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
 @Composable
 private fun ColumnScope.TextWithMeta(text: String?, m: Message, fg: Color, sub: Color, modifier: Modifier) {
     val meta = @Composable { Meta(m, sub) }
+    if (text != null && m.effect == Fx.Ink) {
+        Column(modifier.fillMaxWidth()) {
+            InkText(text, m.id, fg, androidx.compose.ui.graphics.lerp(if (fg == Fetch.colors.onAccent) Fetch.colors.accent else Fetch.colors.surfaceHigh, fg, 0.16f))
+            Row(Modifier.align(Alignment.End).padding(top = 3.dp)) { meta() }
+        }
+        return
+    }
     if (text == null) {
         Row(modifier.align(Alignment.End)) { meta() }
         return
@@ -281,7 +322,11 @@ private fun ColumnScope.TextWithMeta(text: String?, m: Message, fg: Color, sub: 
 @Composable
 private fun Meta(m: Message, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (m.expiresAt != null) {
+        if (m.effect == Fx.Quake) {
+            Icon(FetchIcons.Quake, "Earthquake", tint = color, modifier = Modifier.size(11.dp))
+            Spacer(Modifier.width(3.dp))
+        }
+        if (m.expiresAt != null && m.effect !is Fx.Bomb && m.effect !is Fx.Burn) {
             Icon(FetchIcons.Timer, "Disappearing", tint = color, modifier = Modifier.size(10.dp))
             Spacer(Modifier.width(3.dp))
         }
@@ -328,10 +373,10 @@ private fun ReplyQuote(m: Message, fg: Color, sub: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Reactions(m: Message, cb: BubbleCallbacks) {
+private fun Reactions(m: Message, list: List<Reaction>, cb: BubbleCallbacks) {
     val c = Fetch.colors
     Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        m.reactions.forEach { r ->
+        list.forEach { r ->
             Row(
                 Modifier
                     .clip(CircleShape)
@@ -389,11 +434,35 @@ private fun VoiceBody(m: Message, fg: Color, sub: Color, playing: Boolean, progr
                 }
             }
             Text(
-                if (playing) formatDuration(((duration * progress) / 1000).toLong()) else formatDuration(duration / 1000),
+                clock(if (playing) (duration * progress).toLong() else duration),
                 style = Fetch.type.meta,
                 color = sub,
             )
         }
+    }
+}
+
+/** A sound from somebody's board: a big button to press, and one to keep it. */
+@Composable
+private fun ClipBody(m: Message, fx: Fx.Clip, fg: Color, sub: Color, playing: Boolean, progress: Float, cb: BubbleCallbacks) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    fun press() {
+        if (loading) return
+        scope.launch { loading = true; cb.load(m)?.let { cb.onToggleVoice(m, it) }; loading = false }
+    }
+    Row(Modifier.width(232.dp).padding(start = 8.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(fg.copy(alpha = 0.1f)).clickable(onClick = ::press)
+                .drawBehind { drawRect(fg.copy(alpha = 0.16f), size = Size(size.width * (if (playing) progress else 0f), size.height)) },
+            contentAlignment = Alignment.Center,
+        ) { Icon(if (playing) FetchIcons.Pause else FetchIcons.Volume, if (playing) "Stop" else "Play", tint = fg, modifier = Modifier.size(18.dp)) }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(fx.name, style = Fetch.type.bodyStrong, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("sound · ${soundLength(m.attachment?.durationMs ?: 0)}", style = Fetch.type.meta, color = sub)
+        }
+        if (!m.mine) Text("Save", style = Fetch.type.label, color = fg, modifier = Modifier.clip(CircleShape).background(fg.copy(alpha = 0.1f)).clickable { cb.onKeepSound(m) }.padding(horizontal = 11.dp, vertical = 6.dp))
     }
 }
 
@@ -404,6 +473,7 @@ private fun ImageBody(m: Message, cb: BubbleCallbacks) {
     var file by remember(m.id) { mutableStateOf<File?>(null) }
     var failed by remember(m.id) { mutableStateOf(false) }
     LaunchedEffect(m.id, m.attachment?.localPath) {
+        failed = false
         val f = cb.load(m)
         if (f == null) { failed = true; return@LaunchedEffect }
         file = f
@@ -424,7 +494,7 @@ private fun ImageBody(m: Message, cb: BubbleCallbacks) {
         val img = image
         when {
             img != null -> Image(img, "Photo", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-            failed -> Text("Photo unavailable", style = Fetch.type.meta, color = c.textMuted)
+            failed -> Text(if (m.attachment?.remoteUrl != null) "waiting for someone who has it" else "Photo unavailable", style = Fetch.type.meta, color = c.textMuted)
             else -> Text("decrypting…", style = Fetch.type.meta, color = c.textMuted)
         }
     }
@@ -449,6 +519,8 @@ fun SystemLine(m: Message) {
         SystemEvent.VERIFIED -> FetchIcons.Shield
         SystemEvent.MEMBER_ADDED, SystemEvent.MEMBER_REMOVED, SystemEvent.MEMBER_LEFT, SystemEvent.GROUP_CREATED -> FetchIcons.Users
         SystemEvent.CALL, SystemEvent.CALL_MISSED -> FetchIcons.Phone
+        SystemEvent.BACKGROUND -> FetchIcons.Image
+        SystemEvent.LEVEL_UP -> FetchIcons.Crown
         null -> FetchIcons.Info
     }
     val warn = m.system == SystemEvent.SCREENSHOT || m.system == SystemEvent.KEY_CHANGED || m.system == SystemEvent.CALL_MISSED
@@ -470,6 +542,9 @@ fun SystemLine(m: Message) {
         }
     }
 }
+
+/** Whether a message's effect replaces its words, rather than dressing them. */
+private val Fx.drawn: Boolean get() = secret || this is Fx.Nuke || this is Fx.Sweep || this is Fx.Event || this is Fx.Game || this is Fx.Theme
 
 @Composable
 fun DaySeparator(ts: Long) {

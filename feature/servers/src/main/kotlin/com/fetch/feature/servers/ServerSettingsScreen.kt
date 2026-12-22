@@ -82,7 +82,7 @@ import com.fetch.core.protocol.ServerOp
 import com.fetch.core.protocol.ServerRules
 import com.fetch.core.protocol.ServerStateW
 
-enum class ServerPage { ROOT, OVERVIEW, ROOMS, ROOM, ROLES, ROLE, MEMBERS, MEMBER, INVITES, EMOJI, BACKUP, BANS, LOOK, BOTS, BOT, RULE }
+enum class ServerPage { ROOT, OVERVIEW, ROOMS, ROOM, ROLES, ROLE, MEMBERS, MEMBER, INVITES, EMOJI, SOUNDS, EVENTS, BACKUP, BANS, LOOK, BOTS, BOT, RULE, YOU, RIGHTS, LEVELS, BADGES }
 
 @Composable
 fun ServerSettingsScreen(
@@ -91,14 +91,15 @@ fun ServerSettingsScreen(
     onBack: () -> Unit,
     onOpen: (ServerPage, String?) -> Unit,
     onGone: () -> Unit,
+    onOpenMessage: (conversationId: String, threadRoot: String?, messageId: String) -> Unit,
     vm: ServerViewModel = hiltViewModel(),
 ) {
     val view by vm.view.collectAsStateWithLifecycle()
-    ServerColours(view, vm) { Settings(view, page, item, onBack, onOpen, onGone, vm) }
+    ServerColours(view, vm) { Settings(view, page, item, onBack, onOpen, onGone, onOpenMessage, vm) }
 }
 
 @Composable
-private fun Settings(view: ServerView?, page: ServerPage, item: String?, onBack: () -> Unit, onOpen: (ServerPage, String?) -> Unit, onGone: () -> Unit, vm: ServerViewModel) {
+private fun Settings(view: ServerView?, page: ServerPage, item: String?, onBack: () -> Unit, onOpen: (ServerPage, String?) -> Unit, onGone: () -> Unit, onOpenMessage: (String, String?, String) -> Unit, vm: ServerViewModel) {
     val fresh by vm.freshCode.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val c = Fetch.colors
@@ -114,14 +115,20 @@ private fun Settings(view: ServerView?, page: ServerPage, item: String?, onBack:
             ServerPage.ROLES -> Page("Roles", v.name, onBack, action = { IconBtn(FetchIcons.Plus, "New role", { onOpen(ServerPage.ROLE, "new") }) }) { Roles(s, onOpen) }
             ServerPage.ROLE -> RoleEditor(v, s, item, vm, onBack)
             ServerPage.MEMBERS -> Page("Members", v.name, onBack) { Members(v, s, onOpen) }
-            ServerPage.MEMBER -> Member(v, s, item, vm, onBack)
+            ServerPage.MEMBER -> Member(v, s, item, vm, onOpen, onBack)
             ServerPage.INVITES -> Page("Invites", v.name, onBack) { Invites(v, vm) }
+            ServerPage.SOUNDS -> Page("Sounds", v.name, onBack) { SharedSounds(v, vm) }
+            ServerPage.EVENTS -> Page("Events", v.name, onBack) { Events(v, vm, onOpenMessage) }
             ServerPage.EMOJI -> Page("Emoji and stickers", v.name, onBack) { Emoji(v, vm) }
             ServerPage.BACKUP -> Page("Backup host", v.name, onBack) { Backup(v, s, vm) }
             ServerPage.LOOK -> LookEditor(v, s, vm, onBack)
             ServerPage.BOTS -> Page("Bots", v.name, onBack) { BotList(v, s, onOpen) }
             ServerPage.BOT -> BotPage(v, s, item, vm, onOpen, onBack)
             ServerPage.RULE -> RuleEditor(v, s, item, vm, onBack)
+            ServerPage.YOU -> YouPage(v, vm, onBack)
+            ServerPage.RIGHTS -> RightsPage(v, s, item, vm, onBack)
+            ServerPage.LEVELS -> LevelsPage(v, s, vm, onBack)
+            ServerPage.BADGES -> BadgesPage(v, s, vm, onBack)
             ServerPage.BANS -> Page("Bans", v.name, onBack) { Bans(v, vm) }
         }
         FetchSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
@@ -164,15 +171,24 @@ private fun Root(v: ServerView, s: ServerStateW, vm: ServerViewModel, onOpen: (S
             listOf("ALL" to "Everything", "MENTIONS" to "Mentions", "NONE" to "Nothing").forEach { (k, l) -> Pill(l, v.notify == k, { vm.setNotify(k) }) }
         }
     }
+    ListRow("You on this server", subtitle = v.mask?.let { if (it.ownKeys) "${it.name}, with a key of its own" else "Shown as ${it.name}" } ?: "Same as your profile", icon = FetchIcons.User, onClick = { onOpen(ServerPage.YOU, null) }, trailing = { Chevron() })
     SectionLabel("server", Modifier.padding(top = 12.dp))
     if (v.can(Perm.MANAGE_SERVER)) ListRow("Overview", subtitle = "Name, about, picture", icon = FetchIcons.Edit, onClick = { onOpen(ServerPage.OVERVIEW, null) }, trailing = { Chevron() })
-    if (v.can(Perm.MANAGE_SERVER)) ListRow("Look", subtitle = "Colours, banner, background", icon = FetchIcons.Palette, onClick = { onOpen(ServerPage.LOOK, null) }, trailing = { Chevron() })
+    if (v.can(Perm.CHANGE_LOOK)) ListRow("Look", subtitle = "Picture, colours, banner, background", icon = FetchIcons.Palette, onClick = { onOpen(ServerPage.LOOK, null) }, trailing = { Chevron() })
     if (v.can(Perm.MANAGE_BOTS)) ListRow("Bots", subtitle = "Timed messages, greetings, filters", icon = FetchIcons.Bot, onClick = { onOpen(ServerPage.BOTS, null) }, trailing = { Chevron("${s.bots.size}") })
     if (v.can(Perm.MANAGE_ROOMS)) ListRow("Rooms", icon = FetchIcons.Hash, onClick = { onOpen(ServerPage.ROOMS, null) }, trailing = { Chevron("${v.rooms.size}") })
     if (v.can(Perm.MANAGE_ROLES)) ListRow("Roles", icon = FetchIcons.Shield, onClick = { onOpen(ServerPage.ROLES, null) }, trailing = { Chevron("${s.roles.size - 1}") })
     ListRow("Members", icon = FetchIcons.Users, onClick = { onOpen(ServerPage.MEMBERS, null) }, trailing = { Chevron("${s.members.size}") })
-    if (v.can(Perm.INVITE) || v.can(Perm.APPROVE)) ListRow("Invites", icon = FetchIcons.UserPlus, onClick = { onOpen(ServerPage.INVITES, null) }, trailing = { Chevron(v.requests.size.takeIf { it > 0 }?.let { "$it waiting" }) })
+    if (v.can(Perm.MANAGE_SERVER)) SwitchRow(
+        "Only members", s.onlyMembers, { vm.run(ServerOp.OnlyMembers(it)) }, enabled = v.modern, icon = FetchIcons.Lock,
+        subtitle = if (v.modern) "Nobody can make invites, old codes stop working" else "The host's phone needs Fetch 1.1 for this",
+    )
+    ListRow("Levels", icon = FetchIcons.Crown, onClick = { onOpen(ServerPage.LEVELS, null) }, trailing = { Chevron(if (s.levels.off) "off" else v.level(v.me).takeIf { it > 0 }?.let { "you're $it" }) })
+    if (v.can(Perm.MANAGE_ROLES)) ListRow("Badges", icon = FetchIcons.Star, onClick = { onOpen(ServerPage.BADGES, null) }, trailing = { Chevron("${s.badges.size}") })
+    if (v.can(Perm.INVITE) || v.can(Perm.APPROVE)) ListRow("Invites", icon = FetchIcons.UserPlus, onClick = { onOpen(ServerPage.INVITES, null) }, trailing = { Chevron(if (s.onlyMembers) "closed" else v.requests.size.takeIf { it > 0 }?.let { "$it waiting" }) })
     ListRow("Emoji and stickers", icon = FetchIcons.Smile, onClick = { onOpen(ServerPage.EMOJI, null) }, trailing = { Chevron("${v.emoji.size + v.stickers.size}") })
+    ListRow("Events", subtitle = "What is coming up", icon = FetchIcons.Calendar, onClick = { onOpen(ServerPage.EVENTS, null) }, trailing = { Chevron() })
+    ListRow("Sounds", subtitle = "The board everybody shares", icon = FetchIcons.Volume, onClick = { onOpen(ServerPage.SOUNDS, null) }, trailing = { Chevron("${v.sounds.size}") })
     if (v.isOwner) ListRow("Backup host", subtitle = "Keeps the server up while this phone is off", icon = FetchIcons.Storage, onClick = { onOpen(ServerPage.BACKUP, null) }, trailing = { Chevron(s.backup?.let { s.member(it)?.name }) })
     if (v.can(Perm.BAN)) ListRow("Bans", icon = FetchIcons.Lock, onClick = { onOpen(ServerPage.BANS, null) }, trailing = { Chevron("${v.bans.size}") })
     if (s.backup == v.me) ListRow("Stop being the backup host", icon = FetchIcons.Storage, onClick = { vm.run(ServerOp.AnswerBackup(false), "Your phone no longer backs up this server") })
@@ -319,14 +335,15 @@ private fun swap(vm: ServerViewModel, a: RoomW, b: RoomW) {
 
 // ───────────────────────── roles ─────────────────────────
 
-private val MEMBER_PERMS = listOf(
+internal val MEMBER_PERMS = listOf(
     Perm.VIEW to "See rooms", Perm.SEND to "Write messages", Perm.ATTACH to "Send photos and voice notes", Perm.REACT to "React",
     Perm.POLLS to "Start polls", Perm.SPEAK to "Speak in voice rooms", Perm.MENTION_ALL to "Mention @everyone",
 )
-private val STAFF_PERMS = listOf(
+internal val STAFF_PERMS = listOf(
     Perm.INVITE to "Create invites", Perm.APPROVE to "Let people in", Perm.KICK to "Remove people", Perm.BAN to "Ban people",
     Perm.MANAGE_MESSAGES to "Delete and pin messages", Perm.MANAGE_ROOMS to "Manage rooms", Perm.MANAGE_ROLES to "Manage roles",
-    Perm.MANAGE_EMOJI to "Manage emoji and stickers", Perm.MANAGE_BOTS to "Run bots", Perm.MANAGE_SERVER to "Change name and look",
+    Perm.MANAGE_EMOJI to "Manage emoji and stickers", Perm.MANAGE_SOUNDS to "Manage sounds", Perm.EVENTS to "Plan events", Perm.MANAGE_BOTS to "Run bots",
+    Perm.CHANGE_LOOK to "Change how it looks", Perm.MANAGE_SERVER to "Change name and rules", Perm.NUKE to "Use the nuke",
 )
 
 @Composable
@@ -440,7 +457,7 @@ private fun MemberRow(v: ServerView, s: ServerStateW, m: MemberW, onClick: () ->
 }
 
 @Composable
-private fun Member(v: ServerView, s: ServerStateW, id: String?, vm: ServerViewModel, onBack: () -> Unit) {
+private fun Member(v: ServerView, s: ServerStateW, id: String?, vm: ServerViewModel, onOpen: (ServerPage, String?) -> Unit, onBack: () -> Unit) {
     val c = Fetch.colors
     val m = s.member(id.orEmpty()) ?: return Page("Member", v.name, onBack) { Note("They're no longer on this server.") }
     var asking by remember { mutableStateOf<Boolean?>(null) }
@@ -466,6 +483,12 @@ private fun Member(v: ServerView, s: ServerStateW, id: String?, vm: ServerViewMo
             SectionLabel("roles")
             roles.filter { it.id in m.roles }.forEach { ListRow(it.name, trailing = { RoleDot(it) }) }
         }
+        MemberMarks(v, s, m, vm)
+        if (v.can(Perm.MANAGE_ROLES) && below) {
+            SectionLabel("rights", Modifier.padding(top = 8.dp))
+            val n = java.lang.Long.bitCount(m.allow or m.deny)
+            ListRow("What ${m.name} may do", subtitle = "Set just for them, on top of roles", icon = FetchIcons.Sliders, onClick = { onOpen(ServerPage.RIGHTS, m.id) }, trailing = { Chevron(if (n == 0) "as roles say" else "$n changed") })
+        }
         if (below && (v.can(Perm.KICK) || v.can(Perm.BAN))) {
             Spacer(Modifier.height(12.dp))
             Hairline()
@@ -488,7 +511,8 @@ private fun Member(v: ServerView, s: ServerStateW, id: String?, vm: ServerViewMo
 private fun Invites(v: ServerView, vm: ServerViewModel) {
     var creating by remember { mutableStateOf(false) }
     if (v.requests.isNotEmpty() && v.can(Perm.APPROVE)) { Spacer(Modifier.height(8.dp)); Requests(v, vm) }
-    if (v.can(Perm.INVITE)) FetchButton("New invite", { creating = true }, Modifier.fillMaxWidth().padding(16.dp), icon = FetchIcons.UserPlus)
+    if (v.state?.onlyMembers == true) Note("Only members is on: nobody can be invited and no code works. Switch it off in the server's settings.")
+    else if (v.can(Perm.INVITE)) FetchButton("New invite", { creating = true }, Modifier.fillMaxWidth().padding(16.dp), icon = FetchIcons.UserPlus)
     if (v.invites.isEmpty()) Note("No open invites.") else SectionLabel("open")
     v.invites.forEach { i -> InviteRow(i, onShow = { i.code?.let(vm::showCode) }, onRevoke = { vm.run(ServerOp.RevokeInvite(i.invite.id), "Invite revoked") }) }
     if (creating) InviteSheet(onDismiss = { creating = false }, onCreate = { u, t -> vm.invite(u, t); creating = false })
@@ -567,6 +591,7 @@ internal fun Picture(bytes: ByteArray, name: String, modifier: Modifier) {
 private fun Backup(v: ServerView, s: ServerStateW, vm: ServerViewModel) {
     val c = Fetch.colors
     var asking by remember { mutableStateOf<MemberW?>(null) }
+    Note("Their phone needs Fetch 1.1 or newer. An older one would forget rights set for one person, and Only members, the moment it takes over.")
     Note("A second phone that keeps a full copy. After 6 minutes without yours it starts hosting, and hands everything back once you return.")
     val backup = s.backup?.let(s::member)
     val invited = s.backupInvited?.let(s::member)

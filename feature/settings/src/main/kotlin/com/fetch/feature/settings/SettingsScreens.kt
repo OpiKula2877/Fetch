@@ -52,6 +52,8 @@ import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Contrast
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.model.UpdateState
+import com.fetch.core.designsystem.UpdateCard
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
@@ -84,6 +86,7 @@ enum class SettingsPage(val title: String) {
     SECURITY("Security"),
     NOTIFICATIONS("Notifications"),
     CALLS("Calls"),
+    SOUNDS("Sounds"),
     NETWORK("Network"),
     STORAGE("Storage & backup"),
     INTRO("Intro"),
@@ -116,10 +119,11 @@ fun SettingsScreen(
                     SettingsPage.SECURITY -> SecurityPage(vm)
                     SettingsPage.NOTIFICATIONS -> NotificationsPage(vm)
                     SettingsPage.CALLS -> CallsPage(vm)
+                    SettingsPage.SOUNDS -> SoundsPage(vm)
                     SettingsPage.NETWORK -> NetworkPage(vm)
                     SettingsPage.STORAGE -> StoragePage(vm)
                     SettingsPage.INTRO -> IntroPage(vm, onPreviewIntro)
-                    SettingsPage.ABOUT -> AboutPage()
+                    SettingsPage.ABOUT -> AboutPage(vm)
                 }
                 Spacer(Modifier.height(32.dp))
             }
@@ -175,6 +179,7 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
     }
     Group {
         ListRow("Calls", subtitle = "Video quality, address privacy", icon = FetchIcons.Phone, onClick = { onOpen(SettingsPage.CALLS) })
+        ListRow("Sounds", subtitle = "Soundboard, entrance sound", icon = FetchIcons.Volume, onClick = { onOpen(SettingsPage.SOUNDS) })
         ListRow("Network", subtitle = "Relays and background connection", icon = FetchIcons.Relay, onClick = { onOpen(SettingsPage.NETWORK) }, trailing = {
             Text("$connected/${relays.size}", style = Fetch.type.meta, color = if (connected > 0) c.text else c.danger)
         })
@@ -418,11 +423,16 @@ private fun CallsPage(vm: SettingsViewModel) {
     Spacer(Modifier.height(12.dp))
     Group("your address") {
         Toggle(
-            "Hide my IP address", if (s.turnUrl.isBlank()) "Needs a TURN server, set up below" else "Calls go only through your TURN server",
+            "Hide my IP address", if (s.turnUrl.isBlank()) "Needs a TURN server, set up below" else "Calls and files go only through your TURN server",
             s.hideAddress, { on -> vm.update { it.copy(hideAddress = on) } }, enabled = s.hideAddress || s.turnUrl.isNotBlank(),
         )
     }
-    Note("Calls go straight from phone to phone, so whoever you talk to can see your IP address, much like a website can. It is never sent before both of you are in the call.")
+    Note("Calls go straight from phone to phone, so whoever you talk to can see your IP address, much like a website can. It is never sent before both of you are in the call. Files work the same way: whoever loads one from your phone can see your address too.")
+    Spacer(Modifier.height(12.dp))
+    Group("files") {
+        Toggle("Pass files on only on Wi-Fi", "Off means mobile data too", s.shareOnWifi, { on -> vm.update { it.copy(shareOnWifi = on) } })
+    }
+    Note("When somebody in a chat wants a file you already have, your phone gives it to them without bothering you. Files you sent yourself always go out. On servers where you use another name, only those do.")
     Spacer(Modifier.height(12.dp))
     Group("turn server") {
         Column(Modifier.padding(12.dp)) {
@@ -542,7 +552,7 @@ private fun IntroPage(vm: SettingsViewModel, onPreview: () -> Unit) {
 // ─────────────────────────── about ───────────────────────────
 
 @Composable
-private fun AboutPage() {
+private fun AboutPage(vm: SettingsViewModel) {
     val c = Fetch.colors
     val context = LocalContext.current
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "dev" }
@@ -551,6 +561,28 @@ private fun AboutPage() {
         Text("FETCH", style = Fetch.type.wordmark.copy(fontSize = Fetch.type.title.fontSize), color = c.text)
         Text("v$version", style = Fetch.type.meta, color = c.textMuted)
         Spacer(Modifier.height(20.dp))
+    }
+    val update by vm.update.collectAsStateWithLifecycle()
+    val s by vm.settings.collectAsStateWithLifecycle()
+    // Opening this page is asking, as long as asking is allowed.
+    LaunchedEffect(Unit) { vm.lookForUpdate(byHand = false) }
+    UpdateCard(update, vm::install, Modifier.padding(bottom = 12.dp), onAsk = vm::askAgain)
+    Group("updates") {
+        ListRow(
+            when (val u = update) {
+                UpdateState.Checking -> "Asking GitHub…"
+                is UpdateState.Current -> if (u.checked == 0L) "Look for a newer version" else "You have the newest version"
+                is UpdateState.Failed -> if (u.release == null) u.why else "Look again"
+                else -> "A newer version is out"
+            },
+            subtitle = when (val u = update) {
+                is UpdateState.Current -> if (u.checked == 0L) null else "Checked ${Time.short(u.checked)}. Tap to look again"
+                is UpdateState.Failed, is UpdateState.Ready -> "Tap to look again"
+                else -> null
+            },
+            icon = FetchIcons.Download, onClick = { vm.lookForUpdate(byHand = true) },
+        )
+        Toggle("Look by itself", "Once a day and when you open this page. GitHub then sees your IP address, nothing else", s.checkUpdates, { v -> vm.update { it.copy(checkUpdates = v) } })
     }
     Group("how it works") {
         Spec("identity", "Ed25519 + X25519 + secp256k1, generated on this phone")

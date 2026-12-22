@@ -74,6 +74,7 @@ import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.CountBadge
 import com.fetch.core.designsystem.EmptyState
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.UpdateCard
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
@@ -86,7 +87,9 @@ import com.fetch.core.designsystem.Panel
 import com.fetch.core.designsystem.SectionLabel
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.rgbSplit
+import com.fetch.core.data.FoundMessage
 import com.fetch.core.data.ServerSummary
+import com.fetch.core.designsystem.FoundRow
 import com.fetch.core.model.Conversation
 import com.fetch.core.model.ConversationType
 import kotlinx.coroutines.delay
@@ -103,6 +106,7 @@ enum class HomeTab(val label: String, val icon: ImageVector) {
 @Composable
 fun HomeScreen(
     onOpenConversation: (String) -> Unit,
+    onOpenFound: (FoundMessage) -> Unit,
     onNewMessage: () -> Unit,
     onNewGroup: () -> Unit,
     onAddContact: () -> Unit,
@@ -119,6 +123,7 @@ fun HomeScreen(
     val servers by vm.servers.collectAsStateWithLifecycle()
     val attention by vm.serverAttention.collectAsStateWithLifecycle()
     val missed by vm.missedCalls.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
     val batteryHint by vm.batteryHint.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(HomeTab.MESSAGES) }
     var menu by remember { mutableStateOf(false) }
@@ -126,6 +131,8 @@ fun HomeScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
+    val found by vm.found.collectAsStateWithLifecycle()
+    LaunchedEffect(query) { vm.search(query) }
     val scope = rememberCoroutineScope()
     val c = Fetch.colors
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshBatteryHint() }
@@ -157,6 +164,9 @@ fun HomeScreen(
                         HomeTab.MESSAGES -> MessagesTab(
                             state = state,
                             query = query,
+                            found = found,
+                            onOpenFound = onOpenFound,
+                            update = { UpdateCard(update, vm::install, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), vm::later, vm::askAgain) },
                             batteryHint = batteryHint,
                             onDismissBattery = vm::dismissBatteryHint,
                             onOpen = onOpenConversation,
@@ -184,7 +194,7 @@ fun HomeScreen(
             relays = relays,
             hasPin = vm.hasPin,
             onStatus = vm::setStatus,
-            onPick = { menu = false; onMenu(it) },
+            onPick = { menu = false; if (it == MenuTarget.SAVED) scope.launch { onOpenConversation(vm.openSaved()) } else onMenu(it) },
             onLock = { menu = false; vm.lockNow() },
             onDismiss = { menu = false },
         )
@@ -224,7 +234,7 @@ private fun TopBar(
                 FetchTextField(
                     value = query,
                     onValueChange = onQuery,
-                    placeholder = "Search conversations",
+                    placeholder = "Search chats and messages",
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -307,8 +317,7 @@ private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unre
     val c = Fetch.colors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.clip(RoundedCornerShape(13.dp))
-                .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            Modifier
                 .clearAndSetSemantics {
                     contentDescription = if (unread) "$label, unread" else label
                     role = Role.Button
@@ -316,7 +325,8 @@ private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unre
                     onClick(label) { onClick(); true }
                 },
         ) {
-            content()
+            // Only the picture is cut to shape: the dot sits on its corner.
+            Box(Modifier.clip(RoundedCornerShape(13.dp)).clickable(role = Role.Button, onClickLabel = label, onClick = onClick)) { content() }
             if (unread) Box(Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp).size(9.dp).clip(CircleShape).background(c.bg).padding(2.dp).clip(CircleShape).background(c.accent))
         }
         Spacer(Modifier.height(4.dp))
@@ -329,6 +339,9 @@ private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unre
 private fun MessagesTab(
     state: HomeState,
     query: String,
+    found: List<FoundMessage>,
+    onOpenFound: (FoundMessage) -> Unit,
+    update: @Composable () -> Unit,
     batteryHint: Boolean,
     onDismissBattery: () -> Unit,
     onOpen: (String) -> Unit,
@@ -347,6 +360,7 @@ private fun MessagesTab(
     }
     if (state.loaded && state.conversations.isEmpty()) {
         Column(Modifier.fillMaxSize()) {
+            update()
             if (batteryHint) BatteryCard(onDismissBattery)
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 EmptyState(
@@ -367,7 +381,8 @@ private fun MessagesTab(
         list.filter { it.type == ConversationType.DIRECT }.groupingBy { it.title.trim().lowercase() }.eachCount().filterValues { it > 1 }.keys
     }
     LazyColumn(Modifier.fillMaxSize().testTag("chat_list")) {
-        if (batteryHint) item { BatteryCard(onDismissBattery) }
+        if (query.isBlank()) item { update() }
+        if (batteryHint && query.isBlank()) item { BatteryCard(onDismissBattery) }
         item {
             SectionLabel(if (query.isBlank()) "messages" else "results · ${list.size}") {
                 IconBtn(FetchIcons.Plus, "New conversation", onNew, size = 28.dp, iconSize = 16.dp)
@@ -381,6 +396,10 @@ private fun MessagesTab(
                 } else null,
                 modifier = Modifier.animateItem().combinedClickable(onClick = { onOpen(conv.id) }, onLongClick = { actions = conv }),
             )
+        }
+        if (query.isNotBlank() && found.isNotEmpty()) {
+            item { SectionLabel("in messages · ${if (found.size == 60) "60+" else "${found.size}"}") }
+            items(found, key = { "found:${it.id}" }) { f -> FoundRow("${f.place} · ${f.author}", f.text, f.at, query) { onOpenFound(f) } }
         }
     }
     actions?.let { conv ->
@@ -408,7 +427,8 @@ private fun ConversationRow(conv: Conversation, modifier: Modifier = Modifier, t
     val c = Fetch.colors
     val unread = conv.unread > 0
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(conv.title, conv.avatar, size = 44.dp, square = conv.type == ConversationType.GROUP, presence = conv.presence)
+        if (conv.type == ConversationType.SELF) Box(Modifier.size(44.dp).clip(CircleShape).background(c.surfaceHighest), contentAlignment = Alignment.Center) { Icon(FetchIcons.Bookmark, null, tint = c.text, modifier = Modifier.size(19.dp)) }
+        else Avatar(conv.title, conv.avatar, size = 44.dp, square = conv.type == ConversationType.GROUP, presence = conv.presence)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

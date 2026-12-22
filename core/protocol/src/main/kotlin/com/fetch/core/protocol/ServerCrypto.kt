@@ -32,13 +32,28 @@ object ServerCrypto {
     /** Keys for opening what members send to the server. [signPrivate] signs what we send back. */
     fun localKeys(from: IdentityW, signPrivate: ByteArray, k: InboxKeysW) = LocalKeys(signPrivate, k.dh, k.inbox, from)
 
+    /**
+     * Keys to go by on one server only. They follow from our signing key and the server's id, so a backup
+     * brings them back, while nobody without that signing key can tell whose they are.
+     */
+    fun ownKeys(signPrivate: ByteArray, serverId: String): LocalKeys {
+        fun part(what: String) = Kdf.hkdf(signPrivate, serverId.hexToBytes(), "fetch-server-self-v1|$what", 32)
+        val sign = part("sign")
+        val dh = part("dh")
+        val inbox = part("inbox")
+        return LocalKeys(sign, dh, inbox, IdentityW(Ed25519.publicFrom(sign).toHex(), X25519.publicFrom(dh).toHex(), Schnorr.publicKey(inbox).toHex()))
+    }
+
     private fun certInput(serverId: String, backup: String) = "fetch-backup-v1|$serverId|$backup".toByteArray()
 
     fun certify(rootSign: ByteArray, serverId: String, backup: String): ByteArray = Ed25519.sign(rootSign, certInput(serverId, backup))
 
     /** May [from] speak for the server described by [s]? Only the root key and the certified backup may. */
     fun isHost(s: ServerStateW, from: String): Boolean = from == s.id ||
-        (s.backup == from && s.backupCert?.let { Ed25519.verify(s.id.hexToBytes(), certInput(s.id, from), it) } == true)
+        (s.backup == from && certified(s.id, from, s.backupCert))
+
+    fun certified(serverId: String, phone: String, cert: ByteArray?): Boolean =
+        cert != null && runCatching { Ed25519.verify(serverId.hexToBytes(), certInput(serverId, phone), cert) }.getOrDefault(false)
 
     /**
      * The tag members subscribe to. It is a real secp256k1 public key derived from the epoch key,

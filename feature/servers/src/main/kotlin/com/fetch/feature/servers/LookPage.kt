@@ -67,6 +67,7 @@ internal fun LookEditor(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
     var look by remember { mutableStateOf(s.look) }
     val images = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val banner = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) vm.setPicture("banner", it) }
+    val icon = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) vm.setPicture("icon", it) }
     val backdrop = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         if (it != null) { vm.setPicture("backdrop", it); look = look.copy(backdrop = SHARED_PICTURE) }
     }
@@ -74,6 +75,7 @@ internal fun LookEditor(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
         FetchButton("Save", { vm.run(ServerOp.EditServer(s.name, s.about, accent, look), "Everyone sees the new look") }, Modifier.fillMaxWidth(), enabled = accent != s.accent || look != s.look)
     }) {
         Preview(v, s, accent, look)
+        ListRow(if (v.icon == null) "Add a picture of the server" else "Change the server's picture", icon = FetchIcons.Camera, onClick = { icon.launch(images) })
         SectionLabel("colours", Modifier.padding(top = 14.dp))
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text("Main", style = Fetch.type.label, color = c.textSecondary)

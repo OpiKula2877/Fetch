@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ContactDao {
-    @Query("SELECT * FROM contacts WHERE state != 'ARCHIVED' ORDER BY displayName COLLATE NOCASE")
+    @Query("SELECT * FROM contacts WHERE state != 'ARCHIVED' ORDER BY COALESCE(nickname, displayName) COLLATE NOCASE")
     fun observeAll(): Flow<List<ContactEntity>>
 
     @Query("SELECT * FROM contacts WHERE id = :id")
@@ -17,6 +17,9 @@ interface ContactDao {
 
     @Query("SELECT * FROM contacts WHERE id = :id")
     suspend fun get(id: String): ContactEntity?
+
+    @Query("SELECT * FROM contacts")
+    suspend fun all(): List<ContactEntity>
 
     @Query("SELECT * FROM contacts WHERE state = 'ACCEPTED'")
     suspend fun accepted(): List<ContactEntity>
@@ -42,6 +45,9 @@ interface ContactDao {
 
     @Query("UPDATE contacts SET state = :state WHERE id = :id")
     suspend fun setState(id: String, state: String)
+
+    @Query("UPDATE contacts SET nickname = :name WHERE id = :id")
+    suspend fun setNickname(id: String, name: String?)
 
     @Query("DELETE FROM contacts WHERE id = :id")
     suspend fun delete(id: String)
@@ -74,6 +80,7 @@ data class ConversationRow(
     val lastMine: Boolean?,
     val lastDeleted: Boolean?,
     val lastSystem: String?,
+    val lastFx: String?,
     val unread: Int,
     val peerPresence: String?,
     val peerAvatar: ByteArray?,
@@ -83,13 +90,13 @@ data class ConversationRow(
 interface ConversationDao {
     @Query(
         """
-        SELECT c.id, c.type, c.title, c.avatar, c.peerId, c.muted, c.pinned, c.disappearingSeconds, c.lastMessageAt,
-            m.body AS lastBody, m.kind AS lastKind, m.mine AS lastMine, m.deleted AS lastDeleted, m.system AS lastSystem,
+        SELECT c.id, c.type, COALESCE(p.nickname, c.title) AS title, c.avatar, c.peerId, c.muted, c.pinned, c.disappearingSeconds, c.lastMessageAt,
+            m.body AS lastBody, m.kind AS lastKind, m.mine AS lastMine, m.deleted AS lastDeleted, m.system AS lastSystem, m.fx AS lastFx,
             (SELECT COUNT(*) FROM messages u WHERE u.conversationId = c.id AND u.mine = 0 AND u.readAt IS NULL AND u.kind != 'SYSTEM') AS unread,
             p.presence AS peerPresence, p.avatar AS peerAvatar
         FROM conversations c
         LEFT JOIN messages m ON m.id = (
-            SELECT id FROM messages WHERE conversationId = c.id AND threadRootId IS NULL ORDER BY createdAt DESC LIMIT 1
+            SELECT id FROM messages WHERE conversationId = c.id AND threadRootId IS NULL AND NOT (deleted = 1 AND fx IS 'bomb') ORDER BY createdAt DESC LIMIT 1
         )
         LEFT JOIN contacts p ON p.id = c.peerId
         WHERE c.archived = 0 AND c.type != 'ROOM'
@@ -141,6 +148,16 @@ interface ConversationDao {
     @Query("UPDATE conversations SET background = :background WHERE id = :id")
     suspend fun setBackground(id: String, background: String?)
 
+    @Query("UPDATE conversations SET backgroundMode = :mode WHERE id = :id")
+    suspend fun setBackgroundMode(id: String, mode: String?)
+
+    /** The latest one wins, whatever order they arrive in. */
+    @Query("UPDATE conversations SET sharedBackground = :value, sharedAt = :at, sharedBy = :by WHERE id = :id AND sharedAt < :at")
+    suspend fun setShared(id: String, value: String?, at: Long, by: String): Int
+
+    @Query("UPDATE conversations SET sharedBackground = :value WHERE id = :id AND sharedAt = :at")
+    suspend fun fillShared(id: String, value: String, at: Long)
+
     @Query("UPDATE conversations SET draft = :draft WHERE id = :id")
     suspend fun setDraft(id: String, draft: String?)
 
@@ -150,10 +167,10 @@ interface ConversationDao {
 
 @Dao
 interface MessageDao {
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND threadRootId IS NULL ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND threadRootId IS NULL AND (fx IS NULL OR (fx != 'move' AND NOT (fx = 'bomb' AND deleted = 1))) ORDER BY createdAt DESC LIMIT :limit")
     fun observeTimeline(conversationId: String, limit: Int): Flow<List<MessageEntity>>
 
-    @Query("SELECT * FROM messages WHERE threadRootId = :rootId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM messages WHERE threadRootId = :rootId AND (fx IS NULL OR (fx != 'move' AND NOT (fx = 'bomb' AND deleted = 1))) ORDER BY createdAt DESC")
     fun observeThread(rootId: String): Flow<List<MessageEntity>>
 
     @Query("SELECT threadRootId AS rootId, COUNT(*) AS count FROM messages WHERE conversationId = :conversationId AND threadRootId IS NOT NULL GROUP BY threadRootId")
@@ -178,7 +195,7 @@ interface MessageDao {
     @Query("UPDATE messages SET state = :state WHERE id IN (:ids) AND mine = 1 AND state IN (:from)")
     suspend fun advanceState(ids: List<String>, state: String, from: List<String>)
 
-    @Query("UPDATE messages SET body = :body, editedAt = :at WHERE id = :id AND senderId = :senderId AND deleted = 0")
+    @Query("UPDATE messages SET body = :body, editedAt = :at WHERE id = :id AND senderId = :senderId AND deleted = 0 AND (fx IS NULL OR fx IN ('quake', 'ink'))")
     suspend fun edit(id: String, senderId: String, body: String, at: Long): Int
 
     @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL WHERE id = :id AND senderId = :senderId")
@@ -196,7 +213,8 @@ interface MessageDao {
     @Query("SELECT id FROM messages WHERE conversationId = :conversationId AND mine = 1 AND state = 'SENDING' ORDER BY createdAt")
     suspend fun sendingIds(conversationId: String): List<String>
 
-    @Query("SELECT id FROM messages WHERE expiresAt IS NOT NULL AND expiresAt <= :now")
+    /** Rooms keep their own books: there the host removes what has run out. */
+    @Query("SELECT id FROM messages WHERE expiresAt IS NOT NULL AND expiresAt <= :now AND conversationId NOT LIKE 'srv:%'")
     suspend fun expired(now: Long): List<String>
 
     @Query("SELECT MIN(expiresAt) FROM messages WHERE expiresAt IS NOT NULL")
@@ -220,15 +238,70 @@ interface MessageDao {
     @Query("UPDATE messages SET pinnedAt = :at WHERE id = :id")
     suspend fun setPinned(id: String, at: Long?)
 
-    @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL, extraJson = NULL, pinnedAt = NULL WHERE id = :id")
+    @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL, extraJson = NULL, pinnedAt = NULL, expiresAt = NULL WHERE id = :id")
     suspend fun erase(id: String)
 
     /** The host accepted our message: it now has its place in the room. */
     @Query("UPDATE messages SET seq = :seq, createdAt = :at, state = 'DELIVERED' WHERE id = :id")
     suspend fun placed(id: String, seq: Long, at: Long)
 
-    @Query("SELECT * FROM messages WHERE body LIKE '%' || :q || '%' AND deleted = 0 AND kind = 'TEXT' ORDER BY createdAt DESC LIMIT 50")
-    suspend fun search(q: String): List<MessageEntity>
+    /** Words only: what an effect hides is never in [MessageEntity.body], so it can't be found either. */
+    @Query("SELECT * FROM messages WHERE body LIKE '%' || :q || '%' ESCAPE '\\' AND deleted = 0 AND kind != 'SYSTEM' AND (fx IS NULL OR fx IN ('quake', 'event', 'file', 'theme')) AND (:conversationId IS NULL OR conversationId = :conversationId) ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun search(q: String, conversationId: String?, limit: Int): List<MessageEntity>
+
+    @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId AND createdAt >= :at AND threadRootId IS NULL")
+    suspend fun countSince(conversationId: String, at: Long): Int
+
+    // Effects
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx IN ('nuke', 'sweep') AND deleted = 0")
+    fun observeBlasts(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx IN ('nuke', 'sweep') AND deleted = 0")
+    suspend fun blasts(conversationId: String): List<MessageEntity>
+
+    @Query("SELECT DISTINCT m.* FROM messages m LEFT JOIN reactions r ON r.messageId = m.id WHERE m.conversationId LIKE :inside AND m.fx = 'event' AND m.deleted = 0 AND m.fxAt > :after ORDER BY m.fxAt")
+    fun observeEvents(inside: String, after: Long): Flow<List<MessageEntity>>
+
+    @Query("SELECT DISTINCT m.* FROM messages m JOIN reactions r ON r.messageId = m.id WHERE m.fx = 'event' AND m.deleted = 0 AND m.fxAt > :after AND r.senderId IN (:me) AND r.emoji IN (:answers) ORDER BY m.fxAt")
+    fun observeAnswered(after: Long, me: List<String>, answers: List<String>): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx = 'move' AND deleted = 0")
+    fun observeMoves(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx = 'move' AND fxRef = :game AND deleted = 0")
+    suspend fun moves(conversationId: String, game: String): List<MessageEntity>
+
+    /** Bombs in a server's rooms that have gone off. */
+    @Query("SELECT * FROM messages WHERE conversationId LIKE 'srv:' || :serverId || ':%' AND fx = 'bomb' AND expiresAt IS NOT NULL AND expiresAt <= :now")
+    suspend fun blownIn(serverId: String, now: Long): List<MessageEntity>
+
+    @Query("SELECT MIN(expiresAt) FROM messages WHERE conversationId LIKE 'srv:' || :serverId || ':%' AND fx = 'bomb' AND expiresAt IS NOT NULL")
+    suspend fun nextBlowIn(serverId: String): Long?
+
+    @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL, extraJson = NULL, pinnedAt = NULL, expiresAt = NULL WHERE id = :id")
+    suspend fun blowUp(id: String)
+
+    @Query("UPDATE messages SET readAt = COALESCE(readAt, :now), expiresAt = :until WHERE id = :id AND expiresAt IS NULL")
+    suspend fun light(id: String, now: Long, until: Long)
+
+    /** Everybody read it: only the fact that it was there remains. */
+    @Query("UPDATE messages SET extraJson = NULL, fxAt = :at WHERE id = :id")
+    suspend fun burnOut(id: String, at: Long)
+
+    /** Events to come, soonest first. [serverId] limits them to one server. */
+    @Query("SELECT * FROM messages WHERE fx = 'event' AND deleted = 0 AND fxAt > :now AND (:serverId IS NULL OR conversationId LIKE 'srv:' || :serverId || ':%') ORDER BY fxAt")
+    fun observeEvents(now: Long, serverId: String?): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE fx = 'event' AND deleted = 0 AND fxAt > :now ORDER BY fxAt")
+    suspend fun events(now: Long): List<MessageEntity>
+
+    @Query("UPDATE messages SET attachmentJson = :json WHERE id = :id")
+    suspend fun setAttachment(id: String, json: String)
+
+    /** Every message that carries the file or picture [hash] stands for. */
+    @Query("SELECT * FROM messages WHERE fxRef = :hash AND deleted = 0")
+    suspend fun withFile(hash: String): List<MessageEntity>
 }
 
 data class ThreadCount(val rootId: String, val count: Int)
@@ -244,6 +317,9 @@ interface ReactionDao {
 
     @Upsert
     suspend fun upsert(reaction: ReactionEntity)
+
+    @Query("SELECT * FROM reactions WHERE messageId = :messageId")
+    suspend fun of(messageId: String): List<ReactionEntity>
 
     @Query("DELETE FROM reactions WHERE messageId = :messageId AND senderId = :senderId AND emoji = :emoji")
     suspend fun delete(messageId: String, senderId: String, emoji: String)
@@ -280,6 +356,9 @@ interface ServerDao {
 
     @Query("UPDATE servers SET notify = :notify WHERE id = :id")
     suspend fun setNotify(id: String, notify: String)
+
+    @Query("SELECT * FROM server_assets WHERE serverId = :serverId AND assetKey = :key")
+    suspend fun asset(serverId: String, key: String): ServerAssetEntity?
 
     @Query("DELETE FROM servers WHERE id = :id")
     suspend fun delete(id: String)
@@ -492,4 +571,89 @@ interface CallDao {
 
     @Query("DELETE FROM calls")
     suspend fun clear()
+}
+
+/** Stickers and sounds. */
+@Dao
+interface LibraryDao {
+    @Query("SELECT * FROM stickers ORDER BY usedAt DESC, addedAt DESC")
+    fun observeStickers(): Flow<List<StickerEntity>>
+
+    @Query("SELECT * FROM stickers WHERE id = :id")
+    suspend fun sticker(id: String): StickerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun keepSticker(s: StickerEntity): Long
+
+    @Query("UPDATE stickers SET favourite = :on WHERE id = :id")
+    suspend fun setFavourite(id: String, on: Boolean)
+
+    @Query("UPDATE stickers SET usedAt = :at WHERE id = :id")
+    suspend fun used(id: String, at: Long)
+
+    @Query("DELETE FROM stickers WHERE id = :id")
+    suspend fun dropSticker(id: String)
+
+    @Query("SELECT * FROM clips ORDER BY favourite DESC, name COLLATE NOCASE")
+    fun observeClips(): Flow<List<ClipEntity>>
+
+    @Query("SELECT * FROM clips WHERE id = :id")
+    suspend fun clip(id: String): ClipEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun keepClip(c: ClipEntity): Long
+
+    @Query("UPDATE clips SET name = :name WHERE id = :id")
+    suspend fun renameClip(id: String, name: String)
+
+    @Query("DELETE FROM clips WHERE id = :id")
+    suspend fun dropClip(id: String)
+}
+
+@Dao
+interface FileDao {
+    @Query("SELECT * FROM files")
+    fun observeAll(): Flow<List<FileEntity>>
+
+    @Query("SELECT * FROM files WHERE hash = :hash")
+    suspend fun get(hash: String): FileEntity?
+
+    @Query("SELECT * FROM files WHERE state IN ('WAITING', 'LOADING')")
+    suspend fun wanted(): List<FileEntity>
+
+    @Upsert
+    suspend fun upsert(file: FileEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun offer(file: FileEntity): Long
+
+    @Query("DELETE FROM files WHERE hash = :hash")
+    suspend fun delete(hash: String)
+
+    @Query("SELECT * FROM files")
+    suspend fun all(): List<FileEntity>
+
+    @Query("UPDATE files SET state = :state, updatedAt = :at WHERE hash = :hash")
+    suspend fun setState(hash: String, state: String, at: Long)
+
+    @Query("UPDATE files SET done = :done, state = 'LOADING', updatedAt = :at WHERE hash = :hash")
+    suspend fun progress(hash: String, done: Long, at: Long)
+}
+
+@Dao
+interface ScheduledDao {
+    @Query("SELECT * FROM scheduled WHERE conversationId = :conversationId ORDER BY at")
+    fun observe(conversationId: String): Flow<List<ScheduledEntity>>
+
+    @Query("SELECT * FROM scheduled WHERE at <= :now ORDER BY at")
+    suspend fun due(now: Long): List<ScheduledEntity>
+
+    @Query("SELECT MIN(at) FROM scheduled")
+    fun observeNext(): Flow<Long?>
+
+    @Upsert
+    suspend fun put(s: ScheduledEntity)
+
+    @Query("DELETE FROM scheduled WHERE id = :id")
+    suspend fun drop(id: String): Int
 }

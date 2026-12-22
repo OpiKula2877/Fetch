@@ -13,20 +13,29 @@ object ServerRules {
     const val MAX_ROLES = 50
     const val MAX_NAME = 48
     const val MAX_TEXT = 8_000
+    const val MAX_BADGES = 40
+    /** What this version can host; see [ServerStateW.features]. */
+    const val FEATURES = 1
+    /** Points of all members, written by the host itself. */
+    const val SCORES = "scores"
 
     // ───────────────────────── permissions ─────────────────────────
 
     fun permissions(s: ServerStateW, memberId: String): Long {
         if (memberId == s.owner) return Perm.ALL
         val m = s.member(memberId) ?: return 0
-        return s.roles.filter { it.id == RoleW.EVERYONE || it.id in m.roles }.fold(0L) { acc, r -> acc or r.permissions }
+        val byRole = s.roles.filter { it.id == RoleW.EVERYONE || it.id in m.roles }.fold(0L) { acc, r -> acc or r.permissions }
+        val p = (byRole and (m.deny and Perm.PERSONAL).inv()) or (m.allow and Perm.PERSONAL)
+        // Whoever may change the server may change its looks.
+        return if (p and Perm.MANAGE_SERVER != 0L && m.deny and Perm.CHANGE_LOOK == 0L) p or Perm.CHANGE_LOOK else p
     }
 
     /** Server permissions with the room's overrides applied, in Discord's order: everyone first, then roles. */
     fun permissionsIn(s: ServerStateW, memberId: String, room: RoomW): Long {
         if (memberId == s.owner) return Perm.ALL
         val m = s.member(memberId) ?: return 0
-        val p = applyOverrides(permissions(s, memberId), room, m.roles)
+        // A personal "no" holds in every room, whatever the room allows its roles.
+        val p = applyOverrides(permissions(s, memberId), room, m.roles) and (m.deny and Perm.PERSONAL).inv()
         if (p and Perm.VIEW != 0L) return p
         // The backup phone stores every room, so pretending otherwise would be a lie.
         return if (memberId == s.backup) Perm.VIEW else 0
@@ -112,6 +121,17 @@ object ServerRules {
                 if (body.text.isBlank()) throw Denied("Message is empty")
                 if (room.kind == RoomKind.FORUM && body.threadRoot == null && body.title.isNullOrBlank()) throw Denied("Posts need a title")
                 if ((body.title?.length ?: 0) > 120) throw Denied("That title is too long")
+                when (val fx = body.fx) {
+                    is Fx.Nuke -> {
+                        need(Perm.NUKE, "You can't use a nuke here")
+                        if (body.threadRoot != null || !Blasts.plausible(fx.at, now)) throw Denied("That nuke's clock is off")
+                    }
+                    is Fx.Sweep -> need(Perm.NUKE, "You can't turn back time here")
+                    is Fx.Event -> need(Perm.EVENTS, "You can't plan events here")
+                    is Fx.Burn -> throw Denied("Messages that burn only work in chats and groups")
+                    else -> Unit
+                }
+                if ((body.fxw?.data?.length ?: 0) > MAX_TEXT * 4) throw Denied("That message is too long")
             }
             is Body.Media -> {
                 fresh(body.caption.length, body.threadRoot)
@@ -156,8 +176,13 @@ object ServerRules {
                 if (!ASSET_NAME.matches(name)) throw Denied("Names use 2 to 24 of a-z, 0-9 and _")
                 if (a.key.startsWith("emoji")) 24 * 1024 else 64 * 1024
             }
+            "sound" -> {
+                if (!can(s, actor, Perm.MANAGE_SOUNDS)) throw Denied("You can't change sounds")
+                if (!ASSET_NAME.matches(name)) throw Denied("Names use 2 to 24 of a-z, 0-9 and _")
+                48 * 1024
+            }
             "icon", "banner", "backdrop" -> {
-                if (name.isNotEmpty() || !can(s, actor, Perm.MANAGE_SERVER)) throw Denied("You can't change how the server looks")
+                if (name.isNotEmpty() || !can(s, actor, Perm.CHANGE_LOOK)) throw Denied("You can't change how the server looks")
                 if (a.key == "icon") 24 * 1024 else 64 * 1024
             }
             "avatar" -> {
@@ -186,6 +211,8 @@ object ServerRules {
         val admitted: MemberW? = null,
         val denied: JoinRequestW? = null,
         val newRequest: JoinRequestW? = null,
+        /** Everyone who was waiting when the server closed its doors. */
+        val refused: List<JoinRequestW> = emptyList(),
         val closed: Boolean = false,
     )
 
@@ -193,15 +220,17 @@ object ServerRules {
         identity = identity, version = 1, name = clean(name), accent = accent, owner = owner.id,
         roles = listOf(
             RoleW(RoleW.EVERYONE, "everyone", permissions = Perm.DEFAULT),
-            RoleW(ids(), "Moderator", color = 0xFFB4B4B4, position = 10, permissions = Perm.DEFAULT or Perm.INVITE or Perm.APPROVE or Perm.MANAGE_MESSAGES or Perm.KICK or Perm.MENTION_ALL),
+            RoleW(ids(), "Moderator", color = 0xFFB4B4B4, position = 10, permissions = Perm.DEFAULT or Perm.INVITE or Perm.APPROVE or Perm.MANAGE_MESSAGES or Perm.KICK or Perm.MENTION_ALL or Perm.EVENTS),
         ),
         rooms = listOf(
             RoomW(ids(), "general", RoomKind.TEXT, "Say hi", "Text", 0),
             RoomW(ids(), "ideas", RoomKind.FORUM, "One post per topic", "Text", 1),
             RoomW(ids(), "Lounge", RoomKind.VOICE, "", "Voice", 2),
         ),
-        members = listOf(owner),
+        members = listOf(owner), features = FEATURES,
     )
+
+    private const val ONLY_MEMBERS = "Only members is on: nobody can be invited until it's switched off"
 
     private fun clean(name: String) = name.trim().replace(Regex("\\s+"), " ").take(MAX_NAME).ifEmpty { throw Denied("It needs a name") }
 
@@ -214,7 +243,9 @@ object ServerRules {
         fun ServerStateW.bump() = copy(version = s.version + 1)
         return when (op) {
             is ServerOp.EditServer -> {
-                need(Perm.MANAGE_SERVER, "You can't change this server")
+                val renamed = clean(op.name) != s.name || op.about.trim().take(280) != s.about
+                if (renamed) need(Perm.MANAGE_SERVER, "You can't change this server's name")
+                else need(Perm.CHANGE_LOOK, "You can't change how this server looks")
                 Outcome(s.copy(name = clean(op.name), about = op.about.trim().take(280), accent = op.accent, look = op.look ?: s.look).bump(), p)
             }
             is ServerOp.PutRoom -> {
@@ -280,6 +311,51 @@ object ServerRules {
                 if (s.roles.any { it.id in touched && it.position >= mine }) throw Denied("That role is above yours")
                 Outcome(s.copy(members = s.members.map { if (it.id == t.id) it.copy(roles = wanted) else it }).bump(), p)
             }
+            is ServerOp.SetPerms -> {
+                need(Perm.MANAGE_ROLES, "You can't change what people may do")
+                val t = s.member(op.member) ?: throw Denied("They're not on this server")
+                if (t.id == s.owner) throw Denied("The owner can do everything")
+                if (rank(s, t.id) >= rank(s, id)) throw Denied(if (t.id == id) "You can't change your own rights" else "They rank as high as you")
+                val allow = op.allow and Perm.PERSONAL
+                val deny = op.deny and Perm.PERSONAL and allow.inv()
+                val changed = (allow xor t.allow) or (deny xor t.deny)
+                if (id != s.owner && changed and permissions(s, id).inv() != 0L) throw Denied("You can't grant what you don't have")
+                Outcome(s.copy(members = s.members.map { if (it.id == t.id) it.copy(allow = allow, deny = deny) else it }).bump(), p)
+            }
+            is ServerOp.OnlyMembers -> {
+                need(Perm.MANAGE_SERVER, "You can't change this server")
+                val waiting = if (op.on) p.requests else emptyList()
+                Outcome(s.copy(onlyMembers = op.on).bump(), if (op.on) p.copy(requests = emptyList()) else p, refused = waiting)
+            }
+            is ServerOp.SetLevels -> {
+                need(Perm.MANAGE_SERVER, "You can't change this server")
+                val rewards = op.levels.rewards.filter { (level, role) -> level in 1..Levels.MAX && s.roles.any { it.id == role && it.id != RoleW.EVERYONE } }
+                val before = s.levels.rewards
+                rewards.filter { (level, role) -> before[level] != role }.values.mapNotNull { r -> s.roles.firstOrNull { it.id == r } }.forEach { role ->
+                    // A reward is a role handed out by a machine: the same limits as handing it out by hand.
+                    need(Perm.MANAGE_ROLES, "You can't manage roles")
+                    if (role.position >= rank(s, id)) throw Denied("That role is above yours")
+                }
+                Outcome(s.copy(levels = op.levels.copy(rewards = rewards)).bump(), p)
+            }
+            is ServerOp.PutBadge -> {
+                need(Perm.MANAGE_ROLES, "You can't manage badges")
+                if (op.badge.id.length !in 8..64) throw Denied("Bad badge")
+                val old = s.badges.any { it.id == op.badge.id }
+                if (!old && s.badges.size >= MAX_BADGES) throw Denied("A server holds up to $MAX_BADGES badges")
+                val badge = op.badge.copy(name = clean(op.badge.name).take(24), icon = op.badge.icon.trim().take(16).ifEmpty { throw Denied("Pick a symbol") })
+                Outcome(s.copy(badges = s.badges.filter { it.id != badge.id } + badge).bump(), p)
+            }
+            is ServerOp.DeleteBadge -> {
+                need(Perm.MANAGE_ROLES, "You can't manage badges")
+                Outcome(s.copy(badges = s.badges.filter { it.id != op.id }, members = s.members.map { if (op.id in it.badges) it.copy(badges = it.badges - op.id) else it }).bump(), p)
+            }
+            is ServerOp.SetBadges -> {
+                need(Perm.MANAGE_ROLES, "You can't manage badges")
+                val t = s.member(op.member) ?: throw Denied("They're not on this server")
+                val wanted = op.badges.distinct().filter { b -> s.badges.any { it.id == b } }
+                Outcome(s.copy(members = s.members.map { if (it.id == t.id) it.copy(badges = wanted) else it }).bump(), p)
+            }
             is ServerOp.Kick -> {
                 if (op.ban) need(Perm.BAN, "You can't ban people") else need(Perm.KICK, "You can't remove people")
                 val t = s.member(op.member) ?: throw Denied("They're not on this server")
@@ -305,6 +381,7 @@ object ServerRules {
             }
             is ServerOp.Rename -> Outcome(s.copy(members = s.members.map { if (it.id == id) it.copy(name = clean(op.name)) else it }).bump(), p)
             is ServerOp.PutInvite -> {
+                if (s.onlyMembers) throw Denied(ONLY_MEMBERS)
                 need(Perm.INVITE, "You can't invite people")
                 val i = op.invite
                 if (p.invites.any { it.id == i.id } || i.tokenHash.length != 64 || i.id.length !in 8..64) throw Denied("Bad invite")
@@ -320,6 +397,7 @@ object ServerRules {
                 val r = p.requests.firstOrNull { it.id == op.member } ?: throw Denied("That request was already handled")
                 val rest = p.copy(requests = p.requests - r)
                 if (!op.approve) return Outcome(s, rest, denied = r)
+                if (s.onlyMembers) throw Denied(ONLY_MEMBERS)
                 if (s.members.size >= MAX_MEMBERS) throw Denied("The server is full")
                 val invite = p.invites.firstOrNull { it.id == r.inviteId }?.takeIf { it.usable(now) } ?: throw Denied("Their invite is no longer valid")
                 val m = MemberW(r.identity, r.name, joinedAt = now)
@@ -374,6 +452,7 @@ object ServerRules {
 
     private fun join(s: ServerStateW, p: HostPrivateW, who: IdentityW, op: ServerOp.Join, now: Long): Outcome {
         if (s.member(who.sign) != null) throw Denied("You're already on this server")
+        if (s.onlyMembers) throw Denied("This server isn't letting anybody in right now")
         val hash = InviteCode.hash(op.token)
         val invite = p.invites.firstOrNull { it.tokenHash == hash }
         if (invite == null || !invite.usable(now)) throw Denied("That invite was used, revoked or has expired")

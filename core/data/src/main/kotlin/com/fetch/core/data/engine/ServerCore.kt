@@ -34,6 +34,10 @@ import com.fetch.core.protocol.Chunks
 import com.fetch.core.protocol.Denied
 import com.fetch.core.protocol.Envelope
 import com.fetch.core.protocol.Frame
+import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.Levels
+import com.fetch.core.protocol.ScoresW
+import com.fetch.core.protocol.fx
 import com.fetch.core.protocol.HeadW
 import com.fetch.core.protocol.HostPrivateW
 import com.fetch.core.protocol.IdentityW
@@ -111,10 +115,15 @@ internal interface ServerHooks {
     suspend fun voice(conversationId: String, who: IdentityW, tag: String, inside: Boolean)
     /** Somebody asks who is around. */
     suspend fun voiceProbe(serverId: String)
+    /** Something other than server news that came to an address we only use on one server. */
+    suspend fun direct(from: IdentityW, frame: Frame)
     fun error(text: String)
     fun saveMedia(id: String, mime: String, bytes: ByteArray): String?
     suspend fun markRead(conversationId: String)
 }
+
+/** Who we want to be on one server. With [ownKeys] not even our contacts can recognise us there. */
+data class Mask(val name: String, val avatar: ByteArray? = null, val ownKeys: Boolean = false)
 
 internal data class ServerTiming(
     /** The host says "still here" this often. */
@@ -167,6 +176,8 @@ internal class ServerCore(
     @Volatile private var foreground = false
     @Volatile private var topics = emptyMap<String, Pair<String, Long>>()
     @Volatile private var inboxes = emptyMap<String, String>()
+    /** Addresses we use on a single server, and which one. */
+    @Volatile private var ownInboxes = emptyMap<String, String>()
 
     private val _online = MutableStateFlow<Map<String, Map<String, Long>>>(emptyMap())
     /** serverId -> member -> when their presence runs out. */
@@ -176,7 +187,12 @@ internal class ServerCore(
     /** When a bot on a server we host has to speak next. */
     val nextBotRun: StateFlow<Long?> = _nextBotRun
 
-    private val me: String get() = self.keys.identity.sign
+    /** Who we are on this server: ourselves, or somebody only this server knows. */
+    private fun keysOf(l: Live): LocalKeys =
+        if (!l.row.ownKeys) self.keys else l.own ?: ServerCrypto.ownKeys(self.keys.signPrivate, l.id).also { l.own = it }
+
+    private val Live.me: String get() = keysOf(this).identity.sign
+    private val Live.myName: String get() = row.myName ?: self.name
 
     private class Live(var row: ServerEntity) {
         var state: ServerStateW? = row.stateJson?.let { json(ServerStateW.serializer(), it) }
@@ -211,6 +227,17 @@ internal class ServerCore(
         val botPosts = ArrayDeque<Long>()
         /** Member -> when bots last changed their roles. Every change may mean new keys for everybody. */
         val botRoles = mutableMapOf<String, ArrayDeque<Long>>()
+        var own: LocalKeys? = null
+        /** When the next bomb in one of the rooms goes off. */
+        var nextBomb: Long? = null
+        /** Points per member while we host, and what of it hasn't been published. */
+        var scores: MutableMap<String, Long>? = null
+        var scoresDirty = false
+        var scoresAt = 0L
+        val scored = mutableMapOf<String, Long>()
+        /** Room -> member -> last sign of them sitting there. */
+        val voices = mutableMapOf<String, MutableMap<String, Long>>()
+        var voicesAt = 0L
 
         val id get() = row.id
         val epochKeys: KeysW? get() = keys[row.epoch]
@@ -248,6 +275,7 @@ internal class ServerCore(
         // The next start subscribes again, from where we are by then.
         topics = emptyMap()
         inboxes = emptyMap()
+        ownInboxes = emptyMap()
     }
 
     private suspend fun guard(what: String, block: suspend () -> Unit) {
@@ -256,7 +284,7 @@ internal class ServerCore(
 
     private suspend fun load() {
         if (!self.ready) return
-        dao.all().forEach { row -> if (row.id !in live) live[row.id] = Live(row).also { loadKeys(it) } }
+        dao.all().forEach { row -> if (row.id !in live) live[row.id] = Live(row).also { loadKeys(it); it.nextBomb = messages.nextBlowIn(it.id) } }
     }
 
     private suspend fun loadKeys(l: Live) {
@@ -269,7 +297,7 @@ internal class ServerCore(
 
     private suspend fun server(id: String): Live {
         live[id]?.let { return it }
-        return dao.get(id)?.let { Live(it).also { l -> loadKeys(l); live[id] = l } } ?: throw FetchException("Server not found")
+        return dao.get(id)?.let { Live(it).also { l -> loadKeys(l); l.nextBomb = messages.nextBlowIn(l.id); live[id] = l } } ?: throw FetchException("Server not found")
     }
 
     private suspend fun onConnected() {
@@ -297,7 +325,11 @@ internal class ServerCore(
     private suspend fun Out.beginServing(l: Live) {
         l.serving = true
         l.servingSince = clock.now()
-        save(l) { copy(hosting = true, activeHost = me) }
+        save(l) { copy(hosting = true, activeHost = l.me) }
+        // Tells everybody that this phone understands what 1.0 didn't.
+        l.state?.takeIf { it.features != ServerRules.FEATURES }?.let { s ->
+            commit(l, s, ServerRules.Outcome(s.copy(features = ServerRules.FEATURES, version = s.version + 1), l.private))
+        }
         trace { "hosting ${l.id.take(6)} term=${l.row.term}" }
         after += { updateSubscriptions() }
         beat(l)
@@ -311,7 +343,8 @@ internal class ServerCore(
         locked {
             live.values.filter { it.row.status == ACTIVE }.forEach { l ->
                 if (l.serving && now - l.lastBeatSent >= timing.beat) beat(l)
-                if (l.serving) runTimedBots(l, now)
+                if (l.serving) { runTimedBots(l, now); countVoices(l, now); publishScores(l, now) }
+                blowUp(l, now)
                 val since = connectedSince
                 val silent = !l.row.hosting && l.secrets != null && since > 0 &&
                     now - maxOf(l.row.lastBeat, since) >= timing.takeover
@@ -320,7 +353,7 @@ internal class ServerCore(
                     save(l) { copy(term = term + 1, hosting = true) }
                     beginServing(l)
                     val s = l.state
-                    if (s != null) notice(l, "${s.member(me)?.name ?: self.name}'s phone is hosting now", "HOST")
+                    if (s != null) notice(l, "${s.member(l.me)?.name ?: l.myName}'s phone is hosting now", "HOST")
                 }
                 // A sync nobody answered is asked for again as long as the host is around.
                 val lost = l.syncOpen && now - maxOf(l.lastSyncAsked, l.lastLogAt) >= timing.settle * 10 && now - l.row.lastBeat < timing.beat * 2
@@ -333,12 +366,13 @@ internal class ServerCore(
     private fun planBots() {
         val now = clock.now()
         _nextBotRun.value = live.values.filter { it.serving && it.row.status == ACTIVE }.flatMap { it.private.bots }.flatMap { it.rules }
-            .filter { it.enabled }.mapNotNull { BotClock.next(it.on, it.since, now) }.minOrNull()
+            .filter { it.enabled }.mapNotNull { BotClock.next(it.on, it.since, now) }
+            .plus(live.values.filter { it.serving && it.row.status == ACTIVE }.mapNotNull { it.nextBomb }).minOrNull()
     }
 
     private fun mayHost(l: Live): Boolean {
         val s = l.state ?: return false
-        return s.owner == me && l.secrets?.sign != null || s.backup == me && s.backupCert != null
+        return s.owner == l.me && l.secrets?.sign != null || s.backup == l.me && s.backupCert != null
     }
 
     fun setForeground(on: Boolean) { foreground = on }
@@ -365,7 +399,7 @@ internal class ServerCore(
         suspend fun up(l: Live, up: UpW, track: Boolean = true) {
             val to = l.state?.identity ?: IdentityW(l.id, l.row.dhKey, l.row.inboxKey)
             chunks(l.id, WireJson.encodeToString(UpW.serializer(), up)).forEach { f ->
-                events += Triple(net.wrap(self.keys, Transport.Target(l.id, to.dh, to.inbox), f, up.id.takeIf { track }, track), up.id.takeIf { track }, track)
+                events += Triple(net.wrap(keysOf(l), Transport.Target(l.id, to.dh, to.inbox), f, up.id.takeIf { track }, track), up.id.takeIf { track }, track)
             }
         }
 
@@ -389,7 +423,7 @@ internal class ServerCore(
         }
 
         /** Typing, presence and probes, signed by ourselves and never stored. */
-        fun memberCast(l: Live, c: ServerCast) = publishCast(l, self.keys.signPrivate, me, c, stored = false)
+        fun memberCast(l: Live, c: ServerCast) = publishCast(l, keysOf(l).signPrivate, l.me, c, stored = false)
 
         private fun publishCast(l: Live, sign: ByteArray, from: String, c: ServerCast, stored: Boolean) {
             val key = l.epochKeys?.serverKey ?: return
@@ -413,7 +447,7 @@ internal class ServerCore(
     /** The owner's phone speaks as the server itself, a backup as its certified self. */
     private fun hostKeys(l: Live): LocalKeys {
         val secrets = l.secrets ?: error("Not a host")
-        val root = secrets.sign ?: return self.keys
+        val root = secrets.sign ?: return keysOf(l)
         return ServerCrypto.localKeys(ServerCrypto.identityOf(l.id, secrets.current), root, secrets.current)
     }
 
@@ -433,23 +467,28 @@ internal class ServerCore(
 
     /** One at a time, or an older picture could overwrite a newer one. */
     private suspend fun updateSubscriptions() = subscriptionLock.withLock {
-        data class Sub(val topics: Map<String, Pair<String, Long>>, val since: Long, val inboxes: Map<String, String>, val inboxSince: Long)
+        data class Sub(val topics: Map<String, Pair<String, Long>>, val since: Long, val inboxes: Map<String, String>, val inboxSince: Long, val own: Map<String, String>, val ownSince: Long)
         val now = clock.now()
         val sub = mutex.withLock {
             val active = live.values.filter { it.row.status == ACTIVE }
             val serving = active.filter { it.serving && it.secrets != null }
+            val own = live.values.filter { it.row.ownKeys && it.row.status in setOf(ACTIVE, PENDING) }
             Sub(
                 active.flatMap { l -> l.keys.values.map { ServerCrypto.topic(it.serverKey) to (l.id to it.epoch) } }.toMap(),
                 (active.minOfOrNull { it.row.syncedAt.takeIf { t -> t > 0 } ?: it.row.joinedAt } ?: now) / 1000 - 3600,
                 serving.flatMap { l -> (listOf(l.secrets!!.current) + l.secrets!!.previous).map { ServerCrypto.identityOf(l.id, it).inbox to l.id } }.toMap(),
                 // The outbox re-publishes for up to 14 days, so two days back is plenty after a short absence.
                 (serving.minOfOrNull { it.row.syncedAt.takeIf { t -> t > 0 } ?: it.row.joinedAt } ?: now) / 1000 - 2 * 86_400,
+                own.associate { keysOf(it).identity.inbox to it.id },
+                (own.minOfOrNull { it.row.syncedAt.takeIf { t -> t > 0 } ?: it.row.joinedAt } ?: now) / 1000 - 2 * 86_400,
             )
         }
         val topicsChanged = sub.topics.keys != topics.keys
         val inboxesChanged = sub.inboxes.keys != inboxes.keys
+        val ownChanged = sub.own.keys != ownInboxes.keys
         topics = sub.topics
         inboxes = sub.inboxes
+        ownInboxes = sub.own
         if (topicsChanged) {
             if (sub.topics.isEmpty()) net.unsubscribe(SUB_TOPICS)
             else net.subscribe(SUB_TOPICS, listOf(Filter(kinds = listOf(NostrEvent.KIND_WRAP, KIND_EPHEMERAL), pTags = sub.topics.keys.toList(), since = sub.since)))
@@ -457,6 +496,10 @@ internal class ServerCore(
         if (inboxesChanged) {
             if (sub.inboxes.isEmpty()) net.unsubscribe(SUB_INBOX)
             else net.subscribe(SUB_INBOX, listOf(Filter(kinds = listOf(NostrEvent.KIND_WRAP), pTags = sub.inboxes.keys.toList(), since = sub.inboxSince)))
+        }
+        if (ownChanged) {
+            if (sub.own.isEmpty()) net.unsubscribe(SUB_OWN)
+            else net.subscribe(SUB_OWN, listOf(Filter(kinds = listOf(NostrEvent.KIND_WRAP, KIND_EPHEMERAL), pTags = sub.own.keys.toList(), since = sub.ownSince)))
         }
     }
 
@@ -466,9 +509,21 @@ internal class ServerCore(
         val p = ev.tag("p") ?: return
         val topic = topics[p]
         val inbox = inboxes[p]
-        if (topic == null && inbox == null) return
+        val own = ownInboxes[p]
+        if (topic == null && inbox == null && own == null) return
         if (ev.kind != KIND_EPHEMERAL && seen.markProcessed(ProcessedEventEntity(ev.id, clock.now())) == -1L) return
-        if (topic != null) onCastEvent(topic.first, topic.second, ev) else onInboxEvent(inbox!!, ev)
+        if (topic != null) onCastEvent(topic.first, topic.second, ev) else if (inbox != null) onInboxEvent(inbox, ev) else onOwnEvent(own!!, ev)
+    }
+
+    /** Post for whoever we are on one server. */
+    private suspend fun onOwnEvent(serverId: String, ev: NostrEvent) {
+        val keys = mutex.withLock { live[serverId]?.takeIf { it.row.ownKeys }?.let(::keysOf) } ?: return
+        val opened = runCatching { Envelope.open(keys, ev.content) }.getOrNull() ?: return
+        when (val f = opened.frame) {
+            is Frame.ServerChunk -> if (f.server == serverId) onFrame(opened.from, f)
+            is Frame.Call, is Frame.Peer -> hooks.direct(opened.from, f)
+            else -> Unit
+        }
     }
 
     private suspend fun onCastEvent(serverId: String, epoch: Long, ev: NostrEvent) {
@@ -507,18 +562,19 @@ internal class ServerCore(
     }
 
     private suspend fun Out.onMemberCast(l: Live, s: ServerStateW, f: CastFrame, cast: ServerCast) {
-        if (f.from == me) return
+        if (f.from == l.me) return
         val m = s.member(f.from) ?: return
         val now = clock.now()
         if (now - f.at > 5 * 60_000) return
         when (cast) {
-            is ServerCast.Typing -> if (ServerRules.canView(s, me, cast.room)) hooks.typing(roomConversation(l.id, cast.room), m.name, cast.active)
+            is ServerCast.Typing -> if (ServerRules.canView(s, l.me, cast.room)) hooks.typing(roomConversation(l.id, cast.room), m.name, cast.active)
             is ServerCast.Here -> _online.update { all ->
                 val server = all[l.id].orEmpty()
                 all + (l.id to if (cast.online) server + (m.id to now + MessagingEngine.PRESENCE_TTL) else server - m.id)
             }
             is ServerCast.Voice -> if (ServerRules.canView(s, m.id, cast.room)) {
                 val identity = m.identity
+                heard(l, cast.room, m.id, cast.inside)
                 after += { hooks.voice(roomConversation(l.id, cast.room), identity, cast.tag, cast.inside) }
             }
             ServerCast.Probe -> {
@@ -561,7 +617,8 @@ internal class ServerCore(
         locked {
             val l = live[f.server] ?: return@locked
             val trusted = from.sign == l.id || l.state?.let { ServerCrypto.isHost(it, from.sign) } == true ||
-                (d is ServerDown.Welcome && d.state.id == l.id && ServerCrypto.isHost(d.state, from.sign))
+                (d is ServerDown.Welcome && d.state.id == l.id && ServerCrypto.isHost(d.state, from.sign)) ||
+                (d is ServerDown.JoinDenied && ServerCrypto.certified(l.id, from.sign, d.cert))
             if (trusted) onDown(l, from, d)
         }
     }
@@ -569,9 +626,9 @@ internal class ServerCore(
     private suspend fun Out.onDown(l: Live, from: IdentityW, d: ServerDown) {
         when (d) {
             is ServerDown.Welcome -> {
-                if (l.row.status == ACTIVE || d.state.id != l.id || d.state.member(me) == null) return
+                if (l.row.status == ACTIVE || d.state.id != l.id || d.state.member(l.me) == null) return
                 net.ack(listOf(joinOp(l.id)), l.id)
-                save(l) { copy(status = ACTIVE, joinedAt = d.state.member(me)?.joinedAt ?: clock.now(), note = null, inviteCode = null, term = d.term, activeHost = d.host, lastBeat = clock.now(), epoch = d.keys.epoch) }
+                save(l) { copy(status = ACTIVE, joinedAt = d.state.member(l.me)?.joinedAt ?: clock.now(), note = null, inviteCode = null, term = d.term, activeHost = d.host, lastBeat = clock.now(), epoch = d.keys.epoch) }
                 saveKeys(l, d.keys)
                 adoptState(l, d.state, from.sign)
                 hooks.news(l.row, "You're in. Downloading the server…")
@@ -612,7 +669,7 @@ internal class ServerCore(
             }
             is ServerDown.Admin -> if (!l.row.hosting) {
                 // The backup host gets the full picture in its kit; this shortened one must never replace it.
-                if (l.state?.backup == me) return
+                if (l.state?.backup == l.me) return
                 val before = l.private.requests.map { it.id }.toSet()
                 val data = d.data.copy(handled = l.private.handled)
                 l.private = data
@@ -634,7 +691,7 @@ internal class ServerCore(
         l.secrets = secrets
         val asked = l.private.requests.map { it.id }.toSet()
         l.private = d.private
-        if (!d.handover && ServerRules.can(d.state, me, Perm.APPROVE)) d.private.requests.filter { it.id !in asked }.forEach { hooks.joinRequest(l.row, it.name) }
+        if (!d.handover && ServerRules.can(d.state, l.me, Perm.APPROVE)) d.private.requests.filter { it.id !in asked }.forEach { hooks.joinRequest(l.row, it.name) }
         save(l) {
             copy(
                 secretsJson = WireJson.encodeToString(ServerSecretsW.serializer(), secrets),
@@ -661,23 +718,23 @@ internal class ServerCore(
         // A backup may run the server but never hand it to somebody else.
         if (old != null && from != l.id && (wire.owner != old.owner || wire.backup !in setOf(null, old.backup))) return
         val s = ServerRules.openState(wire, l.epochKeys?.roomKeys.orEmpty())
-        if (s.member(me) == null) return
+        if (s.member(l.me) == null) return
         l.state = s
         save(l) {
             copy(
                 name = s.name, dhKey = s.identity.dh, inboxKey = s.identity.inbox, stateJson = WireJson.encodeToString(ServerStateW.serializer(), s),
                 // No longer the backup: forget what only a host may hold.
-                secretsJson = secretsJson.takeIf { s.owner == me || s.backup == me },
+                secretsJson = secretsJson.takeIf { s.owner == l.me || s.backup == l.me },
             )
         }
         if (l.row.secretsJson == null) { l.secrets = null; if (l.row.hosting) { l.serving = false; save(l) { copy(hosting = false) } } }
         syncRooms(l, s)
-        if (s.backupInvited == me && old?.backupInvited != me) hooks.news(l.row, "${s.member(s.owner)?.name ?: "The owner"} asks your phone to be the backup host")
+        if (s.backupInvited == l.me && old?.backupInvited != l.me) hooks.news(l.row, "${s.member(s.owner)?.name ?: "The owner"} asks your phone to be the backup host")
     }
 
     /** One conversation per room we can see. Rooms we lost disappear with their history. */
     private suspend fun syncRooms(l: Live, s: ServerStateW) {
-        val visible = s.rooms.filter { ServerRules.canView(s, me, it.id) }
+        val visible = s.rooms.filter { ServerRules.canView(s, l.me, it.id) }
         val existing = conversations.ofServer(l.id).associateBy { it.id }
         val now = clock.now()
         visible.forEach { r ->
@@ -699,7 +756,7 @@ internal class ServerCore(
 
     private suspend fun Out.receive(l: Live, room: String, entries: List<LogEntryW>) {
         val s = l.state ?: return
-        if (!ServerRules.canView(s, me, room)) return
+        if (!ServerRules.canView(s, l.me, room)) return
         db.withTransaction { entries.sortedBy { it.seq }.forEach { store(l, room, it) } }
         l.lastLogAt = clock.now()
         val head = entries.maxOfOrNull { it.seq } ?: return
@@ -748,7 +805,7 @@ internal class ServerCore(
         l.syncQueued = false
         l.lastSyncAsked = clock.now()
         if (probe) memberCast(l, ServerCast.Probe)
-        val rooms = s.rooms.map { it.id }.filter { ServerRules.canView(s, me, it) } + ServerRules.ASSETS
+        val rooms = s.rooms.map { it.id }.filter { ServerRules.canView(s, l.me, it) } + ServerRules.ASSETS
         up(l, UpW(newId(), ServerOp.Sync(rooms.associateWith { dao.head(l.id, it) }, s.version, l.row.epoch)), track = false)
     }
 
@@ -786,7 +843,7 @@ internal class ServerCore(
                 save(l) { copy(syncedAt = answeredAt) }
                 trace { "in sync ${id.take(6)}" }
                 // The owner's phone holds everything again: ask for the wheel.
-                if (s.owner == me && l.secrets?.sign != null) up(l, UpW(newId(), ServerOp.TakeBack(d.heads.mapValues { it.value.seq })), track = false)
+                if (s.owner == l.me && l.secrets?.sign != null) up(l, UpW(newId(), ServerOp.TakeBack(d.heads.mapValues { it.value.seq })), track = false)
             } else if (l.syncRound++ >= MAX_ROUNDS) {
                 l.syncRound = 0
                 again = false
@@ -810,7 +867,7 @@ internal class ServerCore(
     private suspend fun Out.displaced(l: Live, room: String, e: ServerLogEntity) {
         dao.dropLogAt(l.id, room, e.seq)
         val sig = e.signature
-        if (e.author == me && sig != null && e.body.isNotEmpty()) {
+        if (e.author == l.me && sig != null && e.body.isNotEmpty()) {
             messages.setState(e.opId, DeliveryState.SENDING.name)
             up(l, UpW(e.opId, ServerOp.Post(room, e.body, sig)))
         } else if (e.target == null) {
@@ -854,7 +911,7 @@ internal class ServerCore(
 
     private suspend fun Out.materialize(l: Live, room: String, e: LogEntryW) {
         val body = decode(e.body)
-        if (e.author == me) net.ack(listOf(e.opId), l.id)
+        if (e.author == l.me) net.ack(listOf(e.opId), l.id)
         if (room == ServerRules.ASSETS) {
             val a = body as? Body.Asset ?: return
             val data = a.data
@@ -886,7 +943,7 @@ internal class ServerCore(
 
     private suspend fun Out.insert(l: Live, room: String, e: LogEntryW, body: Body?) {
         val convId = roomConversation(l.id, room)
-        val mine = e.author == me
+        val mine = e.author == l.me
         if (messages.get(e.opId) != null) {
             // Ours, on the host's clock from now on, even if a bot or moderator removed it before we heard back.
             if (mine) messages.placed(e.opId, e.seq, e.at)
@@ -896,10 +953,18 @@ internal class ServerCore(
         }
         // Whatever was said before we came isn't news.
         val old = e.at < l.row.joinedAt
-        val m = entity(e.opId, convId, e.author, e.authorName, mine, body, e.at, if (mine) DeliveryState.DELIVERED else DeliveryState.RECEIVED)
-            .copy(seq = e.seq, readAt = if (old || mine || body is Body.Notice) e.at else null)
+        val s = l.state
+        val m = entity(e.opId, convId, e.author, e.authorName, mine, body, e.at, if (mine) DeliveryState.DELIVERED else DeliveryState.RECEIVED) { f ->
+            // Checked here too: a host on an older version lets anything through.
+            when (f) { is Fx.Nuke, is Fx.Sweep -> s != null && ServerRules.can(s, e.author, Perm.NUKE); is Fx.Burn -> false; else -> true }
+        }.copy(seq = e.seq, readAt = if (old || mine || body is Body.Notice) e.at else null)
         if (messages.insert(m) == -1L) return
         if (body is Body.Notice || body == null) return
+        if (m.fx == Fx.BOMB) {
+            // It went off while we were away: we hear about it, but not what it said.
+            if ((m.fxAt ?: 0) <= clock.now()) { if (l.secrets == null) messages.blowUp(m.id); return }
+            l.nextBomb = minOf(l.nextBomb ?: Long.MAX_VALUE, m.expiresAt!!)
+        }
         conversations.touch(convId, e.at)
         if (mine || old) return
         hooks.typing(convId, e.authorName, false)
@@ -911,28 +976,28 @@ internal class ServerCore(
                 "MENTIONS" -> mentionsMe(l, room, e, m.body)
                 else -> true
             }
-            if (wanted && !conv.muted) after += { hooks.message(l.row, convId, conv.title, e.authorName, m.body.ifEmpty { m.kind.lowercase() }) }
+            if (wanted && !conv.muted) after += { hooks.message(l.row, convId, conv.title, e.authorName, previewOf(m.kind, m.body, m.fx).orEmpty()) }
         }
     }
 
     private fun mentionsMe(l: Live, room: String, e: LogEntryW, text: String): Boolean {
         val s = l.state ?: return false
-        if (text.contains("@" + (s.member(me)?.name ?: self.name), ignoreCase = true)) return true
+        if (text.contains("@" + (s.member(l.me)?.name ?: l.myName), ignoreCase = true)) return true
         val r = s.room(room) ?: return false
         // A bot's right to do this was checked when its rule was saved.
         return text.contains("@everyone") && (s.bot(e.author) != null || ServerRules.canIn(s, e.author, r, Perm.MENTION_ALL))
     }
 
-    private fun entity(id: String, convId: String, author: String, name: String, mine: Boolean, body: Body?, at: Long, state: DeliveryState): MessageEntity {
+    private fun entity(id: String, convId: String, author: String, name: String, mine: Boolean, body: Body?, at: Long, state: DeliveryState, may: (Fx) -> Boolean = { true }): MessageEntity {
         val base = MessageEntity(
             id = id, conversationId = convId, senderId = author, mine = mine, kind = MessageKind.TEXT.name, body = "",
             createdAt = at, receivedAt = clock.now(), state = state.name, senderName = name,
         )
         val extra = body?.let { WireJson.encodeToString(Body.serializer(), it) }
-        return when (body) {
+        val m = when (body) {
             is Body.Text -> base.copy(body = body.text.take(ServerRules.MAX_TEXT), replyToId = body.replyTo, threadRootId = body.threadRoot, extraJson = extra.takeIf { body.title != null })
             is Body.Media -> base.copy(
-                kind = when { body.mime.startsWith("audio") -> MessageKind.VOICE; body.mime.startsWith("image") -> MessageKind.IMAGE; else -> MessageKind.FILE }.name,
+                kind = kindOf(body).name,
                 body = body.caption, replyToId = body.replyTo, threadRootId = body.threadRoot,
                 attachmentJson = AttachmentJ(
                     mime = body.mime, size = body.size, durationMs = body.durationMs, width = body.width, height = body.height, remoteUrl = body.url,
@@ -945,6 +1010,7 @@ internal class ServerCore(
             is Body.Notice -> base.copy(kind = MessageKind.SYSTEM.name, body = body.text, system = SystemEvent.entries.firstOrNull { it.name == body.event }?.name)
             else -> base.copy(deleted = true)
         }
+        return m.effects(body, may)
     }
 
     // ───────────────────────── posting ─────────────────────────
@@ -954,7 +1020,8 @@ internal class ServerCore(
         val conv = conversations.get(conversationId)?.takeIf { !it.left } ?: throw FetchException("That room is gone")
         val id = newId()
         if (ServerRules.targetOf(body) == null) {
-            messages.insert(entity(id, conversationId, me, self.name, true, body, clock.now(), DeliveryState.SENDING))
+            val (who, name) = locked { parseRoom(conversationId)?.let { server(it.first) }?.let { it.me to it.myName } } ?: throw FetchException("That room is gone")
+            messages.insert(entity(id, conversationId, who, name, true, body, clock.now(), DeliveryState.SENDING))
             conversations.touch(conv.id, clock.now())
         }
         submit(conversationId, id, body)
@@ -970,9 +1037,10 @@ internal class ServerCore(
         val l = server(serverId)
         if (l.row.status != ACTIVE) return@locked rejected(l, opId, "You're no longer on this server")
         val text = WireJson.encodeToString(Body.serializer(), body)
-        val sig = ServerCrypto.signEntry(self.keys.signPrivate, l.id, room, opId, text)
+        val sig = ServerCrypto.signEntry(keysOf(l).signPrivate, l.id, room, opId, text)
         if (l.serving) {
-            try { hostPost(l, me, opId, room, text, sig, clock.now()) } catch (e: Denied) { rejected(l, opId, e.message ?: "Not allowed") }
+            (body.fx as? Fx.Bomb)?.let { l.nextBomb = minOf(l.nextBomb ?: Long.MAX_VALUE, it.at + AFTERGLOW) }
+            try { hostPost(l, l.me, opId, room, text, sig, clock.now()) } catch (e: Denied) { rejected(l, opId, e.message ?: "Not allowed") }
         } else {
             up(l, UpW(opId, ServerOp.Post(room, text, sig)))
         }
@@ -986,7 +1054,7 @@ internal class ServerCore(
     /** Tells a server that we sit in one of its voice rooms, or left it. */
     suspend fun voice(conversationId: String, tag: String, inside: Boolean) {
         val (serverId, room) = parseRoom(conversationId) ?: return
-        locked { live[serverId]?.takeIf { it.row.status == ACTIVE }?.let { memberCast(it, ServerCast.Voice(room, tag, inside)) } }
+        locked { live[serverId]?.takeIf { it.row.status == ACTIVE }?.let { heard(it, room, it.me, inside); memberCast(it, ServerCast.Voice(room, tag, inside)) } }
     }
 
     /** Asks who is around: the host answers with a beat, members with their presence and voice rooms. */
@@ -1004,7 +1072,12 @@ internal class ServerCore(
     /** Our picture, moving picture and look, as far as the server has something else. */
     private suspend fun publishPictures(serverId: String) {
         val there = dao.observeAssets(serverId).first().associate { it.assetKey to it.data }
-        mapOf("avatar:$me" to self.avatar, "look:$me" to self.look, "motion:$me" to self.motion).forEach { (key, data) ->
+        val l = mutex.withLock { server(serverId) }
+        val me = l.me
+        // Somebody hiding behind another name mustn't be given away by their picture.
+        val hidden = l.row.ownKeys || l.row.myName != null
+        val avatar = if (hidden) l.row.myAvatar else self.avatar
+        mapOf("avatar:$me" to avatar, "look:$me" to self.look.takeUnless { hidden }, "motion:$me" to self.motion.takeUnless { hidden }).forEach { (key, data) ->
             val old = there[key]
             if (if (data == null) old != null else old == null || !old.contentEquals(data)) putAsset(serverId, key, data)
         }
@@ -1014,27 +1087,49 @@ internal class ServerCore(
         val ids = mutex.withLock { load(); live.values.filter { it.row.status == ACTIVE }.map { it.id } }
         ids.forEach { id ->
             guard("profile") {
-                val renamed = mutex.withLock { live[id]?.state?.member(me)?.name != self.name }
-                if (renamed) admin(id, ServerOp.Rename(self.name))
+                val name = mutex.withLock { live[id]?.let { l -> l.myName.takeIf { n -> l.state?.member(l.me)?.name != n } } }
+                if (name != null) admin(id, ServerOp.Rename(name))
                 publishPictures(id)
             }
         }
     }
 
+    /** Goes by another name and picture on one server from now on, or by our own again. The keys stay what they were. */
+    suspend fun setMask(serverId: String, mask: Mask?) {
+        locked { save(server(serverId)) { copy(myName = mask?.name ?: myName.takeIf { ownKeys }, myAvatar = mask?.avatar) } }
+        val name = mutex.withLock { server(serverId).myName }
+        admin(serverId, ServerOp.Rename(name))
+        publishPictures(serverId)
+    }
+
+    /** Our keys on the server a room belongs to. */
+    suspend fun keysIn(conversationId: String): LocalKeys? = mutex.withLock {
+        parseRoom(conversationId)?.let { live[it.first] }?.let(::keysOf)
+    }
+
+    suspend fun mayBlast(conversationId: String): Boolean = mutex.withLock {
+        val l = parseRoom(conversationId)?.let { live[it.first] } ?: return@withLock false
+        l.state?.let { ServerRules.can(it, l.me, Perm.NUKE) } == true
+    }
+
     // ───────────────────────── administration ─────────────────────────
 
-    suspend fun create(name: String, accent: Long): String {
+    suspend fun create(name: String, accent: Long, mask: Mask? = null): String {
         val id = locked {
             load()
             val secrets = ServerCrypto.newServer()
             val serverId = Ed25519.publicFrom(secrets.sign!!).toHex()
             val now = clock.now()
+            val own = if (mask?.ownKeys == true) ServerCrypto.ownKeys(self.keys.signPrivate, serverId) else null
+            val identity = (own ?: self.keys).identity
+            val myName = mask?.name ?: self.name
             val state = try {
-                ServerRules.create(ServerCrypto.identityOf(serverId, secrets.current), name, accent, MemberW(self.keys.identity, self.name, joinedAt = now), ::newId)
+                ServerRules.create(ServerCrypto.identityOf(serverId, secrets.current), name, accent, MemberW(identity, myName, joinedAt = now), ::newId)
             } catch (e: Denied) { throw FetchException(e.message ?: "It needs a name") }
             val row = ServerEntity(
                 id = serverId, name = state.name, dhKey = state.identity.dh, inboxKey = state.identity.inbox, status = ACTIVE,
-                stateJson = WireJson.encodeToString(ServerStateW.serializer(), state), epoch = 1, term = 1, activeHost = me, hosting = true,
+                stateJson = WireJson.encodeToString(ServerStateW.serializer(), state), epoch = 1, term = 1, activeHost = identity.sign, hosting = true,
+                ownKeys = own != null, myId = own?.identity?.sign, myName = mask?.name, myAvatar = mask?.avatar,
                 secretsJson = WireJson.encodeToString(ServerSecretsW.serializer(), secrets), lastBeat = now, syncedAt = now, joinedAt = now,
             )
             dao.upsert(row)
@@ -1043,7 +1138,7 @@ internal class ServerCore(
             syncRooms(l, state)
             l.serving = true
             l.servingSince = now
-            notice(l, "${self.name} created ${state.name}", "GROUP_CREATED")
+            notice(l, "$myName created ${state.name}", "GROUP_CREATED")
             after += { updateSubscriptions() }
             serverId
         }
@@ -1052,7 +1147,7 @@ internal class ServerCore(
     }
 
     /** Asks to join. The host sees a request and decides. */
-    suspend fun join(code: String): String {
+    suspend fun join(code: String, mask: Mask? = null): String {
         val d = InviteCode.decode(code)
         return locked {
             load()
@@ -1060,14 +1155,18 @@ internal class ServerCore(
             if (existing?.status == ACTIVE) throw FetchException("You're already on ${existing.name}")
             if (existing?.hosting == true) throw FetchException("That's your own server")
             if (existing != null) purge(existing.id)
+            val own = if (mask?.ownKeys == true) ServerCrypto.ownKeys(self.keys.signPrivate, d.server.sign) else null
             val row = ServerEntity(
                 id = d.server.sign, name = "server ${d.server.sign.take(4)}", dhKey = d.server.dh, inboxKey = d.server.inbox,
                 status = PENDING, joinedAt = clock.now(), inviteCode = code.trim(),
+                ownKeys = own != null, myId = own?.identity?.sign, myName = mask?.name, myAvatar = mask?.avatar,
             )
             dao.upsert(row)
             val l = Live(row).also { live[row.id] = it }
             net.forget(listOf(joinOp(row.id)))
-            up(l, UpW(joinOp(row.id), ServerOp.Join(self.name, d.token)))
+            up(l, UpW(joinOp(row.id), ServerOp.Join(l.myName, d.token)))
+            // The answer comes to an address nobody listened to until now.
+            if (own != null) after += { updateSubscriptions() }
             row.id
         }
     }
@@ -1076,6 +1175,7 @@ internal class ServerCore(
     suspend fun invite(serverId: String, maxUses: Int, validMs: Long): String {
         val token = InviteCode.newToken()
         val now = clock.now()
+        val me = mutex.withLock { server(serverId).me }
         val invite = InviteW(newId(), InviteCode.hash(token), me, now, if (validMs > 0) now + validMs else 0, maxUses)
         admin(serverId, ServerOp.PutInvite(invite))
         val identity = mutex.withLock { server(serverId).state?.identity } ?: throw FetchException("Server not found")
@@ -1090,10 +1190,10 @@ internal class ServerCore(
         val s = l.state?.takeIf { l.row.status == ACTIVE } ?: throw FetchException("You're not on this server")
         try {
             if (op is ServerOp.TryRule) {
-                if (l.serving) tryBot(l, s.member(me)!!, op) else up(l, UpW(newId(), op), track = false)
-            } else if (l.serving) hostAdmin(l, self.keys.identity, op) else {
+                if (l.serving) tryBot(l, s.member(l.me)!!, op) else up(l, UpW(newId(), op), track = false)
+            } else if (l.serving) hostAdmin(l, keysOf(l).identity, op) else {
                 // Say no right away where our copy of the rules already knows.
-                if (op !is ServerOp.Decide && op !is ServerOp.RevokeInvite && op !is ServerOp.Unban) ServerRules.reduce(s, HostPrivateW(), self.keys.identity, op, clock.now())
+                if (op !is ServerOp.Decide && op !is ServerOp.RevokeInvite && op !is ServerOp.Unban) ServerRules.reduce(s, HostPrivateW(), keysOf(l).identity, op, clock.now())
                 up(l, UpW(newId(), op))
             }
         } catch (e: Denied) { throw FetchException(e.message ?: "Not allowed") }
@@ -1119,7 +1219,7 @@ internal class ServerCore(
         l.lastBeatSent = now
         save(l) { copy(lastBeat = now, syncedAt = now) }
         val heads = (s.rooms.filter { ServerRules.isPublic(s, it) }.map { it.id } + ServerRules.ASSETS).associateWith { dao.head(l.id, it) }
-        cast(l, ServerCast.Beat(me, heads, s.version), stored = false)
+        cast(l, ServerCast.Beat(l.me, heads, s.version), stored = false)
     }
 
     private suspend fun onInboxEvent(serverId: String, ev: NostrEvent) {
@@ -1186,7 +1286,7 @@ internal class ServerCore(
                 }
             }
         } catch (e: Denied) {
-            if (up.op is ServerOp.Join) down(l, reply, ServerDown.JoinDenied(e.message ?: "Not allowed"))
+            if (up.op is ServerOp.Join) down(l, reply, ServerDown.JoinDenied(e.message ?: "Not allowed", s.backupCert))
             else down(l, reply, ServerDown.Rejected(up.id, e.message ?: "Not allowed"))
         }
     }
@@ -1212,6 +1312,7 @@ internal class ServerCore(
             ?.let { ServerRules.Target(it.author, it.body.isEmpty(), decode(it.body) as? Body.Poll) }
         ServerRules.checkPost(s, author, room, body, target, dao.lastPostAt(l.id, room, author), e.at)
         append(l, room, e)
+        if (e.target == null) score(l, author, Levels.MESSAGE, clock.now())
         if (l.private.bots.isEmpty() || room == ServerRules.ASSETS) return
         val who = s.member(author) ?: return
         val message = e.target ?: opId
@@ -1225,6 +1326,80 @@ internal class ServerCore(
         is Body.Media -> body.threadRoot
         is Body.Sticker -> body.threadRoot
         else -> null
+    }
+
+    // ───────────────────────── bombs and levels ─────────────────────────
+
+    /** Takes bombs that went off out of the rooms. The host strikes them from the log, so nobody can still download them. */
+    private suspend fun Out.blowUp(l: Live, now: Long) {
+        if ((l.nextBomb ?: return) > now) return
+        messages.blownIn(l.id, now).forEach { m ->
+            val room = parseRoom(m.conversationId)?.second ?: return@forEach
+            if (l.serving) {
+                if (dao.logByOp(l.id, m.id)?.body?.isNotEmpty() == true) speak(l, room, Body.Delete(m.id))
+                messages.blowUp(m.id)
+            } else if (l.secrets == null) messages.blowUp(m.id)
+            // A phone that may have to host later keeps it on the list until the host has struck it.
+        }
+        l.nextBomb = messages.nextBlowIn(l.id)?.let { if (it <= now) now + timing.tick else it }
+    }
+
+    /** An entry by the host itself. Members were asked about it by nobody, so it must never carry anybody's words. */
+    private suspend fun Out.speak(l: Live, room: String, body: Body) {
+        val keys = hostKeys(l)
+        val id = newId()
+        val text = WireJson.encodeToString(Body.serializer(), body)
+        val at = maxOf(clock.now(), (dao.logAt(l.id, room, dao.head(l.id, room))?.at ?: 0) + 1)
+        append(l, room, LogEntryW(0, id, keys.identity.sign, l.state?.name.orEmpty(), at, ServerRules.targetOf(body), ServerRules.kills(body), text, ServerCrypto.signEntry(keys.signPrivate, l.id, room, id, text)))
+    }
+
+    private suspend fun scoresOf(l: Live): MutableMap<String, Long> = l.scores ?: (
+        dao.asset(l.id, ServerRules.SCORES)?.data?.let { json(ScoresW.serializer(), it.decodeToString()) }?.points.orEmpty().toMutableMap()
+        ).also { l.scores = it }
+
+    private suspend fun Out.score(l: Live, member: String, points: Long, now: Long, limited: Boolean = true) {
+        val s = l.state ?: return
+        if (s.levels.off || s.member(member) == null) return
+        if (limited) {
+            if (now - (l.scored[member] ?: 0) < Levels.PAUSE) return
+            l.scored[member] = now
+        }
+        val scores = scoresOf(l)
+        val before = scores[member] ?: 0
+        val after = before + points
+        scores[member] = after
+        l.scoresDirty = true
+        val level = Levels.of(after)
+        if (level == Levels.of(before)) return
+        s.levels.rewards[level]?.let { role -> ServerRules.withRole(s, member, role, true)?.let { commit(l, s, ServerRules.Outcome(it, l.private)) } }
+        s.member(member)?.let { notice(l, "${it.name} reached level $level", "LEVEL_UP") }
+        publishScores(l, now, soon = true)
+    }
+
+    /** Everybody's points go out together and seldom: they are a nicety, not news. */
+    private suspend fun Out.publishScores(l: Live, now: Long, soon: Boolean = false) {
+        if (!l.scoresDirty || now - l.scoresAt < if (soon) SCORES_SOON else SCORES_EVERY) return
+        val s = l.state ?: return
+        l.scoresDirty = false
+        l.scoresAt = now
+        val points = scoresOf(l).filterKeys { s.member(it) != null }
+        speak(l, ServerRules.ASSETS, Body.Asset(ServerRules.SCORES, WireJson.encodeToString(ScoresW.serializer(), ScoresW(points)).toByteArray()))
+    }
+
+    private fun heard(l: Live, room: String, member: String, inside: Boolean) {
+        if (!l.serving) return
+        val there = l.voices.getOrPut(room) { mutableMapOf() }
+        if (inside) there[member] = clock.now() else there -= member
+    }
+
+    /** Talking to somebody counts, sitting alone in a room doesn't. */
+    private suspend fun Out.countVoices(l: Live, now: Long) {
+        if (now - l.voicesAt < 60_000) return
+        l.voicesAt = now
+        l.voices.values.toList().forEach { room ->
+            room.entries.removeAll { now - it.value > VOICE_ALIVE }
+            if (room.size >= 2) room.keys.toList().forEach { score(l, it, Levels.VOICE_MINUTE, now, limited = false) }
+        }
     }
 
     // ───────────────────────── bots ─────────────────────────
@@ -1374,20 +1549,21 @@ internal class ServerCore(
         if (rotate || secretsChanged) this.after += { updateSubscriptions() }
 
         val wire = ServerRules.stateFor(after, keys.roomKeys)
-        val others = after.members.filter { it.id != me && it.id != o.admitted?.id }
+        val others = after.members.filter { it.id != l.me && it.id != o.admitted?.id }
         if (rotate) {
             others.forEach { sendKeys(l, it, keys, after, wire) }
         } else if (after.version != before.version) {
             cast(l, ServerCast.State(wire))
             others.filter { (ServerRules.privateAccess(after, it.id) - ServerRules.privateAccess(before, it.id)).isNotEmpty() }.forEach { sendKeys(l, it, keys, after, wire) }
         }
-        o.admitted?.let { m -> down(l, m.identity, ServerDown.Welcome(wire, keysFor(keys, after, m.id), l.row.term, me), id = "srv-in:${l.id}") }
-        o.denied?.let { down(l, it.identity, ServerDown.JoinDenied("${after.name} turned your request down"), id = "srv-no:${l.id}") }
+        o.admitted?.let { m -> down(l, m.identity, ServerDown.Welcome(wire, keysFor(keys, after, m.id), l.row.term, l.me), id = "srv-in:${l.id}") }
+        o.refused.forEach { down(l, it.identity, ServerDown.JoinDenied("${after.name} isn't letting anybody in right now", after.backupCert), id = "srv-no:${l.id}:${it.id}") }
+        o.denied?.let { down(l, it.identity, ServerDown.JoinDenied("${after.name} turned your request down", after.backupCert), id = "srv-no:${l.id}") }
         o.removed.forEach { (m, why) -> if (why.isNotEmpty()) down(l, m.identity, ServerDown.Removed(why), id = "srv-out:${l.id}:${m.id}") }
-        o.newRequest?.let { if (ServerRules.can(after, me, Perm.APPROVE)) hooks.joinRequest(l.row, it.name) }
+        o.newRequest?.let { if (ServerRules.can(after, l.me, Perm.APPROVE)) hooks.joinRequest(l.row, it.name) }
 
-        if (privateChanged) after.members.filter { it.id != me && it.id != after.backup }.forEach { m -> adminDataFor(l, m.id)?.let { down(l, m.identity, it) } }
-        if (after.backup != null && after.backup != me && (after.version != before.version || privateChanged || secretsChanged)) {
+        if (privateChanged) after.members.filter { it.id != l.me && it.id != after.backup }.forEach { m -> adminDataFor(l, m.id)?.let { down(l, m.identity, it) } }
+        if (after.backup != null && after.backup != l.me && (after.version != before.version || privateChanged || secretsChanged)) {
             after.member(after.backup!!)?.let { sendKit(l, it, handover = false) }
         }
         o.notices.forEach { (text, event) -> notice(l, text, event) }
@@ -1399,7 +1575,7 @@ internal class ServerCore(
     }
 
     private suspend fun Out.sendKeys(l: Live, m: MemberW, keys: KeysW, s: ServerStateW, wire: ServerStateW) =
-        down(l, m.identity, ServerDown.Keys(keysFor(keys, s, m.id), wire, l.row.term, me), id = keysOp(l.id, keys.epoch))
+        down(l, m.identity, ServerDown.Keys(keysFor(keys, s, m.id), wire, l.row.term, l.me), id = keysOp(l.id, keys.epoch))
 
     private fun adminDataFor(l: Live, member: String): ServerDown.Admin? {
         val s = l.state ?: return null
@@ -1468,7 +1644,7 @@ internal class ServerCore(
     /** The owner's phone is back and complete: give it the last entries and step down. */
     private suspend fun Out.hostHandOver(l: Live, m: MemberW, op: ServerOp.TakeBack) {
         val s = l.state ?: return
-        if (m.id != s.owner || m.id == me) throw Denied("Only the owner can take the server back")
+        if (m.id != s.owner || m.id == l.me) throw Denied("Only the owner can take the server back")
         val rooms = s.rooms.map { it.id } + ServerRules.ASSETS
         val tail = rooms.mapNotNull { r ->
             val from = op.heads[r] ?: 0
@@ -1499,6 +1675,10 @@ internal class ServerCore(
         const val KIND_EPHEMERAL = 21059
         private const val SUB_TOPICS = "fetch-topics"
         private const val SUB_INBOX = "fetch-host"
+        private const val SUB_OWN = "fetch-own"
+        private const val SCORES_EVERY = 10 * 60_000L
+        private const val SCORES_SOON = 60_000L
+        private const val VOICE_ALIVE = 90_000L
         private const val MAX_ROUNDS = 6
         private const val PAGE = 400
         private const val BATCH_CHARS = 90_000

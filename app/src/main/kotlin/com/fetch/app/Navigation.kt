@@ -45,8 +45,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal object Routes {
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
-    const val CONVERSATION = "conversation/{conversationId}"
-    const val THREAD = "thread/{conversationId}/{threadRootId}"
+    const val CONVERSATION = "conversation/{conversationId}?at={at}"
+    const val THREAD = "thread/{conversationId}/{threadRootId}?at={at}"
     const val CONTACT = "contact/{contactId}"
     const val GROUP = "group/{groupId}"
     const val ADD_CONTACT = "add-contact"
@@ -59,8 +59,9 @@ internal object Routes {
     const val CREATE_SERVER = "create-server"
     const val JOIN_SERVER = "join-server"
 
-    fun conversation(id: String) = "conversation/${Uri.encode(id)}"
-    fun thread(id: String, root: String) = "thread/${Uri.encode(id)}/${Uri.encode(root)}"
+    /** [at] is a message to open the chat at. */
+    fun conversation(id: String, at: String? = null) = "conversation/${Uri.encode(id)}" + (at?.let { "?at=${Uri.encode(it)}" } ?: "")
+    fun thread(id: String, root: String, at: String? = null) = "thread/${Uri.encode(id)}/${Uri.encode(root)}" + (at?.let { "?at=${Uri.encode(it)}" } ?: "")
     fun contact(id: String) = "contact/${Uri.encode(id)}"
     fun group(id: String) = "group/${Uri.encode(id)}"
     fun pick(mode: PickMode, groupId: String? = null) = "pick/${mode.name}" + (groupId?.let { "?groupId=${Uri.encode(it)}" } ?: "")
@@ -75,6 +76,7 @@ internal object Routes {
 }
 
 private const val ANIM = 260
+private val AT = navArgument("at") { type = NavType.StringType; nullable = true; defaultValue = null }
 
 @Composable
 fun FetchNavHost(
@@ -141,6 +143,10 @@ fun FetchNavHost(
         composable(Routes.HOME) {
             HomeScreen(
                 onOpenConversation = { nav.navigate(Routes.conversation(it)) },
+                onOpenFound = { f ->
+                    val root = f.threadRootId
+                    nav.navigate(if (root != null) Routes.thread(f.conversationId, root, f.id) else Routes.conversation(f.conversationId, f.id))
+                },
                 onNewMessage = { nav.navigate(Routes.pick(PickMode.DIRECT)) },
                 onNewGroup = { nav.navigate(Routes.pick(PickMode.GROUP)) },
                 onAddContact = { nav.navigate(Routes.ADD_CONTACT) },
@@ -148,6 +154,7 @@ fun FetchNavHost(
                     nav.navigate(
                         when (target) {
                             MenuTarget.PROFILE -> Routes.settings(SettingsPage.PROFILE)
+                            MenuTarget.SAVED -> Routes.HOME // the home screen opens it itself
                             MenuTarget.SHARE_CODE -> Routes.MY_CODE
                             MenuTarget.SETTINGS -> Routes.settings(SettingsPage.ROOT)
                             MenuTarget.PRIVACY -> Routes.settings(SettingsPage.PRIVACY)
@@ -183,7 +190,7 @@ fun FetchNavHost(
                 },
             )
         }
-        composable(Routes.CONVERSATION, arguments = listOf(navArgument("conversationId") { type = NavType.StringType })) {
+        composable(Routes.CONVERSATION, arguments = listOf(navArgument("conversationId") { type = NavType.StringType }, AT)) {
             ConversationScreen(
                 onBack = ::back,
                 onCall = call,
@@ -193,7 +200,7 @@ fun FetchNavHost(
         }
         composable(
             Routes.THREAD,
-            arguments = listOf(navArgument("conversationId") { type = NavType.StringType }, navArgument("threadRootId") { type = NavType.StringType }),
+            arguments = listOf(navArgument("conversationId") { type = NavType.StringType }, navArgument("threadRootId") { type = NavType.StringType }, AT),
         ) {
             ConversationScreen(
                 onBack = ::back,
@@ -226,6 +233,7 @@ fun FetchNavHost(
                 onBack = ::back,
                 onOpen = { page, item -> nav.navigate(Routes.server(id, page, item)) },
                 onGone = { nav.popBackStack(Routes.HOME, inclusive = false) },
+                onOpenMessage = { conv, root, at -> nav.navigate(if (root != null) Routes.thread(conv, root, at) else Routes.conversation(conv, at)) },
             )
         }
         composable(Routes.FORUM, arguments = listOf(navArgument("conversationId") { type = NavType.StringType })) { entry ->

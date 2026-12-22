@@ -7,6 +7,15 @@ import com.fetch.core.designsystem.Preset
 import com.fetch.core.designsystem.ChatBackground
 import com.fetch.core.designsystem.AccentScope
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.fetch.core.model.ConversationType
+import com.fetch.core.protocol.Fx
+import kotlinx.coroutines.flow.first
 import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -125,6 +134,7 @@ private fun Conversation(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val recorder = remember { VoiceRecorder(context, scope) }
     val player = remember { VoicePlayer(scope) }
     val playing by player.playing.collectAsState()
@@ -138,18 +148,62 @@ private fun Conversation(
     var viewer by remember { mutableStateOf<File?>(null) }
     var highlight by remember { mutableStateOf<String?>(null) }
 
+    val blasts by vm.blasts.collectAsStateWithLifecycle()
+    val scene = rememberBlastScene(blasts, settings.nukeFlash)
+    val bursts = remember { Bursts() }
+    val stickers by vm.stickers.collectAsStateWithLifecycle()
+    val waiting by vm.scheduled.collectAsStateWithLifecycle()
+    val mayBlast by vm.mayBlast.collectAsStateWithLifecycle()
+    var panel by remember { mutableStateOf(false) }
+    var growing by remember { mutableStateOf<Growing?>(null) }
+    var making by remember { mutableStateOf<android.net.Uri?>(null) }
+    var effects by remember { mutableStateOf(false) }
+    var effectStart by remember { mutableStateOf<EffectKind?>(null) }
+    var forwarding by remember { mutableStateOf<Message?>(null) }
+    var later by remember { mutableStateOf(false) }
+    var showWaiting by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    val quake = remember { Animatable(0f) }
+    // What a nuke blew away is out of sight and out of reach.
+    val shown = remember(messages, scene.gone) { if (scene.gone < 0) null else messages?.filter { it.createdAt > scene.gone } }
+    val visible by androidx.compose.runtime.rememberUpdatedState(shown)
+    suspend fun jump(id: String) {
+        if (visible?.any { it.id == id } != true) { vm.reach(id); androidx.compose.runtime.withFrameNanos { } }
+        val idx = visible?.indexOfFirst { it.id == id } ?: -1
+        if (idx < 0) return
+        listState.scrollToItem(idx, -300)
+        highlight = id
+        kotlinx.coroutines.delay(1400)
+        highlight = null
+    }
+
     LaunchedEffect(Unit) { vm.errors.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) { vm.askFuse.collect { effectStart = EffectKind.NUKE; effects = true } }
+    LaunchedEffect(Unit) { vm.startAt?.let { id -> androidx.compose.runtime.snapshotFlow { visible != null }.first { it }; jump(id) } }
+    // Older messages load before the end comes into view.
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) >= it.totalItemsCount - 25 && it.totalItemsCount > 100 } }.collect { if (it) vm.older() }
+    }
+    LaunchedEffect(shown?.firstOrNull()?.id) {
+        val m = shown?.firstOrNull { it.effect == Fx.Quake && System.currentTimeMillis() - it.createdAt < 20_000 && it.id !in vm.shaken } ?: return@LaunchedEffect
+        vm.shaken += m.id
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        quake.snapTo(1f)
+        quake.animateTo(0f, tween(1_300, easing = LinearEasing))
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onVisible(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onVisible(false); player.stop() }
     DisposableEffect(Unit) { onDispose { player.stop(); recorder.cancel() } }
     ScreenshotWatcher(enabled = settings.screenshotNotice && !vm.isRoom, onScreenshot = vm::screenshot)
 
     // Keep the newest message in view when I send something or I'm already at the bottom.
-    val newestId = messages?.firstOrNull()?.id
+    val newestId = shown?.firstOrNull()?.id
     LaunchedEffect(newestId) {
-        if (newestId != null && (listState.firstVisibleItemIndex <= 2 || messages?.firstOrNull()?.mine == true)) listState.animateScrollToItem(0)
+        if (newestId != null && highlight == null && (listState.firstVisibleItemIndex <= 2 || shown?.firstOrNull()?.mine == true)) listState.animateScrollToItem(0)
     }
     BackHandler(composer.editing != null || composer.replyTo != null) { vm.cancelContext() }
+    BackHandler(panel) { panel = false }
+    BackHandler(searching) { searching = false }
 
     val room by vm.room.collectAsStateWithLifecycle()
     val ongoing by vm.ongoing.collectAsStateWithLifecycle()
@@ -157,14 +211,27 @@ private fun Conversation(
     var plus by remember { mutableStateOf(false) }
     var polling by remember { mutableStateOf(false) }
     var showPinned by remember { mutableStateOf(false) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.sendImage(uri) }
+    var previewing by remember { mutableStateOf<android.net.Uri?>(null) }
+    var filming by remember { mutableStateOf(false) }
+    var speaking by remember { mutableStateOf(false) }
+    var planning by remember { mutableStateOf(false) }
+    var gaming by remember { mutableStateOf(false) }
+    var sounding by remember { mutableStateOf(false) }
+    var film by remember { mutableStateOf<Pair<File, String>?>(null) }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { if (vm.isVideo(uri)) vm.sendFile(uri) else previewing = uri } }
+    val anyFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.sendFile(uri) }
+    var copying by remember { mutableStateOf<File?>(null) }
+    val copyTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> copying?.let { f -> if (uri != null) vm.saveCopy(f, uri) }; copying = null }
+    val files by vm.files.collectAsStateWithLifecycle()
+    val preparing by vm.preparing.collectAsStateWithLifecycle()
     val server = room?.server
     val look = remember(server?.assets, server?.state) {
-        server?.let { s -> RoomLook(s.emoji, s.stickers, s.members.map { it.name }, s::avatar, s::colors) { id -> s.state?.bot(id) != null } }
+        server?.let { s -> RoomLook(s.emoji, s.stickers, s.members.map { it.name }, s::avatar, s::colors, { id -> s.state?.bot(id) != null }, { id -> s.badges(id) to s.level(id) }) }
     }
     val moderator = room?.can(Perm.MANAGE_MESSAGES) == true
 
     val d = detail
+    val self = d?.conversation?.type == ConversationType.SELF
     val isThread = vm.threadRootId != null
     val post = if (isThread) messages?.firstOrNull { it.id == vm.threadRootId } else null
     val title = when {
@@ -179,6 +246,7 @@ private fun Conversation(
         vm.isRoom && d.conversation.typing.isNotEmpty() -> "${d.conversation.typing.joinToString(", ")} typing…"
         sealed && server?.hostOnline == true -> "encrypted with its own key"
         vm.isRoom -> server?.let { s -> s.name + if (s.hostOnline) " · ${s.online.count { id -> s.state?.member(id) != null }} online" else " · host offline" }
+        d.conversation.type == ConversationType.SELF -> "only on this phone"
         d.conversation.typing.isNotEmpty() -> if (d.isGroup) "${d.conversation.typing.joinToString(", ")} typing…" else "typing…"
         d.isGroup -> if (d.left) "you left" else "group · end-to-end"
         d.peer?.state != ContactState.ACCEPTED -> "not connected"
@@ -195,21 +263,39 @@ private fun Conversation(
             override fun onRetry(m: Message) = vm.retry(m)
             override fun onOpenImage(file: File) { viewer = file }
             override fun onJumpTo(id: String) {
-                val idx = vm.messages.value?.indexOfFirst { it.id == id } ?: -1
-                if (idx >= 0) scope.launch { listState.animateScrollToItem(idx); highlight = id; kotlinx.coroutines.delay(1200); highlight = null }
+                scope.launch { jump(id) }
             }
             override fun onToggleVoice(m: Message, file: File) = player.toggle(m.id, file)
             override fun onVote(m: Message, options: List<Int>) = vm.vote(m, options).let {}
+            override fun onKeepSound(m: Message) { vm.keepClip(m) }
+            override fun onOpenFile(m: Message, file: File) {
+                val mime = m.attachment?.mime.orEmpty()
+                when {
+                    mime.startsWith("video") -> film = file to file.name
+                    mime.startsWith("image") -> viewer = file
+                    !openElsewhere(context, file, mime) -> scope.launch { snackbar.showSnackbar("No app on this phone opens that. You can save a copy instead.") }
+                }
+            }
             override suspend fun load(m: Message): File? = vm.attachment(m)
         }
     }
 
-    CompositionLocalProvider(LocalRoomLook provides look) {
+    CompositionLocalProvider(LocalRoomLook provides look, LocalChat provides vm, LocalBursts provides bursts) {
     Box(Modifier.fillMaxSize()) {
         val shared = server?.state?.look?.backdrop?.takeIf { settings.serverLooks && it.isNotEmpty() }?.let { if (it == SHARED_PICTURE) it else "preset:$it" }
         val own = d?.background
         ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null)
-        Column(Modifier.fillMaxSize()) {
+        if (scene.gone > 0 && !isThread) Smoke(scene.gone, thin = !shown.isNullOrEmpty(), Modifier.fillMaxSize())
+        Column(Modifier.fillMaxSize().graphicsLayer {
+            // Two waves out of step feel like ground, one would feel like a bell.
+            val force = maxOf(quake.value * quake.value, scene.shake * scene.shake) * 11.dp.toPx()
+            if (force > 0.1f) {
+                val t = System.nanoTime() / 1e6f
+                translationX = kotlin.math.sin(t / 17f) * force
+                translationY = kotlin.math.sin(t / 23f + 1) * force * 0.7f
+                rotationZ = kotlin.math.sin(t / 31f) * force * 0.012f
+            }
+        }) {
             FetchTopBar(
                 title = title,
                 subtitle = subtitle,
@@ -217,9 +303,10 @@ private fun Conversation(
                 leading = if (!isThread && vm.isRoom) ({
                     Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(if (sealed) FetchIcons.Lock else FetchIcons.Hash, null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
                 }) else if (!isThread && d != null) ({
-                    Avatar(d.conversation.title, d.conversation.avatar, size = 32.dp, square = d.isGroup, presence = d.peer?.presence)
+                    if (d.conversation.type == ConversationType.SELF) Box(Modifier.size(32.dp).clip(CircleShape).background(c.surfaceHighest), contentAlignment = Alignment.Center) { Icon(FetchIcons.Bookmark, null, tint = c.text, modifier = Modifier.size(15.dp)) }
+                    else Avatar(d.conversation.title, d.conversation.avatar, size = 32.dp, square = d.isGroup, presence = d.peer?.presence)
                 }) else null,
-                onTitleClick = if (vm.isRoom && !isThread) ({ onOpenInfo(true, vm.conversationId) }) else if (d != null && !isThread) ({ onOpenInfo(d.isGroup, if (d.isGroup) d.conversation.id else d.peer?.id ?: "") }) else null,
+                onTitleClick = if (vm.isRoom && !isThread) ({ onOpenInfo(true, vm.conversationId) }) else if (d != null && !isThread && d.conversation.type != ConversationType.SELF) ({ onOpenInfo(d.isGroup, if (d.isGroup) d.conversation.id else d.peer?.id ?: "") }) else null,
                 actions = {
                     if (!isThread && pinned.isNotEmpty()) IconBtn(FetchIcons.Pin, "Pinned messages", { showPinned = true }, iconSize = 17.dp)
                     if (!isThread && !vm.isRoom && d != null && !d.left && (d.isGroup || d.peer?.state == ContactState.ACCEPTED)) {
@@ -244,8 +331,8 @@ private fun Conversation(
                 }
             }
             Box(Modifier.weight(1f)) {
-                val list = messages
-                if (list != null && list.isEmpty()) {
+                val list = shown
+                if (list != null && list.isEmpty() && scene.gone <= 0) {
                     EmptyConversation(d?.conversation?.title ?: "", isThread, server?.name, room?.room?.topic)
                 }
                 if (list != null) {
@@ -284,11 +371,14 @@ private fun Conversation(
                                 }
                             }
                         }
+                        if (scene.gone > 0 && !isThread) item(key = "aftermath", contentType = "aftermath") {
+                            Aftermath(scene.gone, mayBlast, vm::sweep, Modifier.fillParentMaxHeight(if (list.isEmpty()) 0.97f else 0.6f))
+                        }
                     }
                 }
                 FetchSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }
-            val canSend = if (vm.isRoom) d != null && !d.left && room?.can(Perm.SEND) == true else d != null && !d.left && (d.isGroup || d.peer?.state == ContactState.ACCEPTED)
+            val canSend = if (vm.isRoom) d != null && !d.left && room?.can(Perm.SEND) == true else d != null && !d.left && (self || d.isGroup || d.peer?.state == ContactState.ACCEPTED)
             Composer(
                 state = composer,
                 enabled = canSend,
@@ -296,27 +386,80 @@ private fun Conversation(
                 onText = vm::setText,
                 onSend = vm::send,
                 onCancelContext = vm::cancelContext,
-                onImage = vm::sendImage,
                 newFile = vm::newRecordingFile,
                 onVoice = vm::sendVoice,
                 onError = { scope.launch { snackbar.showSnackbar(it) } },
-                onPlus = if (vm.isRoom) ({ plus = true }) else null,
+                onPlus = { plus = true },
+                onEffects = { effectStart = null; effects = true },
+                onDisarm = { vm.arm(null) },
+                onLater = { later = true },
+                waiting = waiting.size,
+                preparing = preparing,
+                onWaiting = { showWaiting = true },
+                stickersOpen = panel,
+                onStickers = { panel = it },
                 canAttach = !vm.isRoom || room?.can(Perm.ATTACH) == true,
                 hint = room?.room?.slowmode?.takeIf { it > 0 && !moderator }?.let { "Message · one every ${if (it < 60) "$it s" else if (it < 3600) "${it / 60} min" else "${it / 3600} h"}" } ?: "Message",
                 suggest = { suggest(it, look, room?.can(Perm.MENTION_ALL) == true) },
             )
+            if (panel) StickerPanel(
+                stickers = stickers,
+                look = look,
+                canSend = canSend && (!vm.isRoom || room?.can(Perm.ATTACH) == true),
+                onSend = { s, size -> vm.sendSticker(s, size) },
+                onServerSticker = { vm.sticker(it) },
+                onEmoji = { vm.insert(":$it: ") },
+                onKeepServer = { name, bytes -> vm.keepServerPicture(name, bytes) },
+                onSendServer = { name, bytes, size -> vm.sendServerPicture(name, bytes, size) },
+                onFavourite = { vm.favourite(it) },
+                onDrop = { vm.dropSticker(it) },
+                onCreate = { making = it },
+                onGrow = { growing = it },
+            )
         }
+        BurstLayer(bursts, Modifier.fillMaxSize())
+        growing?.let { GrowingSticker(it) }
+        BlastLayer(scene, Modifier.fillMaxSize())
+        if (searching) SearchOverlay(vm::search, onOpen = { f ->
+            searching = false
+            if (f.threadRootId != null && !isThread) onOpenThread(vm.conversationId, f.threadRootId!!) else scope.launch { jump(f.id) }
+        }, onClose = { searching = false })
     }
-    if (plus) PlusSheet(
-        canAttach = room?.can(Perm.ATTACH) == true,
-        canPoll = room?.can(Perm.POLLS) == true && !isThread,
-        look = look,
-        onPhoto = { plus = false; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onPoll = { plus = false; polling = true },
-        onSticker = { plus = false; vm.sticker(it) },
-        onEmoji = { plus = false; vm.insert(":$it: ") },
-        onDismiss = { plus = false },
+    if (plus) PlusSheet(buildList {
+        if (!vm.isRoom || room?.can(Perm.ATTACH) == true) {
+            add(PlusItem("Gallery", FetchIcons.Image) { plus = false; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
+            add(PlusItem("File", FetchIcons.File) { plus = false; anyFile.launch(arrayOf("*/*")) })
+            add(PlusItem("Video note", FetchIcons.Record) { plus = false; filming = true })
+            add(PlusItem("Voice", FetchIcons.Mic) { plus = false; speaking = true })
+            add(PlusItem("Sound", FetchIcons.Volume) { plus = false; sounding = true })
+        }
+        if (vm.isRoom && room?.can(Perm.POLLS) == true && !isThread) add(PlusItem("Poll", FetchIcons.Poll) { plus = false; polling = true })
+        if (!vm.isRoom || room?.can(Perm.EVENTS) == true) add(PlusItem("Event", FetchIcons.Calendar) { plus = false; planning = true })
+        add(PlusItem("Game", FetchIcons.Game) { plus = false; gaming = true })
+        add(PlusItem("My look", FetchIcons.Palette) { plus = false; vm.sendLook() })
+        add(PlusItem("Effect", FetchIcons.Wand) { plus = false; effectStart = null; effects = true })
+        add(PlusItem("Sticker", FetchIcons.Smile) { plus = false; panel = true })
+    }, onDismiss = { plus = false })
+    previewing?.let { uri -> PhotoPreview(uri, composer.text, onSend = { text, drawn -> vm.sendImage(uri, text, drawn) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { previewing = null }) }
+    if (filming) RoundCameraScreen(vm::newRoundFile, vm::sendRound, { scope.launch { snackbar.showSnackbar(it) } }, { filming = false })
+    if (speaking) VoiceSheet(recorder, vm::newRecordingFile, vm::sendVoice, { scope.launch { snackbar.showSnackbar(it) } }, { speaking = false })
+    if (planning) EventSheet({ vm.plan(it); planning = false }, { planning = false })
+    if (gaming) GameSheet({ kind, word -> vm.startGame(kind, word); gaming = false }, { gaming = false })
+    if (sounding) SoundSheet(vm, room?.server, { scope.launch { snackbar.showSnackbar(it) } }, { sounding = false })
+    film?.let { (f, name) -> FilmViewer(f, name) { film = null } }
+    if (effects) EffectsSheet(
+        start = effectStart,
+        offered = EffectKind.entries.filter { e ->
+            when (e) { EffectKind.BURN -> !vm.isRoom && !self; EffectKind.NUKE -> mayBlast && !isThread; else -> true }
+        },
+        onArm = { vm.arm(it); effects = false },
+        onNuke = { vm.nuke(it); effects = false },
+        onDismiss = { effects = false },
     )
+    making?.let { uri -> StickerEditor(uri, onSave = { n, data, sheet -> vm.addSticker(n, data, sheet) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { making = null }) }
+    forwarding?.let { m -> ForwardSheet(vm.targets, onSend = { vm.forward(m, it); forwarding = null }, onDismiss = { forwarding = null }) }
+    if (later) ScheduleSheet(onPick = { vm.schedule(it); later = false }, onDismiss = { later = false })
+    if (showWaiting) ScheduledSheet(waiting, onEdit = { vm.unschedule(it, true); showWaiting = false }, onDrop = { vm.unschedule(it, false) }, onDismiss = { showWaiting = false })
     if (polling) PollSheet(onCreate = { polling = false; vm.poll(it) }, onDismiss = { polling = false })
     if (showPinned) PinnedSheet(pinned, onJump = { m ->
         showPinned = false
@@ -338,7 +481,14 @@ private fun Conversation(
             onRetry = { vm.retry(m); actionsFor = null },
             canDelete = !vm.isRoom || m.mine || moderator,
             onPin = if (moderator && m.kind != MessageKind.SYSTEM) ({ vm.pin(m, !m.pinned); actionsFor = null }) else null,
-            canReact = !vm.isRoom || room?.can(Perm.REACT) == true,
+            canReact = !self && (!vm.isRoom || room?.can(Perm.REACT) == true),
+            onForward = if (vm.canForward(m)) ({ forwarding = m; actionsFor = null }) else null,
+            onSave = if (vm.canForward(m) && !self) ({ vm.save(m); actionsFor = null }) else null,
+            onCopyOut = ((m.effect as? Fx.File)?.let { files[it.hash]?.path } ?: m.attachment?.localPath?.takeIf { m.kind == MessageKind.IMAGE || m.effect is Fx.Round })?.let { path -> { copying = File(path); copyTo.launch(File(path).name); actionsFor = null } },
+            onKeepSound = if (m.effect is Fx.Clip) ({ vm.keepClip(m); actionsFor = null }) else null,
+            onKeepSticker = if (m.effect is Fx.Sticker) ({ vm.keepSticker(m); actionsFor = null }) else null,
+            keepable = look?.let { l -> pictureNames(m).mapNotNull { n -> (l.stickers[n].takeIf { m.sticker == n } ?: l.emoji[n])?.let { n to it } } }.orEmpty(),
+            onKeepPicture = { n, b -> vm.keepServerPicture(n, b); actionsFor = null },
         )
     }
     confirmDelete?.let { m ->
@@ -352,16 +502,17 @@ private fun Conversation(
     }
     if (showMenu && d != null) {
         FetchSheet(onDismiss = { showMenu = false }) {
+            ListRow("Search", icon = FetchIcons.Search, onClick = { showMenu = false; searching = true })
             if (vm.isRoom) {
                 ListRow("Pinned messages", icon = FetchIcons.Pin, onClick = { showMenu = false; showPinned = true })
-            } else ListRow(if (d.isGroup) "Group info" else "Contact info", icon = FetchIcons.Info, onClick = {
+            } else if (!self) ListRow(if (d.isGroup) "Group info" else "Contact info", icon = FetchIcons.Info, onClick = {
                 showMenu = false; onOpenInfo(d.isGroup, if (d.isGroup) d.conversation.id else d.peer?.id ?: "")
             })
-            if (!vm.isRoom) ListRow("Disappearing messages", icon = FetchIcons.Timer, onClick = { showMenu = false; showTimer = true }, trailing = {
+            if (!vm.isRoom && !self) ListRow("Disappearing messages", icon = FetchIcons.Timer, onClick = { showMenu = false; showTimer = true }, trailing = {
                 Text(Time.timer(d.conversation.disappearingSeconds), style = Fetch.type.meta, color = c.textSecondary)
             })
             ListRow("Chat background", icon = FetchIcons.Image, onClick = { showMenu = false; showBackground = true })
-            ListRow(if (d.conversation.muted) "Unmute" else "Mute", icon = if (d.conversation.muted) FetchIcons.Bell else FetchIcons.BellOff, onClick = {
+            if (!self) ListRow(if (d.conversation.muted) "Unmute" else "Mute", icon = if (d.conversation.muted) FetchIcons.Bell else FetchIcons.BellOff, onClick = {
                 vm.setMuted(!d.conversation.muted); showMenu = false
             })
         }
@@ -383,8 +534,13 @@ private fun Conversation(
     if (showBackground) {
         BackgroundSheet(
             current = d?.background,
-            onPick = { vm.setBackground(it); showBackground = false },
-            onImage = { vm.setBackgroundImage(it); showBackground = false },
+            // On a server its look decides for everyone, and that has its own page.
+            shared = d?.shared.takeIf { !vm.isRoom && !self },
+            usesShared = d?.usesShared == true,
+            canShare = !vm.isRoom && !self && d?.left == false,
+            onUseShared = { vm.useShared(it) },
+            onPick = { value, all -> if (all) vm.shareBackground(value.orEmpty()) else vm.setBackground(value); showBackground = false },
+            onImage = { uri, all -> if (all) vm.shareBackground(uri) else vm.setBackgroundImage(uri); showBackground = false },
             onDismiss = { showBackground = false },
         )
     }
@@ -423,10 +579,18 @@ private fun MessageActions(
     canDelete: Boolean = true,
     onPin: (() -> Unit)? = null,
     canReact: Boolean = true,
+    onForward: (() -> Unit)? = null,
+    onSave: (() -> Unit)? = null,
+    onCopyOut: (() -> Unit)? = null,
+    onKeepSticker: (() -> Unit)? = null,
+    onKeepSound: (() -> Unit)? = null,
+    keepable: List<Pair<String, ByteArray>> = emptyList(),
+    onKeepPicture: (String, ByteArray) -> Unit = { _, _ -> },
 ) {
     val c = Fetch.colors
     val custom = LocalRoomLook.current?.emoji.orEmpty()
     FetchSheet(onDismiss = onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
         if (!m.deleted && canReact) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 QUICK_REACTIONS.forEach { e ->
@@ -458,14 +622,24 @@ private fun MessageActions(
         if (!m.deleted) {
             ListRow("Reply", icon = FetchIcons.Reply, onClick = onReply)
             if (!inThread && m.threadRootId == null) ListRow("Reply in thread", icon = FetchIcons.Thread, onClick = onThread)
-            if (m.body.isNotBlank()) ListRow("Copy text", icon = FetchIcons.Copy, onClick = onCopy)
+            if (onKeepSound != null) ListRow("Save sound", icon = FetchIcons.Volume, onClick = onKeepSound)
+            if (onKeepSticker != null) ListRow("Save sticker", icon = FetchIcons.Smile, onClick = onKeepSticker)
+            keepable.take(4).forEach { (n, b) -> ListRow("Save :$n: as a sticker", icon = FetchIcons.Smile, onClick = { onKeepPicture(n, b) }) }
+            if (onCopyOut != null) ListRow("Save a copy", icon = FetchIcons.Download, onClick = onCopyOut)
+            if (onForward != null) ListRow("Forward", icon = FetchIcons.Forward, onClick = onForward)
+            if (onSave != null) ListRow("Save message", icon = FetchIcons.Bookmark, onClick = onSave)
+            if (m.body.isNotBlank() && (m.effect as? Fx)?.let { !it.secret && it !is Fx.Nuke && it !is Fx.Sweep && !Fx.onMedia(it) } != false) ListRow("Copy text", icon = FetchIcons.Copy, onClick = onCopy)
             if (onPin != null) ListRow(if (m.pinned) "Unpin" else "Pin", icon = FetchIcons.Pin, onClick = onPin)
             if (canEdit) ListRow("Edit", icon = FetchIcons.Edit, onClick = onEdit)
             if (m.state == com.fetch.core.model.DeliveryState.FAILED) ListRow("Retry sending", icon = FetchIcons.Refresh, onClick = onRetry)
         }
         if (canDelete) ListRow("Delete", icon = FetchIcons.Trash, destructive = true, onClick = onDelete)
+        }
     }
 }
+
+/** Server pictures a message uses: its sticker or the emoji in its text. */
+private fun pictureNames(m: Message): List<String> = (listOfNotNull(m.sticker) + Regex(":([a-z0-9_]{2,24}):").findAll(m.body).map { it.groupValues[1] }).distinct()
 
 @Composable
 private fun DeleteDialog(m: Message, inRoom: Boolean, onForMe: () -> Unit, onForEveryone: () -> Unit, onDismiss: () -> Unit) {
@@ -490,13 +664,33 @@ private fun DeleteDialog(m: Message, inRoom: Boolean, onForMe: () -> Unit, onFor
 }
 
 @Composable
-private fun BackgroundSheet(current: String?, onPick: (String?) -> Unit, onImage: (android.net.Uri) -> Unit, onDismiss: () -> Unit) {
+private fun BackgroundSheet(
+    current: String?,
+    shared: String?,
+    usesShared: Boolean,
+    canShare: Boolean,
+    onUseShared: (Boolean) -> Unit,
+    onPick: (String?, everyone: Boolean) -> Unit,
+    onImage: (android.net.Uri, everyone: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var everyone by remember { mutableStateOf(usesShared) }
     val c = Fetch.colors
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImage(uri) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImage(uri, everyone) }
     FetchSheet(onDismiss = onDismiss) {
         Text("Chat background", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         Text("Text stays readable on any choice: photos get dimmed as much as needed.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp))
-        FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (canShare) {
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Just me", !everyone, { everyone = false; if (shared != null) onUseShared(false) })
+                Pill("Everybody here", everyone, { everyone = true; if (shared != null) onUseShared(true) })
+            }
+            Text(
+                if (!everyone) "Only you see what you pick." else if (shared != null) "This is the one the chat shares. Pick another and it changes for everyone who uses it." else "Nobody has set a shared background yet. Pick one and everyone gets it, unless they chose their own.",
+                style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            )
+        }
+        FlowRow(Modifier.padding(16.dp).heightIn(max = 400.dp).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Null means "whatever is usual here": the server's background or the one from Appearance.
             (listOf<Preset?>(null) + Preset.entries).forEach { p ->
                 val value = p?.let { "preset:${it.key}" }
@@ -505,7 +699,7 @@ private fun BackgroundSheet(current: String?, onPick: (String?) -> Unit, onImage
                     Box(
                         Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(12.dp))
                             .border(if (selected) 1.5.dp else 0.5.dp, if (selected) c.text else c.stroke, RoundedCornerShape(12.dp))
-                            .clickable { onPick(value) },
+                            .clickable { onPick(value, everyone) },
                         contentAlignment = Alignment.Center,
                     ) { if (p == null) Icon(FetchIcons.Refresh, null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) else ChatBackground(value) }
                     Spacer(Modifier.height(4.dp))

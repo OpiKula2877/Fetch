@@ -5,21 +5,17 @@ import android.content.Intent
 import com.fetch.core.common.SystemClock
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.KeyVault
+import com.fetch.core.data.LibraryRepository
 import com.fetch.core.data.engine.CallLink
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.data.engine.ServerEngine
 import com.fetch.core.data.engine.VoiceLink
 import com.fetch.core.database.CallEntity
-import com.fetch.core.database.ContactEntity
 import com.fetch.core.database.FetchDatabase
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.AppSettings
-import com.fetch.core.model.ContactState
 import com.fetch.core.protocol.CallSignal
 import com.fetch.core.protocol.IdentityW
-import com.fetch.core.protocol.Perm
-import com.fetch.core.protocol.RoomKind
-import com.fetch.core.protocol.ServerRules
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +69,8 @@ class CallManager @Inject constructor(
     private val identity: IdentityRepository,
     private val settings: SettingsStore,
     private val vault: KeyVault,
+    private val book: PhoneBook,
+    library: LibraryRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val calls = db.calls()
@@ -80,61 +78,25 @@ class CallManager @Inject constructor(
     /** Loaded with the first call: the native library is large and most starts of the app never need it. */
     private val _rtc = MutableStateFlow<RtcEngine?>(null)
     private val lock = Any()
-    private fun rtc(): RtcEngine = synchronized(lock) { _rtc.value ?: RtcEngine(context, scope).also { _rtc.value = it } }
+    private fun rtc(): RtcEngine = synchronized(lock) { _rtc.value ?: RtcEngine(context, scope).also { it.onSound = { peer, data, binary -> board.onMessage(peer, data, binary) }; _rtc.value = it } }
 
     val audio = CallAudio(context)
 
     private val net = object : CallNet {
-        override suspend fun send(to: IdentityW, signal: CallSignal, stored: Boolean) { engine.sendCall(to, signal, stored) }
+        override suspend fun send(to: Party, signal: CallSignal, stored: Boolean) {
+            engine.sendCall(to.identity, signal, stored, to.room?.let { servers.keysIn(it) } ?: identity.keys())
+        }
         override suspend fun sayVoice(conversationId: String, tag: String, inside: Boolean) = servers.sayVoice(conversationId, tag, inside)
     }
 
-    private val directory = object : CallDirectory {
-        override val me get() = identity.identity.value?.id.orEmpty()
-
-        private fun ContactEntity.party() = Party(IdentityW(id, dhKey, inboxKey), displayName, avatar)
-
-        override suspend fun place(conversationId: String): CallDirectory.Place? {
-            if (conversationId.startsWith("srv:")) {
-                val (s, room) = servers.room(conversationId) ?: return null
-                if (room.kind != RoomKind.VOICE || !ServerRules.canView(s, me, room.id)) return null
-                return CallDirectory.Place(room.name, null, ServerRules.canIn(s, me, room, Perm.SPEAK))
-            }
-            if (conversationId.startsWith("dm:")) {
-                val c = contact(conversationId.removePrefix("dm:")) ?: return null
-                return CallDirectory.Place(c.name, c.avatar)
-            }
-            val c = db.conversations().get(conversationId)?.takeIf { !it.left && it.groupJson != null } ?: return null
-            return CallDirectory.Place(c.title, c.avatar)
-        }
-
-        private suspend fun contact(id: String): Party? = db.contacts().get(id)?.takeIf { it.state == ContactState.ACCEPTED.name }?.party()
-
-        override suspend fun people(conversationId: String): List<Party> {
-            if (conversationId.startsWith("srv:")) {
-                val (s, room) = servers.room(conversationId) ?: return emptyList()
-                val pictures = db.servers().observeAssets(s.identity.sign).first().associate { it.assetKey to it.data }
-                return s.members.filter { it.id != me && ServerRules.canView(s, it.id, room.id) && !blocked(it.id) }
-                    .map { Party(it.identity, it.name, pictures["avatar:${it.id}"], ServerRules.canIn(s, it.id, room, Perm.SPEAK)) }
-            }
-            if (conversationId.startsWith("dm:")) return listOfNotNull(contact(conversationId.removePrefix("dm:")))
-            if (place(conversationId) == null) return emptyList()
-            return db.groups().members(conversationId).filter { it.memberId != me }
-                .mapNotNull { m -> db.contacts().get(m.memberId)?.takeIf { it.state != ContactState.BLOCKED.name }?.party() }
-        }
-
-        override suspend fun person(conversationId: String, id: String): Party? =
-            if (conversationId.startsWith("dm:")) contact(id)?.takeIf { conversationId == "dm:$id" } else people(conversationId).firstOrNull { it.id == id }
-
-        private suspend fun blocked(id: String) = db.contacts().get(id)?.state == ContactState.BLOCKED.name
-    }
-
-    private val core = CallCore(net, directory, { peer, offerer, events -> rtc().open(peer, offerer, events) }, scope, SystemClock::now, onFinished = ::finished)
+    private val core = CallCore(net, book, { peer, offerer, events -> rtc().open(peer, offerer, events) }, scope, SystemClock::now, onFinished = ::finished)
 
     val state: StateFlow<CallState?> = core.state
     /** Calls and voice rooms that are on right now, by conversation. */
     val ongoing: StateFlow<Map<String, Ongoing>> = core.ongoing
     val busy: Boolean get() = state.value?.let { it.phase != CallPhase.ENDED } == true
+
+    val board = SoundBoard(scope, library, settings, { state.value }) { peer, data, binary -> _rtc.value?.sound(peer, data, binary) }
 
     val egl: EglBase.Context get() = rtc().egl.eglBaseContext
     val videos: Flow<Map<String, PeerVideo>> = _rtc.flatMapLatest { it?.videos ?: emptyFlow() }
@@ -160,6 +122,7 @@ class CallManager @Inject constructor(
             override suspend fun onProbe(serverId: String) = core.onProbe(serverId)
         }
         scope.launch { state.collect(::follow) }
+        scope.launch { state.collect(board::follow) }
         scope.launch { state.map { it?.live == true }.distinctUntilChanged().collectLatest { if (it) watch() } }
         scope.launch { settings.settings.collect { s -> _rtc.value?.quality = s.callQuality } }
     }
@@ -188,7 +151,8 @@ class CallManager @Inject constructor(
         r.ice = setup(s)
     }
 
-    private fun setup(s: AppSettings) = IceSetup(s.stunServers, s.turnUrl, s.turnUser, turnPassword.value, s.hideAddress)
+    /** How we reach other phones, as set by the user. Files travel the same way as calls. */
+    fun setup(s: AppSettings) = IceSetup(s.stunServers, s.turnUrl, s.turnUser, turnPassword.value, s.hideAddress)
 
     suspend fun decline() = core.decline()
     suspend fun hangUp() = core.hangUp()

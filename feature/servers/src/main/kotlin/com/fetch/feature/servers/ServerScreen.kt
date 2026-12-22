@@ -113,6 +113,7 @@ private fun ServerHome(
     val snackbar = remember { SnackbarHostState() }
     var inviting by remember { mutableStateOf(false) }
     val voice by vm.voice.collectAsStateWithLifecycle()
+    val planned by vm.planned.collectAsStateWithLifecycle()
     var actions by remember { mutableStateOf<RoomItem?>(null) }
     val c = Fetch.colors
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
@@ -128,12 +129,16 @@ private fun ServerHome(
             }
             item {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (v.can(Perm.INVITE)) FetchButton("Invite", { inviting = true }, Modifier.weight(1f), icon = FetchIcons.UserPlus)
+                    if (v.can(Perm.INVITE) && v.state?.onlyMembers != true) FetchButton("Invite", { inviting = true }, Modifier.weight(1f), icon = FetchIcons.UserPlus)
                     FetchButton(people(v.members.size), { onOpenPage(ServerPage.MEMBERS, null) }, Modifier.weight(1f), secondary = true, icon = FetchIcons.Users)
                 }
             }
             if (v.requests.isNotEmpty() && v.can(Perm.APPROVE)) item { Requests(v, vm) }
             if (v.state?.backupInvited == v.me) item { BackupAsk(vm) }
+            if (planned.isNotEmpty()) item(key = "events") {
+                val e = planned.first()
+                ListRow(e.event.title, subtitle = moment(e.event.at) + if (planned.size > 1) " · ${planned.size - 1} more" else "", icon = FetchIcons.Calendar, onClick = { onOpenPage(ServerPage.EVENTS, null) }, trailing = { Chevron() })
+            }
             val groups = v.rooms.groupBy { it.room.category }
             groups.forEach { (category, rooms) ->
                 item(key = "cat:$category") {

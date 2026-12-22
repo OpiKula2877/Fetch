@@ -7,7 +7,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -20,6 +19,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -63,7 +66,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.fetch.core.common.formatDuration
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.Hairline
@@ -71,6 +73,7 @@ import com.fetch.core.designsystem.IconBtn
 import kotlinx.coroutines.delay
 import java.io.File
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Composer(
     state: ComposerState,
@@ -79,12 +82,20 @@ fun Composer(
     onText: (String) -> Unit,
     onSend: () -> Unit,
     onCancelContext: () -> Unit,
-    onImage: (android.net.Uri) -> Unit,
     newFile: () -> File,
     onVoice: (File, Long, List<Int>) -> Unit,
     onError: (String) -> Unit,
-    /** Rooms offer more than photos: this opens their menu instead of the picker. */
-    onPlus: (() -> Unit)? = null,
+    onPlus: () -> Unit,
+    onEffects: () -> Unit,
+    onDisarm: () -> Unit,
+    /** Holding the send button: pick a time instead. */
+    onLater: () -> Unit,
+    waiting: Int = 0,
+    /** How far a file being got ready is, or null when there is none. */
+    preparing: Float? = null,
+    onWaiting: () -> Unit = {},
+    stickersOpen: Boolean = false,
+    onStickers: (Boolean) -> Unit = {},
     canAttach: Boolean = true,
     hint: String = "Message",
     suggest: (String) -> List<Suggestion> = { emptyList() },
@@ -100,13 +111,25 @@ fun Composer(
     val haptics = LocalHapticFeedback.current
     var recording by remember { mutableStateOf(false) }
     var cancelDrag by remember { mutableFloatStateOf(0f) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImage(uri) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) onError("Microphone access is needed for voice messages")
     }
 
-    Column(Modifier.fillMaxWidth().background(c.bg).navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxWidth().background(c.bg).then(if (stickersOpen) Modifier else Modifier.navigationBarsPadding().imePadding())) {
         Hairline()
+        if (waiting > 0) Row(Modifier.fillMaxWidth().clickable(onClick = onWaiting).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(FetchIcons.Clock, null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(if (waiting == 1) "1 message waits to be sent" else "$waiting messages wait to be sent", style = Fetch.type.label, color = c.textSecondary)
+        }
+        if (preparing != null) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(FetchIcons.File, null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Getting the file ready · ${(preparing * 100).toInt()} %", style = Fetch.type.label, color = c.textSecondary)
+        }
+        state.armed?.let { ArmedChip(it, onDisarm) }
         AnimatedVisibility(state.replyTo != null || state.editing != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             val ctx = state.editing ?: state.replyTo
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -118,7 +141,7 @@ fun Composer(
                         style = Fetch.type.label,
                         color = c.text,
                     )
-                    Text(ctx?.body?.ifBlank { null } ?: ctx?.kind?.name?.lowercase() ?: "", style = Fetch.type.small, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(ctx?.let { com.fetch.core.common.Markup.plain(describe(it)) } ?: "", style = Fetch.type.small, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconBtn(FetchIcons.Close, "Cancel", onCancelContext, size = 34.dp, iconSize = 16.dp)
             }
@@ -137,20 +160,18 @@ fun Composer(
                     RecordingBar(recorder, cancelDrag)
                 } else {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        if (onPlus != null) IconBtn(FetchIcons.Plus, "Add to message", onPlus, enabled = enabled && state.editing == null)
-                        else IconBtn(FetchIcons.Image, "Send a photo", {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }, enabled = enabled && state.editing == null)
-                        Box(
+                        IconBtn(FetchIcons.Plus, "Add to message", onPlus, enabled = enabled && state.editing == null)
+                        Row(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(c.surface)
                                 .border(0.5.dp, c.stroke, RoundedCornerShape(20.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.CenterStart,
+                                .padding(start = 14.dp, end = 4.dp),
+                            verticalAlignment = Alignment.Bottom,
                         ) {
+                            Box(Modifier.weight(1f).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                             val focus = remember { FocusRequester() }
                             LaunchedEffect(state.editing?.id) { if (state.editing != null) runCatching { focus.requestFocus() } }
                             if (field.text.isEmpty()) {
@@ -164,8 +185,16 @@ fun Composer(
                                 cursorBrush = SolidColor(c.accent),
                                 maxLines = 6,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                                modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("composer_input"),
+                                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { if (it.isFocused) onStickers(false) }.testTag("composer_input"),
                             )
+                            }
+                            if (enabled && state.editing == null) {
+                                if (state.armed == null) IconBtn(FetchIcons.Wand, "Message effects", onEffects, size = 36.dp, iconSize = 17.dp, modifier = Modifier.padding(vertical = 2.dp))
+                                IconBtn(FetchIcons.Smile, if (stickersOpen) "Close stickers" else "Stickers", {
+                                    if (!stickersOpen) { keyboard?.hide(); focusManager.clearFocus() }
+                                    onStickers(!stickersOpen)
+                                }, size = 36.dp, iconSize = 18.dp, tint = if (stickersOpen) c.text else c.textSecondary, modifier = Modifier.padding(vertical = 2.dp))
+                            }
                         }
                     }
                 }
@@ -175,7 +204,10 @@ fun Composer(
             if (showSend) {
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(c.accent)
-                        .clickable(enabled = state.text.isNotBlank(), onClickLabel = "Send", onClick = onSend)
+                        .combinedClickable(
+                            enabled = state.text.isNotBlank(), onClickLabel = "Send", onLongClickLabel = "Send later",
+                            onLongClick = { if (state.editing == null) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLater() } }, onClick = onSend,
+                        )
                         .semantics { contentDescription = "Send" }.testTag("send"),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -241,7 +273,7 @@ private fun RecordingBar(recorder: VoiceRecorder, cancelDrag: Float) {
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (blink) c.danger else c.danger.copy(alpha = 0.3f)))
         Spacer(Modifier.width(8.dp))
-        Text(formatDuration(elapsed / 1000), style = Fetch.type.mono, color = c.text)
+        Text(clock(elapsed), style = Fetch.type.mono, color = c.text)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.width((6 + 40 * level).dp).size(height = 3.dp, width = (6 + 40 * level).dp).clip(CircleShape).background(c.textSecondary))
         Spacer(Modifier.weight(1f))

@@ -418,10 +418,21 @@ private fun Dock(s: CallState, vm: CallViewModel, onShareScreen: () -> Unit) {
     val context = LocalContext.current
     val routes by vm.routes.collectAsStateWithLifecycle()
     var choosing by remember { mutableStateOf(false) }
+    var board by remember { mutableStateOf(false) }
+    val heard by vm.heard.collectAsStateWithLifecycle()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.setCamera(true) else vm.say("Without the camera permission others can't see you.")
     }
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedVisibility(heard != null, enter = fadeIn(tween(120)), exit = fadeOut(tween(400))) {
+            var last by remember { mutableStateOf(heard) }
+            if (heard != null) last = heard
+            Row(Modifier.padding(bottom = 8.dp).clip(CircleShape).background(c.surfaceHighest).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(FetchIcons.Volume, null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("${last?.who} · ${last?.sound}", style = Fetch.type.small, color = c.text, maxLines = 1)
+            }
+        }
         if (!s.maySpeak) {
             Text(
                 "You can listen here. Speaking needs a role that allows it.", style = Fetch.type.small, color = c.text, textAlign = TextAlign.Center,
@@ -434,20 +445,22 @@ private fun Dock(s: CallState, vm: CallViewModel, onShareScreen: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             val on = c.text; val onTint = c.bg
-            RoundButton(if (s.me.mic) FetchIcons.Mic else FetchIcons.MicOff, if (s.me.mic) "Mute" else "Unmute", { vm.setMic(!s.me.mic) }, enabled = s.maySpeak,
+            RoundButton(if (s.me.mic) FetchIcons.Mic else FetchIcons.MicOff, if (s.me.mic) "Mute" else "Unmute", { vm.setMic(!s.me.mic) }, enabled = s.maySpeak, size = 46.dp,
                 background = if (s.me.mic) c.surfaceHighest else on, tint = if (s.me.mic) c.text else onTint)
             RoundButton(if (s.me.camera) FetchIcons.Video else FetchIcons.VideoOff, "Camera", {
                 if (s.me.camera) vm.setCamera(false) else if (context.may(Manifest.permission.CAMERA)) vm.setCamera(true) else ask.launch(Manifest.permission.CAMERA)
-            }, enabled = s.maySpeak, background = if (s.me.camera) on else c.surfaceHighest, tint = if (s.me.camera) onTint else c.text)
-            RoundButton(FetchIcons.ScreenShare, if (s.me.screen) "Stop" else "Share", { if (s.me.screen) vm.stopScreen() else onShareScreen() }, enabled = s.maySpeak,
+            }, enabled = s.maySpeak, size = 46.dp, background = if (s.me.camera) on else c.surfaceHighest, tint = if (s.me.camera) onTint else c.text)
+            RoundButton(FetchIcons.ScreenShare, if (s.me.screen) "Stop" else "Share", { if (s.me.screen) vm.stopScreen() else onShareScreen() }, enabled = s.maySpeak, size = 46.dp,
                 background = if (s.me.screen) on else c.surfaceHighest, tint = if (s.me.screen) onTint else c.text)
             RoundButton(routes.current.icon(), routes.current.label(), {
                 if (routes.available.size > 2) choosing = true
                 else routes.available.firstOrNull { it != routes.current }?.let(vm.calls.audio::choose)
-            }, background = if (routes.current == AudioRoute.SPEAKER) on else c.surfaceHighest, tint = if (routes.current == AudioRoute.SPEAKER) onTint else c.text)
-            RoundButton(FetchIcons.HangUp, if (s.kind == CallKind.DIRECT) "End" else "Leave", { vm.hangUp() }, background = c.danger, tint = Color.White)
+            }, size = 46.dp, background = if (routes.current == AudioRoute.SPEAKER) on else c.surfaceHighest, tint = if (routes.current == AudioRoute.SPEAKER) onTint else c.text)
+            RoundButton(FetchIcons.Music, "Sounds", { board = true }, enabled = s.maySpeak && s.live, background = c.surfaceHighest, tint = c.text, size = 46.dp)
+            RoundButton(FetchIcons.HangUp, if (s.kind == CallKind.DIRECT) "End" else "Leave", { vm.hangUp() }, background = c.danger, tint = Color.White, size = 46.dp)
         }
     }
+    if (board) BoardSheet(s, vm) { board = false }
     if (choosing) FetchSheet(onDismiss = { choosing = false }) {
         routes.available.forEach { r ->
             ListRow(r.label(), icon = r.icon(), onClick = { vm.calls.audio.choose(r); choosing = false }, trailing = {

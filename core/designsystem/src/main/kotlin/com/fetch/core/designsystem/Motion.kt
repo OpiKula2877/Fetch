@@ -46,27 +46,36 @@ class Motion private constructor(val sheet: Bitmap, val frames: Int, val columns
             Motion(sheet, frames, columns, delay, data[5].toInt() == 1)
         }.getOrNull()
 
-        /** Turns a GIF into a sheet, or null if it isn't one or doesn't move. */
+        /** For stickers, which bring their first frame along as well. */
+        const val MAX_STICKER_BYTES = 14_000
+
+        /** Turns a GIF into a sheet, or null if it isn't one or doesn't move. A [sticker] is shown whole and keeps its holes. */
         @Suppress("DEPRECATION")
-        fun fromGif(bytes: ByteArray): ByteArray? = runCatching {
+        fun fromGif(bytes: ByteArray, sticker: Boolean = false): ByteArray? = runCatching {
             // Movie is old, but the only way to jump to a moment of a GIF on every Android we run on.
             val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) ?: return null
             val length = movie.duration()
             if (length < 60 || movie.width() <= 0 || movie.height() <= 0) return null
             for ((side, count) in listOf(96 to 16, 96 to 12, 80 to 12, 64 to 12, 64 to 8)) {
                 val delay = (length / count).coerceIn(50, 125)
-                val sheet = draw(movie, side, count, delay) ?: return null
+                val sheet = draw(movie, side, count, delay, sticker) ?: return null
                 for (quality in intArrayOf(75, 55, 35)) {
                     val out = ByteArrayOutputStream()
                     // Longer than what fits: play it back and forth, so there is no jump at the end.
                     val bounce = length > delay * count * 3 / 2
                     out.write(byteArrayOf(MAGIC.toByte(), count.toByte(), 4, (delay shr 8).toByte(), delay.toByte(), if (bounce) 1 else 0))
                     sheet.compress(Bitmap.CompressFormat.WEBP, quality, out)
-                    if (out.size() <= MAX_BYTES) return out.toByteArray()
+                    if (out.size() <= (if (sticker) MAX_STICKER_BYTES else MAX_BYTES)) return out.toByteArray()
                 }
             }
             null
         }.getOrNull()
+
+        /** The first frame of a moving sticker, small enough to ride next to its sheet. */
+        fun firstFrame(data: ByteArray): ByteArray? = decode(data)?.let { m ->
+            val b = Bitmap.createBitmap(m.sheet, 0, 0, m.side, m.side)
+            listOf(80, 55, 30, 10).firstNotNullOfOrNull { q -> StickerArt.webp(b, q).takeIf { it.size <= 4_000 } }
+        }
 
         /** The first frame alone, for places where nothing moves. */
         fun still(data: ByteArray): ByteArray? = decode(data)?.let { m ->
@@ -74,10 +83,10 @@ class Motion private constructor(val sheet: Bitmap, val frames: Int, val columns
         }
 
         @Suppress("DEPRECATION")
-        private fun draw(movie: android.graphics.Movie, side: Int, count: Int, delay: Int): Bitmap? {
+        private fun draw(movie: android.graphics.Movie, side: Int, count: Int, delay: Int, whole: Boolean): Bitmap? {
             val w = movie.width()
             val h = movie.height()
-            val crop = minOf(w, h)
+            val crop = if (whole) maxOf(w, h) else minOf(w, h)
             val frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val rows = (count + 3) / 4
             val sheet = Bitmap.createBitmap(side * 4, side * rows, Bitmap.Config.ARGB_8888)
@@ -87,15 +96,21 @@ class Motion private constructor(val sheet: Bitmap, val frames: Int, val columns
             // Android calls every GIF a second long, even one with a single frame.
             var moves = false
             repeat(count) { i ->
-                frame.eraseColor(android.graphics.Color.BLACK)
+                frame.eraseColor(if (whole) android.graphics.Color.TRANSPARENT else android.graphics.Color.BLACK)
                 movie.setTime((i * delay).coerceAtMost(movie.duration() - 1))
                 movie.draw(Canvas(frame), 0f, 0f)
                 val start = first
                 if (start == null) first = frame.copy(Bitmap.Config.ARGB_8888, false) else if (!moves) moves = !start.sameAs(frame)
                 val x = (i % 4) * side
                 val y = (i / 4) * side
-                val from = android.graphics.Rect((w - crop) / 2, (h - crop) / 2, (w + crop) / 2, (h + crop) / 2)
-                out.drawBitmap(frame, from, android.graphics.Rect(x, y, x + side, y + side), smooth)
+                if (whole) {
+                    val fw = side * w / crop
+                    val fh = side * h / crop
+                    out.drawBitmap(frame, null, android.graphics.Rect(x + (side - fw) / 2, y + (side - fh) / 2, x + (side + fw) / 2, y + (side + fh) / 2), smooth)
+                } else {
+                    val from = android.graphics.Rect((w - crop) / 2, (h - crop) / 2, (w + crop) / 2, (h + crop) / 2)
+                    out.drawBitmap(frame, from, android.graphics.Rect(x, y, x + side, y + side), smooth)
+                }
             }
             return sheet.takeIf { moves }
         }

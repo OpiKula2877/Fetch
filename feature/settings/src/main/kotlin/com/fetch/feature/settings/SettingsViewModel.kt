@@ -1,10 +1,15 @@
 package com.fetch.feature.settings
 
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.designsystem.Banner
 import com.fetch.core.designsystem.Motion
 import com.fetch.core.call.CallManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -12,7 +17,12 @@ import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.BackupManager
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.LocalIdentity
+import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.UpdateRepository
+import com.fetch.core.model.Release
+import com.fetch.core.model.UpdateState
 import com.fetch.core.data.LockRepository
+import com.fetch.core.database.ClipEntity
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.AppSettings
@@ -43,6 +53,8 @@ class SettingsViewModel @Inject constructor(
     private val lock: LockRepository,
     private val backup: BackupManager,
     private val calls: CallManager,
+    private val library: LibraryRepository,
+    private val updates: UpdateRepository,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val me: StateFlow<LocalIdentity?> = identity.identity
@@ -67,6 +79,16 @@ class SettingsViewModel @Inject constructor(
     fun setPrivacy(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {
         store.update(transform)
         runCatching { engine.broadcastPresence(foreground = true) }
+    }
+
+    // ── updates ──
+
+    val update: StateFlow<UpdateState> = updates.state
+    fun askAgain() = updates.ask()
+    fun install(r: Release) = viewModelScope.launch { updates.install(r) }
+    fun lookForUpdate(byHand: Boolean) = viewModelScope.launch {
+        val busy = update.value is UpdateState.Loading || update.value is UpdateState.Installing
+        if (!busy && (byHand || store.current().checkUpdates && update.value !is UpdateState.Ready)) updates.check(now = true)
     }
 
     // ── profile ──
@@ -96,22 +118,33 @@ class SettingsViewModel @Inject constructor(
         }.getOrNull().also { if (it == null) _toast.send("Couldn't read that picture") }
     }
 
-    /** A wide crop small enough for one relay message. */
-    suspend fun loadBanner(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
+    /** The picked picture, large enough to zoom into. */
+    suspend fun openBanner(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching { read(uri)?.let { decode(it, 1_400) } }.getOrNull().also { if (it == null) _toast.send("Couldn't read that picture") }
+    }
+
+    /** Cuts [part] (in parts of the picture) out as a banner small enough for one relay message. */
+    suspend fun cutBanner(src: Bitmap, part: RectF): ByteArray? = withContext(Dispatchers.Default) {
         runCatching {
-            val src = read(uri)?.let { decode(it, 960) } ?: return@runCatching null
-            // As wide as a phone and as high as the profile's top.
-            val h = minOf(src.height, (src.width / BANNER_RATIO).toInt())
-            val w = minOf(src.width, (h * BANNER_RATIO).toInt())
-            val crop = Bitmap.createBitmap(src, (src.width - w) / 2, (src.height - h) / 2, w, h)
-            for (width in intArrayOf(800, 640, 480)) for (quality in intArrayOf(75, 60, 45)) {
-                val scaled = Bitmap.createScaledBitmap(crop, width, (width / BANNER_RATIO).toInt(), true)
+            val area = Rect((part.left * src.width).toInt(), (part.top * src.height).toInt(), (part.right * src.width).toInt(), (part.bottom * src.height).toInt())
+            for (width in intArrayOf(960, 800, 640, 480)) for (quality in intArrayOf(80, 65, 50)) {
+                // Never larger than what is there, unless even the smallest size is.
+                if (width > area.width() * 1.2f && width > 480) continue
+                val out = Bitmap.createBitmap(width, (width / Banner.RATIO).toInt(), Bitmap.Config.ARGB_8888)
+                Canvas(out).drawBitmap(src, area, Rect(0, 0, out.width, out.height), Paint(Paint.FILTER_BITMAP_FLAG))
                 @Suppress("DEPRECATION")
-                val out = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.WEBP, quality, it) }.toByteArray()
-                if (out.size <= Motion.MAX_BYTES) return@runCatching out
+                val bytes = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.WEBP, quality, it) }.toByteArray()
+                if (bytes.size <= Motion.MAX_BYTES) return@runCatching bytes
             }
             null
         }.getOrNull().also { if (it == null) _toast.send("Couldn't use that picture") }
+    }
+
+    fun saveTemplate(uri: Uri) = viewModelScope.launch {
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.openOutputStream(uri)!!.use { bannerTemplate().compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false)
+        }
+        _toast.send(if (ok) "Template saved. Paint over it and pick it as your banner." else "Couldn't save there")
     }
 
     private fun read(uri: Uri): ByteArray? = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.takeIf { it.size < 25_000_000 }
@@ -202,6 +235,19 @@ class SettingsViewModel @Inject constructor(
         _lock.value = readLock()
     }
 
+    // ── sounds ──
+
+    val clips: StateFlow<List<ClipEntity>> = library.clips.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    suspend fun readSound(uri: Uri) = library.readSound(uri)
+    suspend fun addSound(name: String, samples: ShortArray, rate: Int) { library.keepSound(name, samples, rate) }
+    suspend fun samples(data: ByteArray) = library.samples(data)
+    fun tell(text: String) { _toast.trySend(text) }
+    fun renameSound(id: String, name: String) = viewModelScope.launch { library.renameClip(id, name) }
+    fun dropSound(id: String) = viewModelScope.launch {
+        library.dropClip(id)
+        store.update { if (it.entrance == id) it.copy(entrance = "") else it }
+    }
+
     // ── storage ──
 
     fun exportBackup(uri: Uri, password: String) = viewModelScope.launch {
@@ -219,5 +265,3 @@ class SettingsViewModel @Inject constructor(
         _wiped.send(Unit)
     }
 }
-
-private const val BANNER_RATIO = 2.8f

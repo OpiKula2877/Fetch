@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only media other apps are asked to open, never keys or the database. -->
+<paths>
+    <files-path name="files" path="media/" />
+</paths>
