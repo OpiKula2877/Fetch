@@ -17,10 +17,12 @@ class SkullMaskTest {
         val r = SkullMask.EYE_ROW.toInt()
         assertEquals(SkullMask.EMPTY, cells[r][SkullMask.EYE_COL_L.toInt()])
         assertEquals(SkullMask.EMPTY, cells[r][SkullMask.EYE_COL_R.toInt()])
-        // Bone between the eyes, and the jaw only below the grin.
-        assertEquals(SkullMask.HEAD, cells[r - 4][SkullMask.COLS / 2])
-        cells.forEachIndexed { row, line ->
-            if (SkullMask.JAW in line) assertTrue("jaw at row $row", row > SkullMask.MOUTH_ROW)
+        assertEquals("bone between the eyes", SkullMask.HEAD, cells[r - 4][SkullMask.COLS / 2])
+        // A closed mouth still shows a line: the jaw never touches the head.
+        for (row in 1 until SkullMask.ROWS) for (col in 1 until SkullMask.COLS) {
+            for (other in listOf(cells[row - 1][col], cells[row][col - 1])) {
+                assertTrue("head meets jaw at row $row col $col", cells[row][col] + other != SkullMask.HEAD + SkullMask.JAW)
+            }
         }
         assertTrue(cells.last().any { it == SkullMask.JAW })
     }

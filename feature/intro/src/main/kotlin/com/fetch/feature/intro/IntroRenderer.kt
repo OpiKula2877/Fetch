@@ -221,7 +221,7 @@ internal class IntroRenderer(typeface: Typeface, private val density: Float) {
         if (g > 0.22f) drawSlabs(c, w, x0, y0, cell, drop, frame, g, fade)
         if (g > 0.15f) drawBlocks(c, x0, y0, cell, frame, g, fade)
 
-        // LED grille over everything drawn so far: square cells with RGB stripes and dark gaps.
+        // LED grille over everything drawn so far: square cells with dark gaps.
         grilleMatrix.setScale(cell / GRILLE, cell / GRILLE)
         grilleMatrix.postTranslate(x0, y0)
         grilleShader.setLocalMatrix(grilleMatrix)
@@ -331,16 +331,15 @@ internal class IntroRenderer(typeface: Typeface, private val density: Float) {
         return Bitmap.createBitmap(px, SkullMask.COLS, SkullMask.ROWS, Bitmap.Config.ARGB_8888)
     }
 
-    /** One LED cell: three vertical subpixel stripes with dark separators and a dark bottom gap. */
+    /** One LED cell: a near-white square with a hint of its RGB subpixels, dark gaps on two sides. */
     private fun grille(): Bitmap {
-        val stripes = intArrayOf(0xFFFF9CD8.toInt(), 0xFFA8FFB4.toInt(), 0xFF9CB4FF.toInt())
+        val stripes = intArrayOf(0xFFFFE4F4.toInt(), 0xFFE8FFEC.toInt(), 0xFFE4EBFF.toInt())
         val px = IntArray(GRILLE * GRILLE) { i ->
             val x = i % GRILLE
             val y = i / GRILLE
             val stripe = stripes[(x * 3 / GRILLE).coerceAtMost(2)]
             when {
-                y >= GRILLE - 2 -> 0xFF161616.toInt()
-                x % (GRILLE / 3) == 0 -> 0xFF3A3A3A.toInt()
+                y >= GRILLE - 2 || x >= GRILLE - 2 -> 0xFF161616.toInt()
                 else -> stripe
             }
         }
@@ -349,7 +348,7 @@ internal class IntroRenderer(typeface: Typeface, private val density: Float) {
 
     companion object {
         private const val SLAM = 300L
-        private const val JAW_DROP = 4.5f
+        private const val JAW_DROP = 6f
         private const val GRILLE = 12
         private const val LOG_COLS = 46
         private const val SCRAMBLE = "!<>-_\\/[]{}=+*^?#%01"
