@@ -12,6 +12,13 @@ object Releases {
     const val HOME = "https://github.com/OpiKula2877/Fetch/releases/download/"
     const val MAX_SIZE = 400L * 1024 * 1024
 
+    /** How long the last answer is good enough: when somebody opens the app, and while nobody looks. */
+    const val WHEN_OPENED = 15 * 60_000L
+    const val IN_BACKGROUND = 6 * 3_600_000L
+
+    /** Whether to ask again. A last look in the future means the clock was moved, so it counts for nothing. */
+    fun due(last: Long, now: Long, atLeast: Long): Boolean = now - last !in 0 until atLeast
+
     @Serializable private data class Answer(@SerialName("tag_name") val tag: String = "", val draft: Boolean = false, val prerelease: Boolean = false, val body: String? = null, val assets: List<Asset> = emptyList())
     @Serializable private data class Asset(val name: String = "", val size: Long = 0, val digest: String? = null, @SerialName("browser_download_url") val url: String = "")
 

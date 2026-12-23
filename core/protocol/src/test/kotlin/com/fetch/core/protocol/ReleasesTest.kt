@@ -1,6 +1,7 @@
 package com.fetch.core.protocol
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +32,16 @@ class ReleasesTest {
         assertNull(Releases.newer(answer(url = "https://github.com/OpiKula2877/FetchFake/releases/download/a.apk"), "1.1.0"))
         assertNull(Releases.newer(answer(digest = null), "1.1.0"))
         assertNull(Releases.newer(answer(digest = "sha256:short"), "1.1.0"))
+    }
+
+    @Test fun `asks again only when the last answer is old`() {
+        val now = 1_800_000_000_000
+        assertTrue(Releases.due(0, now, Releases.IN_BACKGROUND))
+        assertFalse(Releases.due(now, now, Releases.WHEN_OPENED))
+        assertFalse(Releases.due(now - Releases.WHEN_OPENED + 1, now, Releases.WHEN_OPENED))
+        assertTrue(Releases.due(now - Releases.WHEN_OPENED, now, Releases.WHEN_OPENED))
+        assertFalse(Releases.due(now - Releases.WHEN_OPENED, now, Releases.IN_BACKGROUND))
+        assertTrue(Releases.due(now + 60_000, now, Releases.IN_BACKGROUND))
     }
 
     @Test fun `an error page is not an answer`() {

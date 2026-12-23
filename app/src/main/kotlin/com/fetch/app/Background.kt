@@ -24,6 +24,7 @@ import com.fetch.core.data.ServerRepository
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.model.ConnectionMode
 import com.fetch.core.model.RelayState
+import com.fetch.core.protocol.Releases
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.AndroidEntryPoint
@@ -102,6 +103,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val engine = ep.engine()
         engine.start()
         withTimeoutOrNull(20_000) { engine.connected.first { it } }
+        // The phone is awake and online anyway. Most of the time this finds the last look fresh enough and asks nobody.
+        (applicationContext as? FetchApp)?.lookForUpdate(Releases.IN_BACKGROUND)
         delay(15_000)
         val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         // Somebody may have called just while we looked.

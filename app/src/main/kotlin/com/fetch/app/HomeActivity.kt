@@ -69,6 +69,7 @@ class HomeActivity : FragmentActivity() {
     /** Conversation to open, from a notification tap. */
     private val pendingConversation = MutableStateFlow<String?>(null)
     private val pendingServer = MutableStateFlow<String?>(null)
+    private val pendingUpdate = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -81,6 +82,7 @@ class HomeActivity : FragmentActivity() {
         if (savedInstanceState == null) {
             pendingConversation.value = intent?.getStringExtra(EXTRA_CONVERSATION)
             pendingServer.value = intent?.getStringExtra(EXTRA_SERVER)
+            pendingUpdate.value = intent?.getBooleanExtra(EXTRA_UPDATE, false) == true
         }
         val app = application as FetchApp
         val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -115,6 +117,7 @@ class HomeActivity : FragmentActivity() {
                         hasIdentity = me != null,
                         pendingConversation = pendingConversation,
                         pendingServer = pendingServer,
+                        pendingUpdate = pendingUpdate,
                         isForum = ::isForum,
                         onIdentityReady = app::onIdentityReady,
                         onRestart = { FetchApp.restart(this@HomeActivity) },
@@ -173,11 +176,13 @@ class HomeActivity : FragmentActivity() {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_CONVERSATION)?.let { pendingConversation.value = it }
         intent.getStringExtra(EXTRA_SERVER)?.let { pendingServer.value = it }
+        if (intent.getBooleanExtra(EXTRA_UPDATE, false)) pendingUpdate.value = true
     }
 
     companion object {
         const val EXTRA_CONVERSATION = "conversationId"
         const val EXTRA_SERVER = "serverId"
+        const val EXTRA_UPDATE = "update"
     }
 }
 

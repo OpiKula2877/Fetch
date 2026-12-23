@@ -582,7 +582,7 @@ private fun AboutPage(vm: SettingsViewModel) {
             },
             icon = FetchIcons.Download, onClick = { vm.lookForUpdate(byHand = true) },
         )
-        Toggle("Look by itself", "Once a day and when you open this page. GitHub then sees your IP address, nothing else", s.checkUpdates, { v -> vm.update { it.copy(checkUpdates = v) } })
+        Toggle("Look by itself", "When you open Fetch and every few hours. GitHub then sees your IP address, nothing else", s.checkUpdates, { v -> vm.update { it.copy(checkUpdates = v) } })
     }
     Group("how it works") {
         Spec("identity", "Ed25519 + X25519 + secp256k1, generated on this phone")

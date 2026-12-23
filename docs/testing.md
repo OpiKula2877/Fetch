@@ -112,6 +112,17 @@ Problems this testing found, now fixed: a message sent later could be lost, beca
 - Joining a server with an own key through the app, playing a round video message, fetching a photo that is gone from the media server, and the reminder 15 minutes before an event.
 - What the sounds and voice effects sound like, and any vibration.
 
+## Version 1.1.2 (2026-12-23)
+
+183 unit tests passed. The update check was tried on an emulator against a small test server that answers like GitHub:
+
+- Opened offline, Fetch asks as soon as the connection is back.
+- Opened again right away or five minutes after the last answer, it doesn't ask. After twenty minutes it does, and gets an empty "nothing has changed".
+- A newer version found in the background brings one notification. Tapping it opens About with the Update button, and the card is on the home screen too.
+- The real way with the released files: 1.1.0 found 1.1.1 on GitHub, the Update button installed it, and 1.1.2 went over it. The identity stayed and nothing crashed.
+
+Not tried: the check from economy mode, and the six-hour gap on a phone that really sleeps.
+
 ## Screenshots for the README
 
 `DemoData.kt` in `app/src/androidTest` fills an **empty, throwaway** phone with a made-up server, chats and calls. Normal test runs skip it. It replaces the app's identity, so never run it on a phone that is in use.

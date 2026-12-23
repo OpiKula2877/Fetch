@@ -61,12 +61,20 @@ class UpdateRepository @Inject constructor(@ApplicationContext private val conte
 
     fun leaveForLater(version: String) { prefs.edit().putString(LATER, version).apply(); _later.value = version }
 
-    /** Asks GitHub. By itself only when allowed and not more than once a day; [now] is somebody asking. */
-    suspend fun check(now: Boolean) = withContext(Dispatchers.IO) {
+    /** A newer version nobody was told about yet and nobody left for later. */
+    fun unannounced(): Release? = (_state.value as? UpdateState.Ready)?.release?.takeIf { it.version != _later.value && it.version != prefs.getString(ANNOUNCED, null) }
+
+    fun announced(version: String) = prefs.edit().putString(ANNOUNCED, version).apply()
+
+    /**
+     * Asks GitHub. [now] is somebody asking. By itself only when allowed, not sooner than [atLeast] after the last
+     * answer, and without showing it. While nothing has changed GitHub answers with an empty page.
+     */
+    suspend fun check(now: Boolean, atLeast: Long = Releases.IN_BACKGROUND) = withContext(Dispatchers.IO) {
         val last = prefs.getLong(CHECKED, 0)
         if (!now && !settings.current().checkUpdates) return@withContext
-        if (!now && System.currentTimeMillis() - last in 0 until DAY) {
-            // What yesterday's look found still stands after a restart.
+        if (!now && !Releases.due(last, System.currentTimeMillis(), atLeast)) {
+            // What an earlier look found still stands after a restart.
             val known = prefs.getString(FOUND, null)?.let { runCatching { Releases.newer(it, installed, home) }.getOrNull() }
             if (known != null && _state.value is UpdateState.Current) _state.value = UpdateState.Ready(known)
             return@withContext
@@ -74,20 +82,30 @@ class UpdateRepository @Inject constructor(@ApplicationContext private val conte
         if (!one.tryLock()) return@withContext
         val before = _state.value
         try {
-            _state.value = UpdateState.Checking
+            // Android may be asking about an install right now; that comes first.
+            if (!now && before is UpdateState.Installing) return@withContext
+            if (now) _state.value = UpdateState.Checking
+            // The mark counts only for the version that got it: another one may read the same answer differently.
+            val mark = prefs.getString(MARK, null)?.takeIf { it.startsWith("$installed ") }?.substringAfter(' ')
+            var fresh = mark
             // Nothing about this phone or its owner goes along, just the question.
-            val text = http.newCall(Request.Builder().url(feed).header("Accept", "application/vnd.github+json").header("User-Agent", "Fetch").build()).execute().use { r ->
+            val text = http.newCall(Request.Builder().url(feed).header("Accept", "application/vnd.github+json").header("User-Agent", "Fetch").apply { if (mark != null) header("If-None-Match", mark) }.build()).execute().use { r ->
+                if (r.code == 304 && mark != null) return@use null
+                fresh = r.header("ETag")
                 if (!r.isSuccessful) throw IOException(if (r.code == 403 || r.code == 429) "GitHub is busy, try again in an hour" else "GitHub answered ${r.code}")
                 r.body?.source()?.let { s -> s.request(MAX_ANSWER + 1); if (s.buffer.size > MAX_ANSWER) throw IOException("The answer is too long"); s.readUtf8() }.orEmpty()
             }
-            val found = Releases.newer(text, installed, home)
+            // Nothing new since the last look: what it found, if anything, still stands.
+            val answer = text ?: prefs.getString(FOUND, null)
+            val found = answer?.let { Releases.newer(it, installed, home) }
             val at = System.currentTimeMillis()
-            prefs.edit().putLong(CHECKED, at).putString(FOUND, text.takeIf { found != null }).apply()
+            prefs.edit().putLong(CHECKED, at).putString(FOUND, answer.takeIf { found != null }).putString(MARK, fresh?.let { "$installed $it" }).apply()
             if (found == null) folder.deleteRecursively()
-            _state.value = found?.let { UpdateState.Ready(it) } ?: UpdateState.Current(at)
+            // A look nobody asked for doesn't wipe away why the last try to install failed.
+            _state.value = if (!now && found != null && (before as? UpdateState.Failed)?.release == found) before else found?.let { UpdateState.Ready(it) } ?: UpdateState.Current(at)
         } catch (e: Exception) {
             if (e is CancellationException) { _state.value = before; throw e }
-            // A failed look in the background is nobody's business; the next one comes in an hour.
+            // A failed look in the background is nobody's business; the next opening or hour tries again.
             _state.value = if (now) UpdateState.Failed(plain(e, "Couldn't ask GitHub"), null) else before
         } finally { one.unlock() }
     }
@@ -211,11 +229,12 @@ class UpdateRepository @Inject constructor(@ApplicationContext private val conte
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     private companion object {
-        const val DAY = 24 * 3_600_000L
         const val MAX_ANSWER = 1024L * 1024
         const val CHECKED = "checked"
         const val LATER = "later"
         const val FOUND = "found"
+        const val ANNOUNCED = "announced"
+        const val MARK = "mark"
     }
 }
 

@@ -64,7 +64,21 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
         )
     }
 
+    /** A newer version waits. The tap leads to its button. */
+    fun available(version: String) {
+        val intent = Intent(context, HomeActivity::class.java)
+            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(HomeActivity.EXTRA_UPDATE, true)
+        val open = PendingIntent.getActivity(context, UPDATE.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch $version is out")
+            .setContentText("Tap to update").setContentIntent(open).setAutoCancel(true).build()
+        runCatching { manager.notify(UPDATE, 0, n) }
+    }
+
+    fun cancelAvailable() = manager.cancel(UPDATE, 0)
+
     fun updated(version: String) {
+        cancelAvailable()
         val n = NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch $version is installed")
             .setContentText("Tap to open it").setContentIntent(openApp(null)).setAutoCancel(true).build()
         runCatching { manager.notify("updated", 0, n) }
@@ -197,6 +211,7 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
     }
 
     companion object {
+        private const val UPDATE = "update"
         const val CHANNEL_MESSAGES = "messages"
         const val CHANNEL_REQUESTS = "requests"
         const val CHANNEL_SERVICE = "service"

@@ -83,6 +83,7 @@ fun FetchNavHost(
     hasIdentity: Boolean,
     pendingConversation: MutableStateFlow<String?>,
     pendingServer: MutableStateFlow<String?>,
+    pendingUpdate: MutableStateFlow<Boolean>,
     isForum: suspend (conversationId: String) -> Boolean,
     onIdentityReady: () -> Unit,
     onRestart: () -> Unit,
@@ -105,6 +106,15 @@ fun FetchNavHost(
             if (id != null) {
                 pendingServer.value = null
                 nav.navigate(Routes.server(id)) { launchSingleTop = true }
+            }
+        }
+    }
+    LaunchedEffect(hasIdentity) {
+        if (!hasIdentity) return@LaunchedEffect
+        pendingUpdate.collect { asked ->
+            if (asked) {
+                pendingUpdate.value = false
+                nav.navigate(Routes.settings(SettingsPage.ABOUT)) { launchSingleTop = true }
             }
         }
     }
