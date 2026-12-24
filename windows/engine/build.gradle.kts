@@ -29,6 +29,7 @@ val phoneOnly = listOf(
     "**/core/call/RtcPipes.kt",
     "**/feature/calls/VideoView.kt",
     "**/feature/conversation/RoundCamera.kt",
+    "**/feature/conversation/SnapCamera.kt",
     "**/feature/conversation/Film.kt",
     "**/feature/conversation/Desk.kt",
     "**/feature/conversation/Screenshots.kt",

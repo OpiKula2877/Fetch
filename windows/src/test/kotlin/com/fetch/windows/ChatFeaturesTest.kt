@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toAwtImage
@@ -159,6 +160,61 @@ class ChatFeaturesTest {
         wait("the sound", 25) { t.got().any { it.effect is Fx.Clip } }
         rest(500); shot("chat/sounds")
     }
+
+    @Test fun `several photos from the camera go at once`() = chat { t ->
+        fun photos() = t.got().filter { it.kind == MessageKind.IMAGE }
+        fun kept() = File(t.ada.context.cacheDir, "photos").listFiles().orEmpty().size
+        fun shoot(n: Int) { wait("the camera") { has("Take a photo") }; rest(900); if (n == 1) shot("snap/camera"); press("Take a photo"); wait("photo $n") { kept() == n && sees("Take another") }; rest(500) }
+        runBlocking { t.bruno.parts.engine.sendText(t.b, "show me") }
+        waitText("show me"); menu("show me"); click("Reply"); write("from today")
+        plus("Camera"); shoot(1); shot("snap/one")
+        assertTrue("the words waiting in the chat become the caption", sees("from today"))
+        click("Take another"); rest(900); shot("snap/again"); shoot(2)
+        click("Take another"); shoot(3); shot("snap/three"); waitText("Send 3 photos")
+        // A line over the first, and the second goes.
+        press("Photo 1 of 3"); rest(500); press("Draw on it"); rest(200)
+        ui.onNodeWithTag("photo_canvas").performMouseInput { moveTo(center); press(); moveBy(androidx.compose.ui.geometry.Offset(120f, 60f)); release() }; rest(200)
+        press("Done drawing"); rest(200); press("Photo 2 of 3"); rest(400); shot("snap/drawn"); press("Remove this photo"); rest(400)
+        waitText("Send 2 photos"); wait("its file is gone") { kept() == 2 }
+        assertEquals("nothing leaves before Send", 0, photos().size)
+        click("Send 2"); wait("both", 30) { photos().size == 2 }
+        val (one, two) = photos().sortedBy { it.createdAt }
+        assertEquals("", one.body); assertEquals("from today", two.body)
+        assertTrue("the first is the answer", one.replyToId != null && two.replyToId == null)
+        wait("nothing stays behind") { kept() == 0 }
+        rest(900); shot("snap/sent")
+    }
+
+    /** Media servers out in the world are asked when ours refuses, so nothing but this computer can be reached. */
+    private fun offline(act: () -> Unit) {
+        val usual = java.net.ProxySelector.getDefault()
+        java.net.ProxySelector.setDefault(object : java.net.ProxySelector() {
+            override fun select(u: java.net.URI) = listOf(if (u.host == "127.0.0.1") java.net.Proxy.NO_PROXY else java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", 9)))
+            override fun connectFailed(u: java.net.URI, a: java.net.SocketAddress, e: java.io.IOException) = Unit
+        })
+        try { act() } finally { java.net.ProxySelector.setDefault(usual) }
+    }
+
+    @Test fun `photos that can't be sent come back`() = offline { chat { t ->
+        fun kept() = File(t.ada.context.cacheDir, "photos").listFiles().orEmpty().size
+        fun photos() = t.got().filter { it.kind == MessageKind.IMAGE }
+        plus("Camera"); rest(900); press("Take a photo"); waitText("Take another"); click("Take another"); rest(900); press("Take a photo"); waitText("Send 2 photos"); rest(500)
+        fill("Add a caption", "both of them")
+        // Too big to travel inside the message, unlike the stripes of the pretended camera.
+        File(t.ada.context.cacheDir, "photos").listFiles()!!.forEach { f ->
+            val r = java.util.Random(7); val i = BufferedImage(900, 600, BufferedImage.TYPE_INT_RGB)
+            for (y in 0 until 600) for (x in 0 until 900) i.setRGB(x, y, r.nextInt(0xFFFFFF))
+            ImageIO.write(i, "jpg", f)
+        }
+        t.w.relay.full = true
+        click("Send 2"); wait("they are back", 30) { sees("Couldn't upload it", part = true) }; shot("snap/back")
+        assertEquals(2, kept()); assertEquals(0, photos().size); assertTrue(sees("both of them"))
+        t.w.relay.full = false
+        click("Send 2"); wait("both", 30) { photos().size == 2 }; assertEquals("both of them", photos().maxBy { it.createdAt }.body)
+        // Leaving asks first, because they are nowhere else.
+        plus("Camera"); rest(900); press("Take a photo"); waitText("Take another"); rest(400); press("Back"); waitText("Throw this photo away?"); shot("snap/discard"); click("Throw away"); rest(500)
+        assertEquals(0, kept()); assertTrue(!sees("Take another")); assertEquals(2, photos().size)
+    } }
 
     @Test fun `voice and video messages`() = chat { t ->
         plus("Voice"); press("Start recording"); rest(1800); Thread.sleep(900); shot("chat/recording"); press("Stop recording"); rest(1200); click("Robot"); rest(900); shot("chat/voice"); click("Send")

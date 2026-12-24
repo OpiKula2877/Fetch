@@ -107,7 +107,8 @@ class ConversationViewModel @Inject constructor(
     private val games: GameRepository,
     private val events: EventRepository,
     private val identity: IdentityRepository,
-    calls: CallManager,
+    private val snaps: SnapTray,
+    private val calls: CallManager,
     private val store: SettingsStore,
 ) : ViewModel() {
     val conversationId: String = checkNotNull(savedState["conversationId"])
@@ -344,13 +345,44 @@ class ConversationViewModel @Inject constructor(
         launchCatching { media.sendVoice(conversationId, file, durationMs, waveform, reply, threadRootId) }
     }
 
-    fun sendImage(uri: Uri, caption: String, drawn: Triple<ByteArray, Int, Int>?) {
+    fun sendImage(shot: Shot, caption: String) {
         val s = _composer.value
         _composer.update { ComposerState(textVersion = it.textVersion + 1) }
         launchCatching {
-            if (drawn == null) media.sendImage(conversationId, uri, caption, s.replyTo?.id, threadRootId)
-            else media.sendJpeg(conversationId, drawn.first, drawn.second, drawn.third, caption, s.replyTo?.id, threadRootId)
+            if (shot.lines.isEmpty()) media.sendImage(conversationId, shot.uri, caption, s.replyTo?.id, threadRootId)
+            else {
+                val (jpeg, w, h) = withContext(Dispatchers.IO) { finished(context, shot) } ?: error("Couldn't read that image")
+                media.sendJpeg(conversationId, jpeg, w, h, caption, s.replyTo?.id, threadRootId)
+            }
         }
+    }
+
+    // ── camera ──
+
+    val tray: StateFlow<Tray> = snaps.of(conversationId, threadRootId)
+    /** Whether a call shows our picture. Only one of the two can have the camera. */
+    fun cameraTaken() = calls.state.value?.me?.camera == true
+    fun openCamera() = snaps.change(conversationId, threadRootId) { it.copy(view = Tray.View.CAMERA) }
+    /** Back to the photos taken so far, if there are any. */
+    fun closeCamera() = snaps.change(conversationId, threadRootId) { it.copy(view = if (it.shots.isEmpty()) Tray.View.NONE else Tray.View.REVIEW) }
+    fun newSnap(): File = snaps.newFile()
+    fun snapped(file: File) = snaps.change(conversationId, threadRootId) { it.copy(shots = it.shots + Shot(Uri.fromFile(file)), view = Tray.View.REVIEW) }
+    fun redraw(shot: Shot) = snaps.change(conversationId, threadRootId) { t -> t.copy(shots = t.shots.map { if (it.uri == shot.uri) shot else it }) }
+    fun captionSnaps(text: String) = snaps.change(conversationId, threadRootId) { it.copy(caption = text) }
+    /** Without the last one there is nothing to look at, so the camera is back for another try. */
+    fun dropSnap(shot: Shot) {
+        snaps.drop(conversationId, threadRootId, listOf(shot))
+        snaps.change(conversationId, threadRootId) { if (it.shots.isEmpty()) it.copy(view = Tray.View.CAMERA, problem = null) else it }
+    }
+    fun dropSnaps() {
+        snaps.drop(conversationId, threadRootId, tray.value.shots)
+        snaps.change(conversationId, threadRootId) { Tray(leaving = it.leaving) }
+    }
+    fun sendSnaps() {
+        val s = _composer.value
+        val caption = tray.value.caption ?: s.text
+        _composer.update { ComposerState(textVersion = it.textVersion + 1) }
+        snaps.send(conversationId, threadRootId, caption, s.replyTo?.id ?: tray.value.replyTo)
     }
 
     // ── files ──
@@ -430,5 +462,7 @@ class ConversationViewModel @Inject constructor(
 
     override fun onCleared() {
         if (engine.activeConversation == conversationId) engine.activeConversation = null
+        // Nobody wants a camera that opens by itself the next time.
+        if (tray.value.view == Tray.View.CAMERA) closeCamera()
     }
 }

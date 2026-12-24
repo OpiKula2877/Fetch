@@ -97,6 +97,8 @@ fun Composer(
     waiting: Int = 0,
     /** How far a file being got ready is, or null when there is none. */
     preparing: Float? = null,
+    /** How many photos from the camera are on their way. */
+    leaving: Int = 0,
     onWaiting: () -> Unit = {},
     stickersOpen: Boolean = false,
     onStickers: (Boolean) -> Unit = {},
@@ -134,6 +136,11 @@ fun Composer(
             Icon(FetchIcons.File, null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(10.dp))
             Text("Getting the file ready · ${(preparing * 100).toInt()} %", style = Fetch.type.label, color = c.textSecondary)
+        }
+        if (leaving > 0) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(FetchIcons.Camera, null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(if (leaving == 1) "Sending 1 photo" else "Sending $leaving photos", style = Fetch.type.label, color = c.textSecondary)
         }
         state.armed?.let { ArmedChip(it, onDisarm) }
         AnimatedVisibility(state.replyTo != null || state.editing != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {

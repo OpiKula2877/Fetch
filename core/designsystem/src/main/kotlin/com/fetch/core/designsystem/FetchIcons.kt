@@ -110,6 +110,8 @@ object FetchIcons {
     val Refresh = icon("refresh", "M20 12a8 8 0 1 1-2.6-5.9L20 8.5", "M20 3.5v5h-5")
     val Eye = icon("eye", "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z", "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")
     val Camera = icon("camera", "M4 8h3l2-3h6l2 3h3v11H4z", "M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z")
+    val Flash = icon("flash", "M13 3L5 14h6l-1 7 8-11h-6z")
+    val FlashOff = icon("flash_off", "M9.500 7.800L13 3l-1 7h6l-2.200 3", "M13.500 16.200L10 21l1-7H5l2.700-3.700", "M4 3l16 18")
     val Hash = icon("hash", "M5 9h14", "M5 15h14", "M10 4L8 20", "M16 4l-2 16")
     val Volume = icon("volume", "M11 5L6 9H3v6h3l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M18.5 5.5a9 9 0 0 1 0 13")
     val Download = icon("download", "M12 4v11", "M7 10l5 5 5-5", "M5 20h14")

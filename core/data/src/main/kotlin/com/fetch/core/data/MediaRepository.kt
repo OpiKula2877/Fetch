@@ -331,6 +331,9 @@ class MediaRepository @Inject constructor(
 
     fun wipe() {
         dir.deleteRecursively()
+        // Photos taken but not sent, and backgrounds that were only tried out.
+        File(context.cacheDir, "photos").deleteRecursively()
+        drafts.deleteRecursively()
     }
 
     private data class Uploaded(val url: String, val sha256: String, val key: ByteArray)

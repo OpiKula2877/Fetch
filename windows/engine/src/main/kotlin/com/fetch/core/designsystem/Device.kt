@@ -2,6 +2,7 @@ package com.fetch.core.designsystem
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,7 +51,8 @@ val LocalCovers = staticCompositionLocalOf { Covers() }
 fun WholeScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     if (LocalLocked.current) return
     LocalCovers.current.Cover()
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false), content)
+    // Pages of the window go without a way back when there is nothing behind them. Here there always is.
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) { CompositionLocalProvider(LocalBackShown provides true, content) }
 }
 
 /** The right button does what holding a finger does on a phone. */

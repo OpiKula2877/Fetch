@@ -25,6 +25,8 @@ class TestRelay : AutoCloseable {
     private val listening = HashMap<WebSocket, HashMap<String, List<JsonObject>>>()
     /** Lets a test lose events on their way in. */
     @Volatile var drop: (JsonObject) -> Boolean = { false }
+    /** Lets a test turn new blobs away. */
+    @Volatile var full = false
     val url: String
     val media: String
     val blobs = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -33,6 +35,7 @@ class TestRelay : AutoCloseable {
         server.dispatcher = object : Dispatcher() {
             // Next to the relay it keeps blobs, the way a Blossom server does.
             override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "PUT" && full -> MockResponse().setResponseCode(507)
                 request.method == "PUT" -> { val at = "blob${blobs.size}"; blobs[at] = request.body.readByteArray(); MockResponse().setBody("""{"url":"$media/$at"}""") }
                 request.getHeader("Upgrade") != null -> MockResponse().withWebSocketUpgrade(Socket())
                 else -> blobs[request.path.orEmpty().trim('/')]?.let { MockResponse().setBody(okio.Buffer().write(it)) } ?: MockResponse().setResponseCode(404)

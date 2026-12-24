@@ -48,57 +48,23 @@ import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.WholeScreen
 import com.fetch.windows.media.Microphone
 import com.fetch.windows.media.Recorder
-import com.fetch.windows.media.picture
-import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
-import dev.onvoid.webrtc.media.video.VideoDeviceSource
 import dev.onvoid.webrtc.media.video.VideoFrame
-import dev.onvoid.webrtc.media.video.VideoTrackSink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.swing.SwingUtilities
 
 /** Films with the computer's camera and microphone. */
-class RoundCamera(private val onPicture: (Bitmap) -> Unit) {
-    private val silent = HeadlessAudioDeviceModule()
-    private val factory = Media.factory(silent)
-    private var halt: () -> Unit = {}
+class RoundCamera(onPicture: (Bitmap) -> Unit) {
+    private val feed = CameraFeed(WIDTH, HEIGHT, ::write, onPicture)
     private var film: Recorder? = null
     private var microphone: Microphone? = null
     private var target: File? = null
     private var from = 0L
     private var startedAt = 0L
-    private val busy = AtomicBoolean()
-    private var closed = false
-
-    private val sink = VideoTrackSink { f ->
-        write(f)
-        if (busy.compareAndSet(false, true)) {
-            val p = runCatching { f.picture() }.getOrNull()
-            SwingUtilities.invokeLater { busy.set(false); if (p != null) onPicture(p) }
-        }
-    }
 
     /** False when there is no camera, or somebody else has it. */
-    @Synchronized
-    fun open(): Boolean {
-        if (closed) return false
-        return runCatching {
-            val (source, stop) = if (Media.fake) Media.Bars(WIDTH, HEIGHT, 30).let { it.source to it::stop } else {
-                val device = Media.pickedCamera() ?: return false
-                val s = VideoDeviceSource()
-                s.setVideoCaptureDevice(device)
-                s.setVideoCaptureCapability(Media.size(device, HEIGHT, 30))
-                s.start()
-                s to { s.stop(); s.dispose() }
-            }
-            val track = factory.createVideoTrack("round", source)
-            track.addSink(sink)
-            halt = { runCatching { track.removeSink(sink) }; runCatching { stop() }; runCatching { track.dispose() } }
-        }.isSuccess
-    }
+    fun open(): Boolean = feed.open()
 
     @Synchronized
     private fun write(f: VideoFrame) {
@@ -146,10 +112,8 @@ class RoundCamera(private val onPicture: (Bitmap) -> Unit) {
     fun close() {
         microphone?.finish(); microphone = null
         // Not under the lock: stopping waits for the picture being written.
-        synchronized(this) { if (closed) return; closed = true; drop() }
-        halt()
-        runCatching { factory.dispose() }
-        runCatching { silent.dispose() }
+        synchronized(this) { drop() }
+        feed.close()
     }
 
     companion object {

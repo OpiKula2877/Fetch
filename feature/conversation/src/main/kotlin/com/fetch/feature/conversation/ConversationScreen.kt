@@ -214,6 +214,8 @@ private fun Conversation(
     var polling by remember { mutableStateOf(false) }
     var showPinned by remember { mutableStateOf(false) }
     var previewing by remember { mutableStateOf<android.net.Uri?>(null) }
+    val tray by vm.tray.collectAsStateWithLifecycle()
+    var discarding by remember { mutableStateOf(false) }
     var filming by remember { mutableStateOf(false) }
     var speaking by remember { mutableStateOf(false) }
     var planning by remember { mutableStateOf(false) }
@@ -406,6 +408,7 @@ private fun Conversation(
                 onLater = { later = true },
                 waiting = waiting.size,
                 preparing = preparing,
+                leaving = tray.leaving,
                 onWaiting = { showWaiting = true },
                 stickersOpen = panel,
                 onStickers = { panel = it },
@@ -439,6 +442,7 @@ private fun Conversation(
     }
     if (plus) PlusSheet(buildList {
         if (!vm.isRoom || room?.can(Perm.ATTACH) == true) {
+            add(PlusItem("Camera", FetchIcons.Camera) { plus = false; if (vm.cameraTaken()) scope.launch { snackbar.showSnackbar("The call is using the camera") } else vm.openCamera() })
             add(PlusItem(if (Device.PC) "Photo or video" else "Gallery", FetchIcons.Image) { plus = false; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
             add(PlusItem("File", FetchIcons.File) { plus = false; anyFile.launch(arrayOf("*/*")) })
             add(PlusItem("Video note", FetchIcons.Record) { plus = false; filming = true })
@@ -452,7 +456,22 @@ private fun Conversation(
         add(PlusItem("Effect", FetchIcons.Wand) { plus = false; effectStart = null; effects = true })
         add(PlusItem("Sticker", FetchIcons.Smile) { plus = false; panel = true })
     }, onDismiss = { plus = false })
-    previewing?.let { uri -> PhotoPreview(uri, composer.text, onSend = { text, drawn -> vm.sendImage(uri, text, drawn) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { previewing = null }) }
+    previewing?.let { uri -> PhotoPreview(uri, composer.text, onSend = { text, shot -> vm.sendImage(shot, text) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { previewing = null }) }
+    // In slow mode a second photo would only be turned away.
+    val most = if ((room?.room?.slowmode ?: 0) > 0 && !moderator) 1 else SnapTray.MOST
+    when (tray.view) {
+        Tray.View.CAMERA -> SnapScreen(tray.shots, vm::newSnap, vm::snapped, vm::closeCamera, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = vm::closeCamera)
+        Tray.View.REVIEW -> PhotoPreview(
+            shots = tray.shots, caption = tray.caption ?: composer.text, onCaption = vm::captionSnaps, onDrawn = vm::redraw, onSend = vm::sendSnaps,
+            onProblem = { why -> scope.launch { snackbar.showSnackbar(why) } }, onDismiss = { discarding = true },
+            onMore = if (tray.shots.size < most) vm::openCamera else null, onRemove = vm::dropSnap, problem = tray.problem,
+        )
+        Tray.View.NONE -> Unit
+    }
+    if (discarding) ConfirmDialog(
+        if (tray.shots.size == 1) "Throw this photo away?" else "Throw away ${tray.shots.size} photos?", "They haven't been sent and aren't saved anywhere else.".let { if (tray.shots.size == 1) "It hasn't been sent and isn't saved anywhere else." else it },
+        "Throw away", vm::dropSnaps, { discarding = false }, destructive = true,
+    )
     if (filming) RoundCameraScreen(vm::newRoundFile, vm::sendRound, { scope.launch { snackbar.showSnackbar(it) } }, { filming = false })
     if (speaking) VoiceSheet(recorder, vm::newRecordingFile, vm::sendVoice, { scope.launch { snackbar.showSnackbar(it) } }, { speaking = false })
     if (planning) EventSheet({ vm.plan(it); planning = false }, { planning = false })
