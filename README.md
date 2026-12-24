@@ -2,7 +2,9 @@
 
 <p align="center">Private messages, calls and servers without a company in the middle.</p>
 
-Fetch is an Android messenger that has no central server and needs no phone number, email or account. Messages are end-to-end encrypted on your phone and travel through public Nostr relays, which can't read them. You add people with a code and a password or by scanning a QR code, and a 20-character safety code shows that nobody is listening in. Chats and groups have replies, threads, reactions, photos, voice messages, disappearing messages and a notice when someone takes a screenshot. You can also run a whole server from your own phone, with text, voice and forum rooms, roles, polls, custom emoji and stickers. Private rooms are encrypted with a key of their own that only the chosen members ever get. Voice calls, video calls and screen sharing go straight from phone to phone. Bots you build without code, profile effects and server themes make the place yours.
+Fetch is a messenger for Android and Windows that has no central server and needs no phone number, email or sign-up. Messages are end-to-end encrypted on your own device and travel through public Nostr relays, which can't read them. You add people with a code and a password or by scanning a QR code, and a 20-character safety code shows that nobody is listening in. Chats and groups have replies, threads, reactions, photos, voice messages, disappearing messages and a notice when someone takes a screenshot. You can also run a whole server from your own phone or computer, with text, voice and forum rooms, roles, polls, custom emoji and stickers. Private rooms are encrypted with a key of their own that only the chosen members ever get. Voice calls, video calls and screen sharing go straight from one device to the other. Bots you build without code, moving backdrops, profile banners and server themes make the place yours.
+
+On a computer, Fetch can have accounts of its own, several in one window, or be linked to your phone. A linked computer gets a copy of your chats and sends everything through the phone, so your keys never leave it. The phone has to be on and connected for that.
 
 ## Screenshots
 
@@ -49,8 +51,22 @@ Fetch is an Android messenger that has no central server and needs no phone numb
 
 ## Install
 
+Everything is in the [latest release](https://github.com/OpiKula2877/Fetch/releases/latest). Later versions come through **Update** in Settings, About.
+
+### Android
+
 You need a phone with Android 8.0 or newer.
 
-1. Download `Fetch-1.0.0.apk` from the [latest release](https://github.com/OpiKula2877/Fetch/releases/latest).
-2. Open the file and, if Android asks, allow installing apps from this source.
+1. Download the file that ends in `.apk`.
+2. Open it and, if Android asks, allow installing apps from this source.
 3. Tap **Install**, open Fetch and pick a name.
+
+### Windows
+
+Fetch was tried on Windows 11.
+
+1. Download the file that ends in `-setup.exe`. You don't need the `.sig` file next to it.
+2. Open it. The installer has no paid certificate, so Windows may warn that it doesn't know the publisher. The release notes list the file's SHA-256 if you want to check it first.
+3. Open Fetch and choose **Create identity** to start fresh, or **Link my phone** to use the one you have. To link, go on the phone to Settings, Linked computers, **Link a computer** and scan the code.
+
+The first start can take up to a minute.
