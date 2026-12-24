@@ -239,16 +239,17 @@ An open sheet or picture used to stay above the lock screen. It is hidden now wh
 
 ## Version 1.2.3, photos from the camera (2026-12-24)
 
-All Windows tests passed, two of them new, with a pretended camera. The debug build was tried by hand in the emulator, with its made-up camera.
+All 196 unit tests and all Windows tests passed. Two of the Windows ones are new and use a pretended camera. The debug build was tried by hand in the emulator, with its made-up camera.
 
 - **Several at once**: three photos, one drawn on and one removed, arrive in the order they were taken. The caption is under the last one, and the first one is the answer to the message replied to.
 - **Nothing gets lost**: without a connection the photos and the caption come back with the reason, and can be sent again. Turning the phone, leaving the app and closing the chat while sending keep them too.
 - **Nothing stays behind**: the files are deleted after sending and after throwing them away.
 - **Held sideways**: the photo is upright.
+- **Update from 1.2.2**: the released 1.2.2 in the emulator with an identity and an unsent message, then the release build of 1.2.3 over it. Both stayed, and two photos could be taken and sent.
 
 On Windows a full-screen page such as the photo preview had no back button. It has one now.
 
-Not verified: the unit tests and the release build of this version, a real camera on a phone or a computer, the flash, the camera during a video call, and slow mode, where only one photo can be taken at a time.
+Not verified: a real camera on a phone or a computer, the flash, the camera during a video call, and slow mode, where only one photo can be taken at a time.
 
 ## Not verified yet
 
