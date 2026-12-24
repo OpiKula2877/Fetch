@@ -1,5 +1,10 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.plateEdge
+import com.fetch.core.designsystem.plateAround
+import com.fetch.core.designsystem.plated
+import com.fetch.core.designsystem.plate
+import com.fetch.core.designsystem.Section
 import com.fetch.core.designsystem.ColourField
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -83,10 +88,12 @@ internal fun ruleItem(bot: String, rule: String) = "$bot/$rule"
 internal fun BotList(v: ServerView, s: ServerStateW, onOpen: (ServerPage, String?) -> Unit) {
     val now = remember(v) { System.currentTimeMillis() }
     if (v.bots.isEmpty()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text("Bots do small jobs by rules you set: say something at a given time, greet people, keep words out, hand out roles.", style = Fetch.type.body, color = Fetch.colors.textSecondary)
-            Spacer(Modifier.height(6.dp))
-            Text("They run on the host's device. No outside service sees anything.", style = Fetch.type.small, color = Fetch.colors.textMuted)
+        Section {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text("Bots do small jobs by rules you set: say something at a given time, greet people, keep words out, hand out roles.", style = Fetch.type.body, color = Fetch.colors.textSecondary)
+                Spacer(Modifier.height(6.dp))
+                Text("They run on the host's device. No outside service sees anything.", style = Fetch.type.small, color = Fetch.colors.textMuted)
+            }
         }
     }
     if (v.bots.isNotEmpty()) SectionLabel("at work", Modifier.padding(top = 8.dp))
@@ -96,8 +103,9 @@ internal fun BotList(v: ServerView, s: ServerStateW, onOpen: (ServerPage, String
         BotRow(v, b.bot, listOfNotNull(if (on == 1) "1 rule on" else "$on rules on", next?.let { "next $it" }).joinToString(" · ")) { onOpen(ServerPage.BOT, b.bot.id) }
     }
     if (v.bots.size < Bots.MAX_BOTS) {
-        SectionLabel(if (v.bots.isEmpty()) "start with" else "add another", Modifier.padding(top = 10.dp))
-        BotStart.entries.forEach { t -> ListRow(t.title, subtitle = t.about, icon = t.icon(), onClick = { onOpen(ServerPage.RULE, ruleItem("new", t.name)) }, trailing = { Chevron() }) }
+        Section(if (v.bots.isEmpty()) "start with" else "add another", Modifier.padding(top = 10.dp)) {
+            BotStart.entries.forEach { t -> ListRow(t.title, subtitle = t.about, icon = t.icon(), onClick = { onOpen(ServerPage.RULE, ruleItem("new", t.name)) }, trailing = { Chevron() }) }
+        }
     }
     Note("Everyone who may run bots can read and change every rule here.")
 }
@@ -112,7 +120,7 @@ private fun BotStart.icon(): ImageVector = when (this) {
 @Composable
 internal fun BotRow(v: ServerView, b: BotW, line: String, onClick: (() -> Unit)?) {
     val c = Fetch.colors
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.plate().fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(b.name, v.avatar(b.id), size = 36.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -136,32 +144,38 @@ internal fun BotPage(v: ServerView, s: ServerStateW, id: String?, vm: ServerView
     val now = remember(v) { System.currentTimeMillis() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) vm.setPicture("avatar:${bot.id}", it) }
     val changed = name.trim() != bot.name || color != bot.color
+    val framed = plated()
     Page(bot.name, v.name, onBack, bottom = if (!changed) null else ({
         FetchButton("Save", { vm.run(ServerOp.PutBot(bot.copy(name = name, color = color), item.rules), "Saved") }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
     })) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = "Pick a picture") { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                Avatar(name.ifBlank { "?" }, v.avatar(bot.id), size = 60.dp)
+        Section {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = "Pick a picture") { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    Avatar(name.ifBlank { "?" }, v.avatar(bot.id), size = 60.dp)
+                }
+                Spacer(Modifier.width(16.dp))
+                FetchTextField(name, { name = it.take(48) }, Modifier.weight(1f), label = "Name")
             }
-            Spacer(Modifier.width(16.dp))
-            FetchTextField(name, { name = it.take(48) }, Modifier.weight(1f), label = "Name")
+            Column(Modifier.padding(horizontal = 16.dp)) { ColourField("Colour", color, { color = it }, none = true) }
+            if (framed) Spacer(Modifier.height(10.dp))
         }
-        Column(Modifier.padding(horizontal = 16.dp)) { ColourField("Colour", color, { color = it }, none = true) }
-        SectionLabel("rules", Modifier.padding(top = 18.dp))
-        if (item.rules.isEmpty()) Note("No rules yet, so this bot does nothing.")
-        item.rules.forEachIndexed { i, r ->
-            if (i > 0) Hairline(inset = 16.dp)
-            RuleRow(
-                s, r, now,
-                onOpen = { onOpen(ServerPage.RULE, ruleItem(bot.id, r.id)) },
-                onToggle = { on -> vm.run(ServerOp.PutBot(bot, item.rules.map { if (it.id == r.id) it.copy(enabled = on) else it })) },
-                onTry = if (r.actions.any { it is BotAction.Say && it.room != null }) ({ vm.run(ServerOp.TryRule(bot.id, r.id), "Sent") }) else null,
-            )
+        Section("rules", Modifier.padding(top = 18.dp)) {
+            if (item.rules.isEmpty()) Note("No rules yet, so this bot does nothing.")
+            item.rules.forEachIndexed { i, r ->
+                if (i > 0) Hairline(inset = 16.dp)
+                RuleRow(
+                    s, r, now,
+                    onOpen = { onOpen(ServerPage.RULE, ruleItem(bot.id, r.id)) },
+                    onToggle = { on -> vm.run(ServerOp.PutBot(bot, item.rules.map { if (it.id == r.id) it.copy(enabled = on) else it })) },
+                    onTry = if (r.actions.any { it is BotAction.Say && it.room != null }) ({ vm.run(ServerOp.TryRule(bot.id, r.id), "Sent") }) else null,
+                )
+            }
+            if (item.rules.size < Bots.MAX_RULES) FetchButton("Add a rule", { onOpen(ServerPage.RULE, ruleItem(bot.id, "new")) }, Modifier.fillMaxWidth().padding(16.dp), secondary = true, icon = FetchIcons.Plus)
         }
-        if (item.rules.size < Bots.MAX_RULES) FetchButton("Add a rule", { onOpen(ServerPage.RULE, ruleItem(bot.id, "new")) }, Modifier.fillMaxWidth().padding(16.dp), secondary = true, icon = FetchIcons.Plus)
-        Hairline()
-        if (v.avatar(bot.id) != null) ListRow("Remove picture", icon = FetchIcons.Close, onClick = { vm.setPicture("avatar:${bot.id}", null) })
-        ListRow("Delete bot", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true })
+        Apart(0.dp) {
+            if (v.avatar(bot.id) != null) ListRow("Remove picture", icon = FetchIcons.Close, onClick = { vm.setPicture("avatar:${bot.id}", null) })
+            ListRow("Delete bot", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true })
+        }
         s.member(bot.by)?.let { Note("Made by ${if (it.id == v.me) "you" else it.name}.") }
     }
     if (deleting) ConfirmDialog("Delete ${bot.name}?", "Its rules stop right away. What it wrote stays.", "Delete", { vm.run(ServerOp.DeleteBot(bot.id)); onBack() }, { deleting = false }, destructive = true)
@@ -244,49 +258,53 @@ internal fun RuleEditor(v: ServerView, s: ServerStateW, item: String?, vm: Serve
 
     Page(if (start != null) start.title else if (saved == null) "New rule" else "Rule", bot?.bot?.name ?: v.name, onBack, bottom = {
         Column {
-            problem?.let { Text(it, style = Fetch.type.small, color = c.danger, modifier = Modifier.padding(bottom = 8.dp).testTag("rule_problem")) }
+            problem?.let { Text(it, style = Fetch.type.small, color = c.danger, modifier = Modifier.padding(bottom = 8.dp).plateAround(10.dp, 6.dp).testTag("rule_problem")) }
             FetchButton(if (start != null) "Create bot" else "Save rule", ::save, Modifier.fillMaxWidth(), enabled = (start == null || name.isNotBlank()) && rule != saved)
         }
     }) {
-        if (start != null) FetchTextField(name, { name = it.take(48) }, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), label = "Bot's name")
-        SectionLabel("when", Modifier.padding(top = 10.dp))
-        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            kinds(s).forEach { (label, isIt, make) ->
-                Pill(label, isIt(rule.on), {
-                    if (!isIt(rule.on)) {
-                        val t = make()
-                        val needsRoom = t.timed || t is Trigger.Joined
-                        words = ""
-                        set(rule.copy(on = t, actions = rule.actions.filter { Bots.fits(t, it) }.map { a ->
-                            if (a is BotAction.Say) a.copy(room = a.room ?: rooms.firstOrNull()?.id.takeIf { needsRoom }, reply = a.reply && !needsRoom) else a
-                        }))
-                    }
-                })
+        val framed = plated()
+        if (start != null) Section { FetchTextField(name, { name = it.take(48) }, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (framed) 16.dp else 0.dp), label = "Bot's name") }
+        Section("when", Modifier.padding(top = 10.dp)) {
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                kinds(s).forEach { (label, isIt, make) ->
+                    Pill(label, isIt(rule.on), {
+                        if (!isIt(rule.on)) {
+                            val t = make()
+                            val needsRoom = t.timed || t is Trigger.Joined
+                            words = ""
+                            set(rule.copy(on = t, actions = rule.actions.filter { Bots.fits(t, it) }.map { a ->
+                                if (a is BotAction.Say) a.copy(room = a.room ?: rooms.firstOrNull()?.id.takeIf { needsRoom }, reply = a.reply && !needsRoom) else a
+                            }))
+                        }
+                    })
+                }
             }
-        }
-        Spacer(Modifier.height(14.dp))
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            When(v, rule.on, words, { words = it; (rule.on as? Trigger.Keyword)?.let { t -> set(rule.copy(on = t.copy(words = BotWords.words(words)))) } }, vm) { set(rule.copy(on = it)) }
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                When(v, rule.on, words, { words = it; (rule.on as? Trigger.Keyword)?.let { t -> set(rule.copy(on = t.copy(words = BotWords.words(words)))) } }, vm) { set(rule.copy(on = it)) }
+            }
         }
         SectionLabel("then", Modifier.padding(top = 16.dp))
         rule.actions.forEachIndexed { i, a -> ActionCard(v, s, rule, a, onChange = { act(i, it) }, onRemove = { act(i, null) }) }
-        if (rule.actions.size < Bots.MAX_ACTIONS) {
-            val room = if (rule.on.timed || rule.on is Trigger.Joined) rooms.firstOrNull()?.id else null
-            val more = listOf(
-                "Write a message" to BotAction.Say(listOf(""), room), "Give a role" to BotAction.Role(""), "Take a role" to BotAction.Role("", take = true),
-                "Delete the message" to BotAction.Delete, "Pin the message" to BotAction.Pin,
-            ).filter { (_, a) -> Bots.fits(rule.on, a) && (a !is BotAction.Role || v.can(Perm.MANAGE_ROLES)) && !(a is BotAction.Delete || a is BotAction.Pin).and(a in rule.actions) }
-            FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                more.forEach { (label, a) -> Pill("+ $label", false, { set(rule.copy(actions = rule.actions + a)) }) }
+        Section {
+            if (rule.actions.size < Bots.MAX_ACTIONS) {
+                val room = if (rule.on.timed || rule.on is Trigger.Joined) rooms.firstOrNull()?.id else null
+                val more = listOf(
+                    "Write a message" to BotAction.Say(listOf(""), room), "Give a role" to BotAction.Role(""), "Take a role" to BotAction.Role("", take = true),
+                    "Delete the message" to BotAction.Delete, "Pin the message" to BotAction.Pin,
+                ).filter { (_, a) -> Bots.fits(rule.on, a) && (a !is BotAction.Role || v.can(Perm.MANAGE_ROLES)) && !(a is BotAction.Delete || a is BotAction.Pin).and(a in rule.actions) }
+                FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    more.forEach { (label, a) -> Pill("+ $label", false, { set(rule.copy(actions = rule.actions + a)) }) }
+                }
+            }
+            if (rule.on.timed) SwitchRow("Send it late", rule.late, { set(rule.copy(late = it)) }, subtitle = "If the host's device was off, send it up to a day later. Otherwise it's skipped after 15 minutes.", icon = FetchIcons.Clock)
+            else if (rule.actions.any { it is BotAction.Say }) Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text("Stay quiet afterwards", style = Fetch.type.label, color = c.textSecondary)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { QUIET.forEach { (n, l) -> Pill(l, rule.cooldown == n, { set(rule.copy(cooldown = n)) }) } }
             }
         }
-        if (rule.on.timed) SwitchRow("Send it late", rule.late, { set(rule.copy(late = it)) }, subtitle = "If the host's device was off, send it up to a day later. Otherwise it's skipped after 15 minutes.", icon = FetchIcons.Clock)
-        else if (rule.actions.any { it is BotAction.Say }) Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text("Stay quiet afterwards", style = Fetch.type.label, color = c.textSecondary)
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { QUIET.forEach { (n, l) -> Pill(l, rule.cooldown == n, { set(rule.copy(cooldown = n)) }) } }
-        }
-        if (saved != null) { Spacer(Modifier.height(8.dp)); Hairline(); ListRow("Delete rule", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true }) }
+        if (saved != null) Apart(8.dp) { ListRow("Delete rule", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true }) }
     }
     if (deleting && bot != null) ConfirmDialog("Delete this rule?", BotWords.trigger(s, rule.on) + ".", "Delete", { vm.run(ServerOp.PutBot(bot.bot, bot.rules.filter { it.id != rule.id })); onBack() }, { deleting = false }, destructive = true)
 }
@@ -406,7 +424,7 @@ private fun MessageSheet(vm: ServerViewModel, room: String, onPick: (String) -> 
 private fun ActionCard(v: ServerView, s: ServerStateW, r: BotRuleW, a: BotAction, onChange: (BotAction) -> Unit, onRemove: () -> Unit) {
     val c = Fetch.colors
     val here = r.on is Trigger.Keyword || r.on is Trigger.Reacted
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+    Panel(Modifier.padding(horizontal = plateEdge(), vertical = 5.dp)) {
         val title = when (a) {
             is BotAction.Say -> "Write a message"
             is BotAction.Role -> if (a.take) "Take a role" else "Give a role"

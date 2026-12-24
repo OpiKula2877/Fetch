@@ -1,5 +1,9 @@
 package com.fetch.feature.settings
 
+import com.fetch.core.designsystem.plateAround
+import com.fetch.core.designsystem.OnPlate
+import com.fetch.core.designsystem.plated
+import com.fetch.core.designsystem.plate
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
@@ -129,7 +133,7 @@ fun SettingsScreen(
             val draft = remember { mutableStateOf<Pair<Long, Long>?>(null) }
             if (page == SettingsPage.APPEARANCE) Sample(vm, draft)
             val apart = page == SettingsPage.APPEARANCE || page == SettingsPage.COMPUTERS || page == SettingsPage.ABOUT
-            Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState()).then(if (apart) Modifier else Modifier.tucked()).padding(horizontal = 16.dp).navigationBarsPadding()) {
+            Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState()).then(if (apart || plated()) Modifier else Modifier.tucked()).padding(horizontal = 16.dp).navigationBarsPadding()) {
                 if (apart) Spacer(Modifier.height(12.dp))
                 when (page) {
                     SettingsPage.ROOT -> Root(vm, onOpen)
@@ -153,14 +157,15 @@ fun SettingsScreen(
     }
 }
 
-/** Things that belong together, on the page itself: a thin line, a name, and what is in it. No boxes. */
+/** Things that belong together, on the page itself: a thin line, a name, and what is in it. No boxes, unless a scene is behind it. */
 @Composable
 internal fun Group(label: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.wide()) {
-        Hairline()
+    val framed = plated()
+    Column(Modifier.wide().plate().fillMaxWidth()) {
+        if (!framed) Hairline()
         if (label != null) Text(label.replaceFirstChar { it.uppercase() }, style = Fetch.type.label, color = Fetch.colors.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp).semantics { heading() })
         else Spacer(Modifier.height(4.dp))
-        content()
+        OnPlate(framed) { content() }
         Spacer(Modifier.height(10.dp))
     }
 }
@@ -179,7 +184,7 @@ internal fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange
 
 @Composable
 internal fun Note(text: String) {
-    Text(text, style = Fetch.type.small, color = Fetch.colors.textMuted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+    Text(text, style = Fetch.type.small, color = Fetch.colors.textMuted, modifier = if (plated()) Modifier.wide().plate().padding(horizontal = 14.dp, vertical = 8.dp) else Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
 }
 
 // ─────────────────────────── root ───────────────────────────
@@ -189,7 +194,7 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
     val me by vm.me.collectAsStateWithLifecycle()
     val relays by vm.relays.collectAsStateWithLifecycle()
     val c = Fetch.colors
-    Column(Modifier.wide()) {
+    Column(Modifier.wide().plate()) {
         Row(Modifier.fillMaxWidth().clickable { onOpen(SettingsPage.PROFILE) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ProfilePicture(me?.profile?.displayName ?: "?", me?.profile?.avatar, motion = me?.profile?.motion, look = me?.profile?.look ?: ProfileLook(), size = 52.dp)
             Spacer(Modifier.width(18.dp))
@@ -428,13 +433,14 @@ private fun Modifier.tucked() = layout { page, room ->
     layout(p.width, (p.height - line).coerceAtLeast(0)) { p.place(0, -line) }
 }
 
-/** The button of a call to play with. A newly picked way of unfolding shows itself. */
+/** The buttons of a call to play with. A newly picked way of unfolding shows itself. */
 @Composable
-private fun ControlsSample(side: CallSide, style: Unfold) {
+private fun ControlsSample(side: CallSide, style: Unfold, folds: Boolean) {
     var open by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(true) }
     var first by remember { mutableStateOf(true) }
-    LaunchedEffect(side, style) {
+    LaunchedEffect(side, style, folds) {
+        if (!folds) { open = false; return@LaunchedEffect }
         if (first) { first = false; delay(700); open = true; return@LaunchedEffect }
         open = false; delay(480); open = true
     }
@@ -443,7 +449,7 @@ private fun ControlsSample(side: CallSide, style: Unfold) {
         MenuItem(FetchIcons.Video, "Camera") {}, MenuItem(FetchIcons.ScreenShare, "Share") {}, MenuItem(FetchIcons.Volume, "Speaker") {},
         MenuItem(FetchIcons.Music, "Sounds") {}, MenuItem(FetchIcons.HangUp, "End", ends = true) { open = false },
     )
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp).testTag("controls_sample")) { BurstMenu(items, open, { open = it }, side, style, muted = muted) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp).testTag("controls_sample")) { BurstMenu(items, open, { open = it }, side, style, muted = muted, folds = folds) }
 }
 
 @Composable
@@ -456,12 +462,13 @@ private fun CallsPage(vm: SettingsViewModel) {
     var stun by rememberSaveable(s.stunServers) { mutableStateOf(s.stunServers.joinToString("\n")) }
     CallDevices()
     Group("controls") {
-        ControlsSample(s.callSide, s.callUnfold)
+        ControlsSample(s.callSide, s.callUnfold, s.callFold)
+        Toggle("Fold into one button", "Off shows every button from the start", s.callFold, { on -> vm.update { it.copy(callFold = on) } })
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Choices(Unfold.entries, s.callUnfold, { it.label }, { u -> vm.update { it.copy(callUnfold = u) } })
+            if (s.callFold) Choices(Unfold.entries, s.callUnfold, { it.label }, { u -> vm.update { it.copy(callUnfold = u) } })
             Choices(CallSide.entries, s.callSide, { it.label }, { p -> vm.update { it.copy(callSide = p) } })
         }
-        Toggle("Start unfolded", "Off leaves one button until you tap it", s.callOpen ?: Device.PC, { on -> vm.update { it.copy(callOpen = on) } })
+        if (s.callFold) Toggle("Start unfolded", "Off leaves one button until you tap it", s.callOpen ?: Device.PC, { on -> vm.update { it.copy(callOpen = on) } })
     }
     Group("video quality") {
         CallQuality.entries.forEach { q ->
@@ -620,8 +627,10 @@ private fun AboutPage(vm: SettingsViewModel) {
     val c = Fetch.colors
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(16.dp))
-        Text("FETCH", style = Fetch.type.wordmark.copy(fontSize = Fetch.type.title.fontSize), color = c.text)
-        Text("v${vm.version}", style = Fetch.type.meta, color = c.textMuted)
+        Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("FETCH", style = Fetch.type.wordmark.copy(fontSize = Fetch.type.title.fontSize), color = c.text)
+            Text("v${vm.version}", style = Fetch.type.meta, color = c.textMuted)
+        }
         Spacer(Modifier.height(20.dp))
     }
     val update by vm.update.collectAsStateWithLifecycle()

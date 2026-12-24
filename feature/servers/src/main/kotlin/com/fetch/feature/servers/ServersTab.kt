@@ -1,5 +1,7 @@
 package com.fetch.feature.servers
 
+import androidx.compose.foundation.layout.wrapContentHeight
+import com.fetch.core.designsystem.plate
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -78,7 +80,7 @@ fun ServersTab(
             SectionLabel("servers") { IconBtn(FetchIcons.Plus, "Add a server", { add = true }, size = 28.dp, iconSize = 16.dp) }
         }
         items(active, key = { it.id }) { s -> 
-            ServerRow(s, Modifier.animateItem().combinedClickable(onLongClickLabel = "More", onLongClick = { held = s }, onClick = { onOpen(s.id) }).rightClick { held = s }, onRemove = { leaving = s }.takeIf { !s.own && !s.hosting && !s.hostOnline })
+            ServerRow(s, Modifier.animateItem().plate().combinedClickable(onLongClickLabel = "More", onLongClick = { held = s }, onClick = { onOpen(s.id) }).rightClick { held = s }, onRemove = { leaving = s }.takeIf { !s.own && !s.hosting && !s.hostOnline })
         }
         if (other.isNotEmpty()) {
             item { SectionLabel("not inside") }
@@ -98,7 +100,7 @@ fun ServersTab(
 @Composable
 private fun Welcome(onCreate: () -> Unit, onJoin: () -> Unit) {
     val c = Fetch.colors
-    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize().padding(12.dp).wrapContentHeight().plate(gap = false).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         KeyPattern("fetch-servers-live-on-phones-not-in-clouds", Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)))
         Spacer(Modifier.height(18.dp))
         Text("A server of your own", style = Fetch.type.title, color = c.text)
@@ -143,7 +145,7 @@ private fun ServerRow(s: ServerSummary, modifier: Modifier, onRemove: (() -> Uni
 @Composable
 private fun WaitingRow(s: ServerSummary, onForget: () -> Unit, onRetry: () -> Unit) {
     val c = Fetch.colors
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.plate().fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(s.name, null, size = 44.dp, square = true)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

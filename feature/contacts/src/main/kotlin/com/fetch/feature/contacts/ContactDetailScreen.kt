@@ -1,5 +1,6 @@
 package com.fetch.feature.contacts
 
+import com.fetch.core.designsystem.plateAround
 import com.fetch.core.designsystem.spills
 import com.fetch.core.designsystem.SpillHost
 import com.fetch.core.designsystem.scenery
@@ -82,6 +83,7 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
                 ContactState.INCOMING_REQUEST -> FetchButton("Accept request", vm::accept, Modifier.fillMaxWidth())
                 ContactState.OUTGOING_REQUEST -> Text(
                     "Request sent ${Time.short(p.addedAt)}. It arrives when they come online.",
+                    modifier = Modifier.plateAround(),
                     style = Fetch.type.small,
                     color = c.textSecondary,
                 )
@@ -108,7 +110,7 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
             if (p.state != ContactState.BLOCKED) {
                 Panel { ListRow("Block ${p.displayName}", icon = FetchIcons.Close, destructive = true, onClick = { confirmBlock = true }) }
             } else {
-                Text("Blocked. Their messages are dropped unread.", style = Fetch.type.small, color = c.textMuted)
+                Text("Blocked. Their messages are dropped unread.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.plateAround())
             }
             Spacer(Modifier.height(32.dp))
             }

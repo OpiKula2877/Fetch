@@ -502,13 +502,15 @@ fun ProfileHeader(
             }
             Spacer(Modifier.height(14.dp))
             val (first, second) = nameColors ?: (a to b)
-            NameText(name, Fetch.type.display, first = first, second = second)
-            if (line != null) { Spacer(Modifier.height(3.dp)); Text(line, style = Fetch.type.meta, color = c.textMuted) }
-            if (about.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(about, style = Fetch.type.small, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
+                NameText(name, Fetch.type.display, first = first, second = second)
+                if (line != null) { Spacer(Modifier.height(3.dp)); Text(line, style = Fetch.type.meta, color = c.textMuted) }
+                if (about.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(about, style = Fetch.type.small, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                below()
             }
-            below()
         }
     } }
 }

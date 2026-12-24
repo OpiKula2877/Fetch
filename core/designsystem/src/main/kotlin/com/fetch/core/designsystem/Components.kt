@@ -275,9 +275,13 @@ fun Hairline(modifier: Modifier = Modifier, inset: Dp = 0.dp) {
 /** `// section` label in mono, the one deliberate terminal nod in lists. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: (@Composable RowScope.() -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("// $text", style = Fetch.type.meta, color = Fetch.colors.textMuted, modifier = Modifier.weight(1f))
-        trailing?.invoke(this)
+    val framed = plated()
+    // Framed, the words begin where the frames of the rows below do.
+    Row(modifier.fillMaxWidth().padding(start = if (framed) 6.dp else 16.dp, end = if (framed) 6.dp else 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Text("// $text", style = Fetch.type.meta, color = Fetch.colors.textMuted, modifier = Modifier.plate(CircleShape, gap = false).then(if (framed) Modifier.padding(horizontal = 10.dp, vertical = 3.dp) else Modifier))
+        }
+        if (trailing != null) Row(Modifier.plate(CircleShape, gap = false), verticalAlignment = Alignment.CenterVertically) { trailing() }
     }
 }
 
@@ -376,7 +380,7 @@ fun ListRow(
 
 @Composable
 fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
-    Column(modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.padding(12.dp).plate(gap = false).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, style = Fetch.type.title, color = Fetch.colors.text)
         Spacer(Modifier.height(6.dp))
         Text(body, style = Fetch.type.small, color = Fetch.colors.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)

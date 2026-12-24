@@ -50,6 +50,8 @@ class SceneState internal constructor() {
     internal var preset by mutableStateOf(Preset.NONE)
     internal var strength by mutableFloatStateOf(1f)
     internal var tinted by mutableStateOf(false)
+    /** How much a [plate] hides, from 0 to 1. */
+    internal var plate by mutableFloatStateOf(0.85f)
     internal var size by mutableStateOf(Size.Zero)
     internal var origin by mutableStateOf(Offset.Zero)
     /** Seconds as the scene counts them, and as a watch does. */
@@ -73,13 +75,16 @@ val LocalScene = staticCompositionLocalOf<SceneState?> { null }
  * the scene then stands still but stays drawn.
  */
 @Composable
-fun SceneHost(key: String, strength: Int, speed: Int, tinted: Boolean, running: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val s = remember { SceneState() }
-    SideEffect {
+fun SceneHost(key: String, strength: Int, speed: Int, tinted: Boolean, plate: Int, running: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    fun set(s: SceneState) {
         s.preset = Preset.entries.firstOrNull { it.key == key && it.alive } ?: Preset.NONE
         s.strength = strength / 100f
         s.tinted = tinted
+        s.plate = plate / 100f
     }
+    // Known from the first moment: the frames around text depend on it, and they take up room.
+    val s = remember { SceneState().also(::set) }
+    SideEffect { set(s) }
     val moving = running && speed > 0 && s.shown > 0
     LaunchedEffect(moving, speed) {
         if (!moving) { s.touches = emptyList(); return@LaunchedEffect }

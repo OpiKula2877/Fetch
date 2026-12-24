@@ -107,7 +107,7 @@ class HomeActivity : FragmentActivity() {
             val s = settings ?: return@setContent
             FetchTheme(Color(s.accent), s.accent2.tintOrNull(), s.tone, s.textScale / 100f, s.motion && animated) {
                 val covered = (locked && me != null) || !introDone
-                SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, running = animated && !covered && !saving, Modifier.fillMaxSize().background(Color.Black)) {
+                SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, s.plate, running = animated && !covered && !saving, Modifier.fillMaxSize().background(Color.Black)) {
                     // Behind the lock nothing may be read out: TalkBack and other accessibility services
                     // would otherwise see the chats under the lock screen.
                     Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {

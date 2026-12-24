@@ -52,7 +52,7 @@ object ArtSheet {
     }
 
     @Composable
-    private fun Scene(p: Preset, w: Int, h: Int) = SceneHost(p.key, 100, 100, false, running = false, Modifier.size(w.dp, h.dp)) {
+    private fun Scene(p: Preset, w: Int, h: Int) = SceneHost(p.key, 100, 100, false, 85, running = false, Modifier.size(w.dp, h.dp)) {
         Box(Modifier.fillMaxSize().scenery()) {
             Column(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp)) {
                 Text("FETCH", style = Fetch.type.wordmark, color = Fetch.colors.text)
@@ -63,7 +63,7 @@ object ArtSheet {
 
     /** A profile's top as a page shows it, on top of the app's background. */
     @Composable
-    private fun Head(name: String, look: ProfileLook) = SceneHost("space", 100, 100, false, running = false, Modifier.size(400.dp, 440.dp)) {
+    private fun Head(name: String, look: ProfileLook) = SceneHost("space", 100, 100, false, 85, running = false, Modifier.size(400.dp, 440.dp)) {
         SpillHost(Modifier.padding(horizontal = 20.dp).fillMaxSize().scenery(quiet = true)) {
             Column { FetchTopBar(name, onBack = {}); Column(Modifier.spills().fillMaxSize().verticalScroll(rememberScrollState())) { ProfileHeader("ada$name", name, null, look = look, line = "last seen just now", about = "kafe, kód a noční tramvaje") } }
         }

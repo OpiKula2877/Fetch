@@ -1,5 +1,7 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.framedPage
+import com.fetch.core.designsystem.plateAround
 import com.fetch.core.designsystem.scenery
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -69,7 +71,7 @@ fun CreateServerScreen(onBack: () -> Unit, onCreated: (String) -> Unit, vm: Crea
     LaunchedEffect(s.created) { s.created?.let(onCreated) }
     Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("Create a server", onBack = onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).framedPage(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(28.dp))
             Box(
                 Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "Pick a picture") {
@@ -126,6 +128,7 @@ fun JoinServerScreen(onBack: () -> Unit, onDone: () -> Unit, onOpen: (serverId: 
             else -> Triple("you knocked", "Waiting to be let in", "The host sees your name and decides. You'll get a notification, even if you close Fetch.")
         }
         Column(Modifier.fillMaxSize().scenery(quiet = true).padding(24.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("// $tag", style = Fetch.type.meta, color = c.textMuted)
             Spacer(Modifier.height(10.dp))
             Text(title, style = Fetch.type.display, color = c.text, textAlign = TextAlign.Center)
@@ -143,12 +146,13 @@ fun JoinServerScreen(onBack: () -> Unit, onDone: () -> Unit, onOpen: (serverId: 
                 }
                 else -> FetchButton("Done", onDone)
             }
+            }
         }
         return
     }
     Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("Join a server", onBack = onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).framedPage()) {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Enter code", !scanning, { scanning = false })

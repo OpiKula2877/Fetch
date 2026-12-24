@@ -80,7 +80,7 @@ fun TitleBar(grip: Grip, moves: WindowMoves, left: Boolean?, onLeft: () -> Unit,
     }
     with(grip) {
         Column(Modifier.fillMaxWidth().scenery().onGloballyPositioned { bar = it.boundsInWindow() }) {
-            Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(36.dp).background(c.veil), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(20.dp))
                 Text("FETCH", style = Fetch.type.wordmark, color = c.text, modifier = Modifier.rgbSplit(glitch))
                 Spacer(Modifier.width(10.dp))

@@ -251,6 +251,20 @@ On Windows a full-screen page such as the photo preview had no back button. It h
 
 Not verified: a real camera on a phone or a computer, the flash, the camera during a video call, and slow mode, where only one photo can be taken at a time.
 
+## Version 1.2.4, frames over the background and the buttons of a call (2026-12-24)
+
+All 196 unit tests, all Windows tests and the 13 screen tests in the emulator passed. Ten of the Windows ones are new.
+
+- **Frames**: over a moving background, chats, contacts, calls, servers, rooms and settings lie in frames that darken what is behind them. The tests look at the colour next to the words, on Windows, over the busiest background. The same pages were looked at in the emulator, also with letters at 130 %.
+- **Without a background** nothing is framed, and lists and settings stay where they were. The pages in the emulator look like those of 1.2.3. Two small things did change: the label of the "Size" slider got more room, and so did the shortcuts on the empty page on Windows.
+- **Buttons of a call**: all of them stand in a row unless "Fold into one button" is on. The row fits a phone 320 dp wide. An installation that is updated starts with the row too.
+- **Scrolling**: a list of 40 chats over the leaves, 20 drags, three times for each version, both built without debugging, before the last small corrections. The middle result is 1.7 % late frames, 1.1 % in 1.2.3. The app starts in 521 ms, 516 ms in 1.2.3.
+- **Update from 1.2.3**: the released 1.2.3 in the emulator with an identity and an unsent message, then the release build of 1.2.4 over it. Both stayed.
+
+The emulator said "Fetch isn't responding" once, a minute after it had started, with a debug build and everything drawn by the processor. It didn't come back in the starts after that.
+
+Not verified: a real phone, and a call between two real phones with the new row.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

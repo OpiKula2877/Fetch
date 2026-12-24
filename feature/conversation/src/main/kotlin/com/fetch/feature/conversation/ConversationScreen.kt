@@ -1,5 +1,7 @@
 package com.fetch.feature.conversation
 
+import androidx.compose.foundation.layout.wrapContentSize
+import com.fetch.core.designsystem.OnPlate
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.QUICK_REACTIONS
 import com.fetch.core.designsystem.tintOrNull
@@ -8,7 +10,6 @@ import com.fetch.core.designsystem.ChatBackground
 import com.fetch.core.designsystem.AccentScope
 import com.fetch.core.data.ChatDress
 import com.fetch.core.protocol.ChatLook
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -379,7 +380,7 @@ private fun Conversation(
                                         cb = callbacks,
                                     )
                                     if (m.id == vm.threadRootId) {
-                                        SectionLabel(when (list.size) { 1 -> "no replies yet"; 2 -> "1 reply"; else -> "${list.size - 1} replies" }, Modifier.padding(top = 8.dp).grounded())
+                                        OnPlate { SectionLabel(when (list.size) { 1 -> "no replies yet"; 2 -> "1 reply"; else -> "${list.size - 1} replies" }, Modifier.padding(top = 8.dp).grounded()) }
                                     }
                                 }
                             }
@@ -579,7 +580,7 @@ private fun Conversation(
 @Composable
 private fun EmptyConversation(title: String, thread: Boolean, server: String?, topic: String?) {
     val c = Fetch.colors
-    Column(Modifier.fillMaxSize().padding(32.dp).wrapContentHeight().grounded(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().padding(32.dp).wrapContentSize().grounded(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (thread) "// no replies yet" else if (server != null) "// quiet in here" else "// sealed channel open", style = Fetch.type.meta, color = c.textMuted)
         Spacer(Modifier.height(6.dp))
         Text(

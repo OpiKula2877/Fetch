@@ -1,5 +1,6 @@
 package com.fetch.core.designsystem
 
+import androidx.compose.ui.unit.Dp
 import kotlin.math.abs
 import kotlin.math.hypot
 import androidx.compose.runtime.snapshotFlow
@@ -243,13 +244,13 @@ private fun argb(hue: Float, saturation: Float): Long = Color.hsv(hue.coerceIn(0
 
 /** A slim slider on a coloured track. [value] runs from 0 to 1. */
 @Composable
-fun Slide(label: String, value: Float, track: Brush, knob: Color, onChange: (Float) -> Unit) {
+fun Slide(label: String, value: Float, track: Brush, knob: Color, labelWidth: Dp = 64.dp, onChange: (Float) -> Unit) {
     val c = Fetch.colors
     val change by rememberUpdatedState(onChange)
     // Under the finger the knob doesn't wait for what it changes.
     var live by remember { mutableStateOf<Float?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.width(64.dp))
+        Text(label, style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.width(labelWidth))
         Canvas(
             Modifier.weight(1f).height(28.dp)
                 .semantics {

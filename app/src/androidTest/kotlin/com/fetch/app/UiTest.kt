@@ -1,5 +1,10 @@
 package com.fetch.app
 
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
@@ -200,6 +205,22 @@ class UiTest {
             assertEquals("$u $p", names, pressed.toList())
             rule.onNodeWithContentDescription("Call controls").performClick(); rule.mainClock.advanceTimeBy(700)
         } }
+    }
+
+    /** Unless somebody wants the one button, all of them stand in a row. It has to fit the narrowest phone. */
+    @Test fun theCallButtonsStandInARow() {
+        var side by mutableStateOf(CallSide.MIDDLE)
+        val names = listOf("Mute", "Camera", "Share", "Speaker", "Sounds", "End"); val pressed = mutableListOf<String>()
+        rule.setContent { FetchTheme { Box(Modifier.width(320.dp).padding(horizontal = 12.dp).testTag("row")) { BurstMenu(names.map { n -> MenuItem(FetchIcons.Mic, n, ends = n == "End") { pressed += n } }, false, { }, side, Unfold.GLITCH, muted = true, folds = false) } } }
+        CallSide.entries.forEach { p ->
+            side = p; pressed.clear(); rule.waitForIdle()
+            rule.onNodeWithContentDescription("Call controls").assertDoesNotExist()
+            val row = rule.onNodeWithTag("row").getUnclippedBoundsInRoot()
+            val places = names.map { rule.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+            assertTrue("$p: $places", places.all { it.left >= row.left - 1.dp && it.right <= row.right + 1.dp } && places.zipWithNext().all { (a, b) -> a.right <= b.left })
+            names.forEach { rule.onNodeWithContentDescription(it).performClick() }
+            assertEquals("$p", names, pressed.toList())
+        }
     }
 
     @Test fun everyBackgroundDraws() {

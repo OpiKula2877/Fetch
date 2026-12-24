@@ -1,5 +1,6 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.Section
 import android.media.AudioTrack
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,12 +51,14 @@ internal fun SharedSounds(v: ServerView, vm: ServerViewModel) {
         scope.launch { val pcm = vm.samples(data) ?: return@launch; Sfx.stop(track); track = Sfx.play(context, pcm.samples, pcm.rate, always = true) }
     }
     val may = v.can(Perm.MANAGE_SOUNDS)
-    Column(Modifier.padding(16.dp)) {
-        if (v.sounds.isEmpty()) Text(if (may) "No shared sounds yet. Add some of yours." else "No shared sounds yet.", style = Fetch.type.small, color = c.textMuted)
-        SoundPads(v.sounds.keys.sorted().map(::sharedSound), { s -> open = s.id; v.sounds[s.id]?.let(::hear) })
-        if (may) {
-            Spacer(Modifier.height(14.dp))
-            FetchButton("Add one of yours", { adding = true }, Modifier.fillMaxWidth(), secondary = true, icon = FetchIcons.Plus)
+    Section {
+        Column(Modifier.padding(16.dp)) {
+            if (v.sounds.isEmpty()) Text(if (may) "No shared sounds yet. Add some of yours." else "No shared sounds yet.", style = Fetch.type.small, color = c.textMuted)
+            SoundPads(v.sounds.keys.sorted().map(::sharedSound), { s -> open = s.id; v.sounds[s.id]?.let(::hear) })
+            if (may) {
+                Spacer(Modifier.height(14.dp))
+                FetchButton("Add one of yours", { adding = true }, Modifier.fillMaxWidth(), secondary = true, icon = FetchIcons.Plus)
+            }
         }
     }
     Note("Everybody finds these on the soundboard in this server's voice rooms.")

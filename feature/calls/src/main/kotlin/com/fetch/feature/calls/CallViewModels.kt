@@ -60,8 +60,8 @@ fun Context.may(permission: String) = ContextCompat.checkSelfPermission(this, pe
 class CallViewModel @Inject constructor(val calls: CallManager, identity: IdentityRepository, private val library: LibraryRepository, servers: ServerRepository, settings: SettingsStore) : ViewModel() {
     val look: StateFlow<AppSettings?> = settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val wanted = MutableStateFlow<Boolean?>(null)
-    /** Whether the controls are unfolded. A new call starts the way the settings say. */
-    val open: StateFlow<Boolean> = combine(wanted, look) { w, s -> w ?: s?.callOpen ?: Device.PC }.stateIn(viewModelScope, SharingStarted.Eagerly, Device.PC)
+    /** Whether the controls are unfolded. They always are, unless the settings want them in one button. Then a new call starts the way those say. */
+    val open: StateFlow<Boolean> = combine(wanted, look) { w, s -> if (s?.callFold != true) true else w ?: s.callOpen ?: Device.PC }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     fun setOpen(on: Boolean) { wanted.value = on }
 
     val clips: StateFlow<List<ClipEntity>> = library.clips.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

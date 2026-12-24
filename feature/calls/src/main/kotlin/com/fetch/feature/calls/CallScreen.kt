@@ -235,7 +235,7 @@ private fun InCall(s: CallState, vm: CallViewModel, small: Boolean, onMinimize: 
                 Top(s, named = !single || picture, bright = single && picture, onMinimize, onDetails = { details = true }, onFlip = vm::flip.takeIf { s.me.camera && !Device.PC })
             }
             AnimatedVisibility(s.phase != CallPhase.ENDED, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(160)), exit = fadeOut(tween(220))) {
-                Controls(s, vm, open, side, look?.callUnfold ?: Unfold.GLITCH, quiet = picture && !chrome && s.phase == CallPhase.ACTIVE, onShareScreen)
+                Controls(s, vm, open, side, look?.callUnfold ?: Unfold.GLITCH, folds = look?.callFold ?: false, quiet = picture && !chrome && s.phase == CallPhase.ACTIVE, onShareScreen)
             }
         }
     }
@@ -448,7 +448,7 @@ private fun Small(s: CallState, t: Tile, egl: EglBase.Context) {
 // ─────────────────────────── controls ───────────────────────────
 
 @Composable
-private fun Controls(s: CallState, vm: CallViewModel, open: Boolean, side: CallSide, style: Unfold, quiet: Boolean, onShareScreen: () -> Unit) {
+private fun Controls(s: CallState, vm: CallViewModel, open: Boolean, side: CallSide, style: Unfold, folds: Boolean, quiet: Boolean, onShareScreen: () -> Unit) {
     val c = Fetch.colors
     val context = LocalContext.current
     val routes by vm.routes.collectAsStateWithLifecycle()
@@ -489,7 +489,7 @@ private fun Controls(s: CallState, vm: CallViewModel, open: Boolean, side: CallS
             add(MenuItem(FetchIcons.Music, "Sounds", enabled = s.maySpeak && s.live) { board = true })
             add(MenuItem(FetchIcons.HangUp, if (s.kind == CallKind.DIRECT) "End" else "Leave", ends = true) { vm.hangUp() })
         }
-        BurstMenu(items, open, vm::setOpen, side, style, Modifier.widthIn(max = 720.dp).testTag("call_controls"), quiet = quiet, muted = !s.me.mic, sharing = s.me.screen)
+        BurstMenu(items, open, vm::setOpen, side, style, Modifier.widthIn(max = 720.dp).testTag("call_controls"), quiet = quiet, muted = !s.me.mic, sharing = s.me.screen, folds = folds)
     }
     if (board) BoardSheet(s, vm) { board = false }
     if (choosing) FetchSheet(onDismiss = { choosing = false }) {

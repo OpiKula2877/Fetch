@@ -38,6 +38,6 @@ fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Uni
         },
         contentWindowInsets = { WindowInsets(0) },
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp), content = content)
+        OnPlate { Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp), content = content) }
     }
 }

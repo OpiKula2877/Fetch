@@ -1,5 +1,10 @@
 package com.fetch.feature.settings
 
+import com.fetch.core.designsystem.OnPlate
+import com.fetch.core.designsystem.plate
+import com.fetch.core.designsystem.plateAround
+import com.fetch.core.designsystem.plated
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -132,7 +137,7 @@ private fun Adding(vm: ComputersViewModel, linking: Linking, onDone: () -> Unit)
     var code by rememberSaveable { mutableStateOf("") }
     var pin by remember { mutableStateOf(false) }
     when (linking) {
-        Linking.Idle, is Linking.Failed -> Column {
+        Linking.Idle, is Linking.Failed -> Framed {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Scan", !typing, { typing = false })
                 Pill("Type it", typing, { typing = true })
@@ -149,7 +154,7 @@ private fun Adding(vm: ComputersViewModel, linking: Linking, onDone: () -> Unit)
             if (typing) { Spacer(Modifier.height(12.dp)); FetchButton("Look for it", { vm.look(code) }, Modifier.fillMaxWidth(), enabled = code.isNotBlank()) }
         }
         Linking.Looking -> Waiting("Looking for the computer", "This takes a few seconds.", onDone)
-        is Linking.Found -> Column {
+        is Linking.Found -> Framed {
             Text("Link ${linking.name}?", style = Fetch.type.display, color = c.text)
             Spacer(Modifier.height(10.dp))
             Text("It gets a copy of all your chats, contacts and servers, and can write, call and change things as you.", style = Fetch.type.body, color = c.textSecondary)
@@ -172,12 +177,19 @@ private fun Adding(vm: ComputersViewModel, linking: Linking, onDone: () -> Unit)
 @Composable
 private fun Waiting(title: String, text: String, onCancel: (() -> Unit)?) {
     val c = Fetch.colors
-    Column(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) { Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, style = Fetch.type.title, color = c.text)
         Spacer(Modifier.height(6.dp))
         Text(text, style = Fetch.type.small, color = c.textSecondary)
         if (onCancel != null) { Spacer(Modifier.height(20.dp)); FetchButton("Cancel", onCancel, secondary = true) }
-    }
+    } }
+}
+
+/** One step of linking. Over a scene it lies in a frame, and the words stay where they are. */
+@Composable
+private fun Framed(content: @Composable ColumnScope.() -> Unit) {
+    val framed = plated()
+    Column(if (framed) Modifier.wide().plate().fillMaxWidth().padding(horizontal = 10.dp, vertical = 14.dp) else Modifier) { OnPlate(framed) { content() } }
 }
 
 @Composable

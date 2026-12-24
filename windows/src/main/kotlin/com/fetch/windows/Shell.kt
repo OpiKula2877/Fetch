@@ -181,7 +181,7 @@ fun Shell(desk: Desk, keys: Keys, grip: Grip, moves: WindowMoves, goals: Mutable
             with(Mouse) {
                 var saving by remember { mutableStateOf(false) }
                 LaunchedEffect(seen) { while (seen) { saving = Win.savesPower(); delay(30_000) } }
-                SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, running = animated && seen && !saving, Modifier.fillMaxSize()) { BoxWithConstraints(Modifier.fillMaxSize().background(Fetch.colors.bg).watched().backButton { keys.back.back() || keys.up() }) {
+                SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, s.plate, running = animated && seen && !saving, Modifier.fillMaxSize()) { BoxWithConstraints(Modifier.fillMaxSize().background(Fetch.colors.bg).watched().backButton { keys.back.back() || keys.up() }) {
                     val single = maxWidth < 640.dp
                     val showsRight = !single && maxWidth >= 860.dp
                     val hidden = (locked && me != null) || welcome
@@ -443,7 +443,7 @@ private fun PhoneLine(account: Account) {
         else -> null
     }
     AnimatedVisibility(text != null) {
-        Column {
+        Column(Modifier.fillMaxWidth().background(c.veil)) {
             Hairline()
             Text(text.orEmpty(), style = Fetch.type.meta, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
         }

@@ -156,15 +156,23 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier, muted: Boolean = false
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = Fetch.colors
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(c.raised)
-            .border(0.5.dp, c.hairline, RoundedCornerShape(14.dp)),
-        verticalArrangement = Arrangement.Top,
-        content = content,
-    )
+    val framed = plated()
+    Column(modifier.then(if (framed) Modifier.plate(gap = false) else Modifier.clip(PlateShape).background(c.raised).border(0.5.dp, c.hairline, PlateShape)).fillMaxWidth()) {
+        OnPlate(framed) { content() }
+    }
+}
+
+/** Rows that belong together under one label. Over a scene they share a frame, and the label is in it. */
+@Composable
+fun Section(label: String? = null, modifier: Modifier = Modifier, trailing: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val framed = plated()
+    Column(modifier.plate().fillMaxWidth()) {
+        OnPlate(framed) {
+            if (label != null) SectionLabel(label, trailing = trailing)
+            content()
+            if (framed && label != null) Spacer(Modifier.height(6.dp))
+        }
+    }
 }
 
 fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =

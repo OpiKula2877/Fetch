@@ -1,5 +1,8 @@
 package com.fetch.feature.contacts
 
+import com.fetch.core.designsystem.plateEdge
+import com.fetch.core.designsystem.plateAround
+import com.fetch.core.designsystem.plate
 import com.fetch.core.designsystem.scenery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,7 +106,7 @@ fun PickContactsScreen(
             }
         }
         if (!mode.single) {
-            state.error?.let { Text(it, style = Fetch.type.small, color = c.danger, modifier = Modifier.padding(horizontal = 16.dp)) }
+            state.error?.let { Text(it, style = Fetch.type.small, color = c.danger, modifier = Modifier.padding(horizontal = 16.dp).plateAround(10.dp, 6.dp)) }
             FetchButton(
                 if (mode == PickMode.GROUP) "Create group" else "Add",
                 if (mode == PickMode.GROUP) vm::createGroup else vm::addToGroup,
@@ -148,7 +151,7 @@ fun GroupInfoScreen(
         FetchTopBar("Group info", onBack = onBack)
         LazyColumn(Modifier.weight(1f)) {
             item {
-                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).plate(gap = false).padding(horizontal = 18.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Avatar(d.conversation.title, d.conversation.avatar, size = 84.dp, square = true)
                     Spacer(Modifier.height(12.dp))
                     Text(d.conversation.title, style = Fetch.type.display, color = c.text)
@@ -157,7 +160,7 @@ fun GroupInfoScreen(
             }
             if (admin && !d.left) {
                 item {
-                    Panel(Modifier.padding(horizontal = 16.dp)) {
+                    Panel(Modifier.padding(horizontal = plateEdge())) {
                         ListRow("Add people", icon = FetchIcons.UserPlus, onClick = { onAddPeople(vm.groupId) })
                         ListRow("Rename group", icon = FetchIcons.Edit, onClick = { renaming = true })
                     }
@@ -172,15 +175,16 @@ fun GroupInfoScreen(
                 }
                 ListRow(
                     title = m.displayName,
+                    modifier = Modifier.plate(),
                     subtitle = listOfNotNull(role, m.introducedBy?.let { "added by $it" }, if (m.verified) "verified" else null).joinToString(" · ").ifEmpty { null },
                     onClick = if (m.id == vm.myId) null else ({ if (admin) memberMenu = m.id else onOpenContact(m.id) }),
                 )
             }
             item {
                 if (!d.left) {
-                    Panel(Modifier.padding(16.dp)) { ListRow("Leave group", icon = FetchIcons.Leave, destructive = true, onClick = { leaving = true }) }
+                    Panel(Modifier.padding(horizontal = plateEdge(), vertical = 16.dp)) { ListRow("Leave group", icon = FetchIcons.Leave, destructive = true, onClick = { leaving = true }) }
                 } else {
-                    Text("You left this group.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(16.dp))
+                    Text("You left this group.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(6.dp).plate(gap = false).padding(10.dp))
                 }
             }
         }

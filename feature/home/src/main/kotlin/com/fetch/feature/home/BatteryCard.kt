@@ -1,5 +1,6 @@
 package com.fetch.feature.home
 
+import com.fetch.core.designsystem.plateEdge
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -26,7 +27,7 @@ import com.fetch.core.designsystem.Panel
 internal fun BatteryCard(onDismiss: () -> Unit) {
     val c = Fetch.colors
     val context = LocalContext.current
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Panel(Modifier.padding(horizontal = plateEdge(), vertical = 8.dp)) {
         Column(Modifier.padding(14.dp)) {
             Text("Stay reachable", style = Fetch.type.bodyStrong, color = c.text)
             Spacer(Modifier.height(4.dp))

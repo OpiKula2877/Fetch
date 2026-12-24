@@ -1,5 +1,7 @@
 package com.fetch.feature.home
 
+import com.fetch.core.designsystem.plate
+import com.fetch.core.designsystem.plateEdge
 import com.fetch.core.designsystem.scenery
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -173,7 +175,7 @@ fun HomeScreen(
                             query = query,
                             found = found,
                             onOpenFound = onOpenFound,
-                            update = { UpdateCard(update, vm::install, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), vm::later, vm::askAgain) },
+                            update = { UpdateCard(update, vm::install, Modifier.padding(horizontal = plateEdge(), vertical = 8.dp), vm::later, vm::askAgain) },
                             batteryHint = batteryHint,
                             onDismissBattery = vm::dismissBatteryHint,
                             onOpen = onOpenConversation,
@@ -244,7 +246,7 @@ private fun TopBar(
             glitch = 0f
         }
     }
-    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(c.veil).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (searching) {
                 FetchTextField(
@@ -287,7 +289,7 @@ private fun Rail(servers: List<ServerSummary>, onOpenServer: (String) -> Unit, o
     val c = Fetch.colors
     var held by remember { mutableStateOf<ServerSummary?>(null) }
     held?.let { s -> ServerSheet(s.name, s.own, { onOpenServer(s.id) }, { onRemoveServer(s.id) }) { held = null } }
-    Column {
+    Column(Modifier.background(c.veil)) {
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -415,7 +417,7 @@ private fun MessagesTab(
                 tag = if (conv.type == ConversationType.DIRECT && conv.title.trim().lowercase() in clashing) {
                     conv.id.removePrefix("dm:").let { it.take(4) + "·" + it.drop(4).take(4) }
                 } else null,
-                modifier = Modifier.animateItem().then(if (conv.id == open) Modifier.background(c.surfaceHigh) else Modifier).combinedClickable(onClick = { onOpen(conv.id) }, onLongClick = { actions = conv }).rightClick { actions = conv },
+                modifier = Modifier.animateItem().plate().then(if (conv.id == open) Modifier.background(c.surfaceHigh) else Modifier).combinedClickable(onClick = { onOpen(conv.id) }, onLongClick = { actions = conv }).rightClick { actions = conv },
             )
         }
         if (query.isNotBlank() && found.isNotEmpty()) {
@@ -447,7 +449,7 @@ private fun MessagesTab(
 private fun ConversationRow(conv: Conversation, modifier: Modifier = Modifier, tag: String? = null) {
     val c = Fetch.colors
     val unread = conv.unread > 0
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.testTag("chat_row").fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         if (conv.type == ConversationType.SELF) Box(Modifier.size(44.dp).clip(CircleShape).background(c.surfaceHighest), contentAlignment = Alignment.Center) { Icon(FetchIcons.Bookmark, null, tint = c.text, modifier = Modifier.size(19.dp)) }
         else Avatar(conv.title, conv.avatar, size = 44.dp, square = conv.type == ConversationType.GROUP, presence = conv.presence)
         Spacer(Modifier.width(12.dp))

@@ -69,7 +69,7 @@ fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Uni
                             // A press on the menu's own empty space is not a press beside it.
                             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { if (it.pressed != it.previousPressed) it.consume() } } }
                             .width(360.dp).padding(vertical = 10.dp),
-                    ) { CompositionLocalProvider(LocalContentColor provides c.text) { content() } }
+                    ) { CompositionLocalProvider(LocalContentColor provides c.text) { OnPlate { content() } } }
                 }
             }
         }

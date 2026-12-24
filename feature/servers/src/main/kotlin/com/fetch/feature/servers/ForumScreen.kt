@@ -1,5 +1,7 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.plated
+import com.fetch.core.designsystem.framedPage
 import com.fetch.core.designsystem.scenery
 import com.fetch.core.protocol.ServerStateW
 import com.fetch.core.designsystem.ChatBackground
@@ -149,7 +151,7 @@ private fun NewPost(room: String, onBack: () -> Unit, onPost: (String, String) -
     androidx.activity.compose.BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("New post", subtitle = room, onBack = onBack)
-        Column(Modifier.weight(1f).padding(16.dp)) {
+        Column(Modifier.weight(1f).framedPage().padding(vertical = if (plated()) 8.dp else 16.dp)) {
             FetchTextField(title, { title = it.take(120) }, label = "Title", placeholder = "What is it about?", imeAction = androidx.compose.ui.text.input.ImeAction.Next)
             Spacer(Modifier.height(14.dp))
             FetchTextField(text, { text = it.take(8_000) }, label = "Text", placeholder = "Say more…", singleLine = false, minLines = 6, maxLines = 14, imeAction = androidx.compose.ui.text.input.ImeAction.Default)

@@ -1,5 +1,8 @@
 package com.fetch.feature.contacts
 
+import com.fetch.core.designsystem.OnPlate
+import com.fetch.core.designsystem.plated
+import com.fetch.core.designsystem.plate
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -71,7 +74,7 @@ fun ContactsTab(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
         item {
             Row(
-                Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.plate().fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(36.dp).background(c.surfaceHigh, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
@@ -128,7 +131,7 @@ fun ContactRow(
 ) {
     val c = Fetch.colors
     Row(
-        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier.plate().fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Avatar(contact.displayName, contact.avatar, presence = contact.presence.takeIf { it != PresenceStatus.OFFLINE })
@@ -153,7 +156,8 @@ fun ContactRow(
 
 @Composable
 private fun RequestRow(contact: Contact, tag: String?, onAccept: () -> Unit, onDecline: () -> Unit, onOpen: () -> Unit) {
-    Column {
+    val framed = plated()
+    Column(Modifier.plate()) { OnPlate {
         ContactRow(
             contact,
             tag = tag,
@@ -164,6 +168,6 @@ private fun RequestRow(contact: Contact, tag: String?, onAccept: () -> Unit, onD
             FetchButton("Accept", onAccept, Modifier.weight(1f))
             FetchButton("Decline", onDecline, Modifier.weight(1f), secondary = true)
         }
-        Hairline(inset = 64.dp)
-    }
+        if (!framed) Hairline(inset = 64.dp)
+    } }
 }

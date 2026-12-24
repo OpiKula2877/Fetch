@@ -1,5 +1,6 @@
 package com.fetch.feature.conversation
 
+import com.fetch.core.designsystem.plated
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -87,10 +88,10 @@ internal fun ChatColours(dress: ChatDress, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalUsual provides usual, LocalFetchColors provides colors, LocalChatPaint provides paint, LocalOverPicture provides over, content = content)
 }
 
-/** A thin dark ground for a line that would otherwise lie on the picture itself. */
+/** A thin dark ground for a line that would otherwise lie on the picture or the scene itself. */
 @Composable
 internal fun Modifier.grounded(): Modifier =
-    if (!LocalOverPicture.current) this else clip(RoundedCornerShape(8.dp)).background(Fetch.colors.bg.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp)
+    if (!LocalOverPicture.current && !plated()) this else clip(RoundedCornerShape(8.dp)).background(Fetch.colors.bg.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp)
 
 /**
  * How this chat looks: the background and how dark it is, and the colours of the messages. Nothing leaves before Save,

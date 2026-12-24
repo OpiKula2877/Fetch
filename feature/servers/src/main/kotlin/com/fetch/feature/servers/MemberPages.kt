@@ -1,5 +1,7 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.plate
+import com.fetch.core.designsystem.Section
 import com.fetch.core.designsystem.ColourField
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -123,21 +125,23 @@ internal fun YouPage(v: ServerView, vm: ServerViewModel, onBack: () -> Unit) {
     Page("You on this server", v.name, onBack, bottom = {
         FetchButton("Save", { vm.setMask(draft) }, Modifier.fillMaxWidth(), enabled = changed && draft?.name?.isBlank() != true)
     }) {
-        Column(Modifier.padding(16.dp)) {
-            if (now?.ownKeys != true) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Your profile", draft == null, { draft = null })
-                    Pill("Another name", draft != null, { if (draft == null) draft = now ?: Mask("") })
+        Section {
+            Column(Modifier.padding(16.dp)) {
+                if (now?.ownKeys != true) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Your profile", draft == null, { draft = null })
+                        Pill("Another name", draft != null, { if (draft == null) draft = now ?: Mask("") })
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
-                Spacer(Modifier.height(16.dp))
-            }
-            draft?.let { d ->
-                MaskFields(d) { draft = it }
-                if (d.avatar != null) { Spacer(Modifier.height(8.dp)); Pill("Remove picture", false, { draft = d.copy(avatar = null) }) }
-                Spacer(Modifier.height(14.dp))
+                draft?.let { d ->
+                    MaskFields(d) { draft = it }
+                    if (d.avatar != null) { Spacer(Modifier.height(8.dp)); Pill("Remove picture", false, { draft = d.copy(avatar = null) }) }
+                    Spacer(Modifier.height(14.dp))
+                }
             }
         }
-        if (now?.ownKeys == true) {
+        if (now?.ownKeys == true) Section {
             Note("You're here with a key of its own. Nobody can connect it to you or to other servers.")
             Column(Modifier.padding(horizontal = 16.dp)) { Address() }
         } else Note("Another name only changes what people see. You keep your usual key, so someone who already knows it can still recognise you. To be a stranger, leave and come back with a key of its own.")
@@ -159,8 +163,7 @@ internal fun RightsPage(v: ServerView, s: ServerStateW, id: String?, vm: ServerV
     }) {
         Note(if (v.modern) "Same follows their roles. Yes and No win over every role. Who sees a private room is still up to roles." else "The device that hosts this server needs Fetch 1.1 before rights can be set for one person.")
         @Composable fun part(title: String, list: List<Pair<Long, String>>) {
-            SectionLabel(title, Modifier.padding(top = 8.dp))
-            list.filter { it.first and Perm.PERSONAL != 0L }.forEach { (bit, label) ->
+            Section(title, Modifier.padding(top = 8.dp)) { list.filter { it.first and Perm.PERSONAL != 0L }.forEach { (bit, label) ->
                 val may = v.modern && mine and bit != 0L
                 val now = when { allow and bit != 0L -> 1; deny and bit != 0L -> -1; else -> 0 }
                 val result = if (now == 0) byRoles and bit != 0L else now == 1
@@ -176,7 +179,7 @@ internal fun RightsPage(v: ServerView, s: ServerStateW, id: String?, vm: ServerV
                         }, Modifier.semantics { contentDescription = "$label: $l" })
                     }
                 }
-            }
+            } }
         }
         part("running the place", STAFF_PERMS)
         part("talking", MEMBER_PERMS)
@@ -201,20 +204,20 @@ internal fun BadgeChip(b: BadgeW, modifier: Modifier = Modifier) {
 internal fun MemberMarks(v: ServerView, s: ServerStateW, m: MemberW, vm: ServerViewModel) {
     val c = Fetch.colors
     if (!s.levels.off && v.modern) {
-        SectionLabel("level", Modifier.padding(top = 8.dp))
-        LevelBar(v.points[m.id] ?: 0, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        Section("level", Modifier.padding(top = 8.dp)) { LevelBar(v.points[m.id] ?: 0, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
     }
     val staff = v.can(Perm.MANAGE_ROLES)
     if (if (staff) s.badges.isEmpty() else m.badges.isEmpty()) return
-    SectionLabel("badges", Modifier.padding(top = 8.dp))
-    FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        s.badges.filter { staff || it.id in m.badges }.forEach { b ->
-            val has = b.id in m.badges
-            BadgeChip(b, if (!staff) Modifier else Modifier.alpha(if (has) 1f else 0.4f).clip(CircleShape)
-                .clickable(onClickLabel = if (has) "Take ${b.name} back" else "Give ${b.name}") { vm.run(ServerOp.SetBadges(m.id, if (has) m.badges - b.id else m.badges + b.id)) })
+    Section("badges", Modifier.padding(top = 8.dp)) {
+        FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            s.badges.filter { staff || it.id in m.badges }.forEach { b ->
+                val has = b.id in m.badges
+                BadgeChip(b, if (!staff) Modifier else Modifier.alpha(if (has) 1f else 0.4f).clip(CircleShape)
+                    .clickable(onClickLabel = if (has) "Take ${b.name} back" else "Give ${b.name}") { vm.run(ServerOp.SetBadges(m.id, if (has) m.badges - b.id else m.badges + b.id)) })
+            }
         }
+        if (staff) Text("${Device.TAP} a badge to give it or take it back.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     }
-    if (staff) Text("${Device.TAP} a badge to give it or take it back.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
 }
 
 @Composable
@@ -240,21 +243,22 @@ internal fun LevelsPage(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
     var adding by remember { mutableStateOf(false) }
     Page("Levels", v.name, onBack) {
         if (!v.modern) Note("The host's device needs Fetch 1.1 before it can count levels.")
-        if (staff) SwitchRow("Count levels", !s.levels.off, { vm.run(ServerOp.SetLevels(s.levels.copy(off = !it))) }, subtitle = "Points for writing, at most once a minute, and for time spent talking", icon = FetchIcons.Crown)
+        if (staff) Section { SwitchRow("Count levels", !s.levels.off, { vm.run(ServerOp.SetLevels(s.levels.copy(off = !it))) }, subtitle = "Points for writing, at most once a minute, and for time spent talking", icon = FetchIcons.Crown) }
         if (s.levels.off) { if (!staff) Note("Levels are off on this server."); return@Page }
-        if (staff || s.levels.rewards.isNotEmpty()) SectionLabel("rewards", Modifier.padding(top = 8.dp))
-        s.levels.rewards.toSortedMap().forEach { (level, role) ->
-            val r = s.roles.firstOrNull { it.id == role } ?: return@forEach
-            ListRow("Level $level", subtitle = "gets the role ${r.name}", trailing = if (staff) ({
-                IconBtn(FetchIcons.Close, "Remove the reward for level $level", { vm.run(ServerOp.SetLevels(s.levels.copy(rewards = s.levels.rewards - level))) }, size = 34.dp, iconSize = 15.dp)
-            }) else null)
+        if (staff || s.levels.rewards.isNotEmpty()) Section("rewards", Modifier.padding(top = 8.dp)) {
+            s.levels.rewards.toSortedMap().forEach { (level, role) ->
+                val r = s.roles.firstOrNull { it.id == role } ?: return@forEach
+                ListRow("Level $level", subtitle = "gets the role ${r.name}", trailing = if (staff) ({
+                    IconBtn(FetchIcons.Close, "Remove the reward for level $level", { vm.run(ServerOp.SetLevels(s.levels.copy(rewards = s.levels.rewards - level))) }, size = 34.dp, iconSize = 15.dp)
+                }) else null)
+            }
+            if (staff) ListRow("Add a reward", icon = FetchIcons.Plus, onClick = { adding = true })
         }
-        if (staff) ListRow("Add a reward", icon = FetchIcons.Plus, onClick = { adding = true })
         SectionLabel("everybody", Modifier.padding(top = 12.dp))
         val list = s.members.sortedByDescending { v.points[it.id] ?: 0 }
         if (list.none { (v.points[it.id] ?: 0) > 0 }) Note("Nobody has any points yet. They arrive a few minutes after people start talking.")
         list.filter { (v.points[it.id] ?: 0) > 0 }.take(100).forEachIndexed { i, m ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.plate().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${i + 1}", style = Fetch.type.mono, color = c.textMuted, modifier = Modifier.width(26.dp))
                 Avatar(m.name, v.avatar(m.id), size = 32.dp)
                 Spacer(Modifier.width(12.dp))
@@ -304,7 +308,7 @@ internal fun BadgesPage(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
         Note(if (v.modern) "Marks you make and pin on people. They show next to a name. Give them on somebody's page." else "The host's device needs Fetch 1.1 for badges.")
         s.badges.forEach { b ->
             val n = s.members.count { b.id in it.badges }
-            Row(Modifier.fillMaxWidth().clickable { editing = b }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.plate().fillMaxWidth().clickable { editing = b }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 BadgeChip(b)
                 Spacer(Modifier.weight(1f))
                 Chevron(people(n))

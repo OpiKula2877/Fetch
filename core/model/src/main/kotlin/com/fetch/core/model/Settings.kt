@@ -33,6 +33,8 @@ data class AppSettings(
     val sceneSpeed: Int = 100,
     /** In our accent instead of the scene's own colours. */
     val sceneTinted: Boolean = false,
+    /** How dark the frames under text are while a scene moves behind them, in percent. */
+    val plate: Int = 85,
     val bubbleStyle: BubbleStyle = BubbleStyle.ROUNDED,
     val density: Density = Density.COMFORTABLE,
     val crtEffect: Boolean = false,
@@ -60,6 +62,8 @@ data class AppSettings(
     val callQuality: CallQuality = CallQuality.AUTO,
     val callSide: CallSide = CallSide.MIDDLE,
     val callUnfold: Unfold = Unfold.GLITCH,
+    /** One button that bursts into the others. Off means that all of them stand there from the start. */
+    val callFold: Boolean = false,
     /** Calls start with the menu open. Null leaves it to the device: a computer has room for it, a phone doesn't. */
     val callOpen: Boolean? = null,
     /** Tells phones their public address so they can find each other. */
@@ -85,6 +89,7 @@ data class AppSettings(
         val TEXT_SCALES = 90..130
         val SCENE_STRENGTHS = 20..160
         val SCENE_SPEEDS = 0..200
+        val PLATES = 50..100
         val DEFAULT_STUN = listOf("stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302")
         val DEFAULT_RELAYS = listOf(
             "wss://relay.damus.io",

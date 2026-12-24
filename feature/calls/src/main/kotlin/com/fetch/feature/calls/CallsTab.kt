@@ -1,5 +1,6 @@
 package com.fetch.feature.calls
 
+import com.fetch.core.designsystem.plate
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -83,7 +84,7 @@ fun CallsTab(onCall: (conversationId: String, video: Boolean) -> Unit, onOpenCon
         if (ongoing.isNotEmpty()) {
             item { SectionLabel("on now") }
             items(ongoing, key = { "on:${it.conversation.id}" }) { o ->
-                Row(Modifier.fillMaxWidth().clickable { onOpenConversation(o.conversation.id) }.padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.plate().fillMaxWidth().clickable { onOpenConversation(o.conversation.id) }.padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(o.conversation.title, o.conversation.avatar, size = 40.dp, square = true)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -106,7 +107,7 @@ fun CallsTab(onCall: (conversationId: String, video: Boolean) -> Unit, onOpenCon
         items(list, key = { it.id }) { h ->
             val missed = h.outcome == Outcome.MISSED
             Row(
-                Modifier.animateItem().fillMaxWidth().combinedClickable(onClick = { onOpenConversation(h.conversationId) }, onLongClick = { actions = h }).rightClick { actions = h }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.animateItem().plate().fillMaxWidth().combinedClickable(onClick = { onOpenConversation(h.conversationId) }, onLongClick = { actions = h }).rightClick { actions = h }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Avatar(h.title, h.avatar, size = 40.dp, square = h.group)

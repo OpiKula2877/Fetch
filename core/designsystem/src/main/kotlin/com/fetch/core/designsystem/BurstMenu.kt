@@ -80,44 +80,50 @@ val BurstHeight: Dp = if (Device.PC) 70.dp else 48.dp
  * rest unfolds to the right of it, or to the left if it sits on the right.
  *
  * [quiet] fades it, for when it lies over a picture. Folded it still tells that we are [muted] or [sharing].
+ * Unless it [folds], there is no such button and the items simply stand in a row, from left to right.
  */
 @Composable
 fun BurstMenu(
     items: List<MenuItem>, open: Boolean, onOpen: (Boolean) -> Unit, side: CallSide, style: Unfold, modifier: Modifier = Modifier,
-    quiet: Boolean = false, muted: Boolean = false, sharing: Boolean = false,
+    quiet: Boolean = false, muted: Boolean = false, sharing: Boolean = false, folds: Boolean = true,
 ) {
     val c = Fetch.colors
     val motion = LocalMotion.current
-    val at = remember { Animatable(if (open) 1f else 0f) }
-    LaunchedEffect(open, motion) {
-        val goal = if (open) 1f else 0f
+    val shown = open || !folds
+    val at = remember { Animatable(if (shown) 1f else 0f) }
+    LaunchedEffect(shown, folds, motion) {
+        val goal = if (shown) 1f else 0f
         // The way back is the same film backwards, only faster.
-        if (motion) at.animateTo(goal, tween(((if (open) 620 else 400) * abs(goal - at.value)).roundToInt(), easing = LinearEasing)) else at.snapTo(goal)
+        if (motion && folds) at.animateTo(goal, tween(((if (open) 620 else 400) * abs(goal - at.value)).roundToInt(), easing = LinearEasing)) else at.snapTo(goal)
     }
-    val some by remember { derivedStateOf { at.value > 0f } }
-    val still by animateFloatAsState(if (!quiet) 1f else if (open) 0.5f else 0.4f, tween(if (quiet) 700 else 140), label = "quiet")
+    // A row that doesn't fold is there at once, also in the one frame before [at] hears of it.
+    fun now(): Float = if (folds) at.value else 1f
+    val some by remember(folds) { derivedStateOf { now() > 0f } }
+    val still by animateFloatAsState(if (!quiet) 1f else if (shown) 0.5f else 0.4f, tween(if (quiet) 700 else 140), label = "quiet")
     BoxWithConstraints(modifier.fillMaxWidth().height(BurstHeight)) {
         val gap = if (Device.PC) 12.dp else 6.dp
         val wide = 1.4f
-        val units = 1 + items.sumOf { (if (it.ends) wide else 1f).toDouble() }.toFloat()
-        val cell = ((maxWidth - gap * items.size) / units).coerceAtMost(48.dp)
-        val all = cell * units + gap * items.size
-        val way = if (side == CallSide.RIGHT) -1 else 1
+        val hubs = if (folds) 1 else 0
+        val gaps = gap * (items.size - 1 + hubs)
+        val units = hubs + items.sumOf { (if (it.ends) wide else 1f).toDouble() }.toFloat()
+        val cell = ((maxWidth - gaps) / units).coerceAtMost(48.dp)
+        val all = cell * units + gaps
+        val way = if (folds && side == CallSide.RIGHT) -1 else 1
         val start = when (side) { CallSide.LEFT -> 0.dp; CallSide.MIDDLE -> (maxWidth - all) / 2; CallSide.RIGHT -> maxWidth - all }
         val folded = when (side) { CallSide.LEFT -> cell / 2; CallSide.MIDDLE -> maxWidth / 2; CallSide.RIGHT -> maxWidth - cell / 2 }
         val unfolded = if (way > 0) start + cell / 2 else start + all - cell / 2
         val centres = buildList {
-            var x = unfolded + (cell / 2 + gap) * way
+            var x = if (folds) unfolded + (cell / 2 + gap) * way else start
             items.forEach { val w = if (it.ends) cell * wide else cell; add(x + w / 2 * way); x += (w + gap) * way }
         }
         val density = LocalDensity.current
         // Read only while drawing and placing, so nothing composes again with every frame.
-        fun hub(): Float = with(density) { lerp(folded.toPx(), unfolded.toPx(), smooth((at.value / 0.42f).coerceIn(0f, 1f))) }
-        fun part(i: Int): Float = ((at.value - 0.14f - 0.34f * i / (items.size - 1).coerceAtLeast(1)) / 0.52f).coerceIn(0f, 1f)
+        fun hub(): Float = with(density) { lerp(folded.toPx(), unfolded.toPx(), smooth((now() / 0.42f).coerceIn(0f, 1f))) }
+        fun part(i: Int): Float = ((now() - 0.14f - 0.34f * i / (items.size - 1).coerceAtLeast(1)) / 0.52f).coerceIn(0f, 1f)
 
         if (some) {
             val glue = c.surfaceHighest
-            Canvas(Modifier.matchParentSize().graphicsLayer { alpha = still }) {
+            if (folds) Canvas(Modifier.matchParentSize().graphicsLayer { alpha = still }) {
                 val y = cell.toPx() / 2; val r = cell.toPx() / 2
                 when (style) {
                     // Whatever comes off stays on a string until it tears.
@@ -170,11 +176,11 @@ fun BurstMenu(
                             else -> Unit
                         }
                     }.bursts(style, { part(i) }, { hub() - with(density) { x.toPx() } }, i),
-                ) { Piece(item, w, cell, enabled = open) { ((part(i) - 0.8f) / 0.2f).coerceIn(0f, 1f) } }
+                ) { Piece(item, w, cell, enabled = shown) { ((part(i) - 0.8f) / 0.2f).coerceIn(0f, 1f) } }
             }
         }
 
-        Box(Modifier.offset { IntOffset((hub() - cell.toPx() / 2).roundToInt(), ((BurstHeight - cell).toPx() * (1 - smooth(at.value))).roundToInt()) }.size(cell)) {
+        if (folds) Box(Modifier.offset { IntOffset((hub() - cell.toPx() / 2).roundToInt(), ((BurstHeight - cell).toPx() * (1 - smooth(at.value))).roundToInt()) }.size(cell)) {
             val state = listOfNotNull("Microphone off".takeIf { muted }, "Sharing your screen".takeIf { sharing }, if (open) "Unfolded" else "Folded").joinToString(", ")
             Box(
                 Modifier.matchParentSize().graphicsLayer { alpha = still }.clip(CircleShape).background(c.surface.copy(alpha = 0.92f)).border(0.5.dp, c.strokeStrong, CircleShape)

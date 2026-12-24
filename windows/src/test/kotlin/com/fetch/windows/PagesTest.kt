@@ -19,8 +19,9 @@ class PagesTest {
     @Test fun `what is new in the settings is kept`() = World().use { w ->
         val ada = w.account("Ada")
         runBlocking {
-            assertEquals(null, ada.parts.settings.settings.first().callOpen)
-            fun AppSettings.changed() = copy(scene = "leaf", sceneStrength = 140, sceneSpeed = 0, sceneTinted = true, callSide = CallSide.RIGHT, callUnfold = Unfold.CRT, callOpen = false)
+            val fresh = ada.parts.settings.settings.first()
+            assertEquals(null, fresh.callOpen); assertEquals(85, fresh.plate); assertEquals(false, fresh.callFold)
+            fun AppSettings.changed() = copy(scene = "leaf", sceneStrength = 140, sceneSpeed = 0, sceneTinted = true, callSide = CallSide.RIGHT, callUnfold = Unfold.CRT, callOpen = false, plate = 70, callFold = true)
             ada.parts.settings.update { it.changed() }
             val s = ada.parts.settings.settings.first()
             assertEquals(s.changed(), s)
@@ -65,6 +66,8 @@ class PagesTest {
             paths += "saved" to Paths.conversation(com.fetch.core.data.engine.MessagingEngine.SAVED)
             server.rooms.firstOrNull { it.room.kind == com.fetch.core.protocol.RoomKind.FORUM }?.let { paths += "forum" to Paths.forum(it.conversationId) }
         }
+        // Over the scene that makes text the hardest to read.
+        runBlocking { ada.parts.settings.update { it.copy(scene = "leaf", sceneStrength = 160, sceneSpeed = 0, plate = 85) } }
         stage(desk, 1000, 1300) {
             waitText("Bruno")
             paths.forEach { (name, path) ->

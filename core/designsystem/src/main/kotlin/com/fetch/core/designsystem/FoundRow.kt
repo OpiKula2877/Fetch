@@ -35,7 +35,7 @@ fun FoundRow(label: String, words: String, at: Long, query: String, onClick: () 
             }
         }
     }
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.plate().fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row {
             Text(label, style = Fetch.type.label, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(Time.short(at), style = Fetch.type.meta, color = c.textMuted)

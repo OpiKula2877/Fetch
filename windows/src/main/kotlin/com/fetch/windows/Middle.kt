@@ -1,5 +1,7 @@
 package com.fetch.windows
 
+import androidx.compose.foundation.layout.padding
+import com.fetch.core.designsystem.plate
 import com.fetch.core.designsystem.scenery
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -175,14 +177,13 @@ fun Middle(nav: NavHostController, around: Around) {
 @Composable
 private fun Nothing() {
     val c = Fetch.colors
-    Column(Modifier.fillMaxSize().scenery(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.fillMaxSize().scenery(), contentAlignment = Alignment.Center) { Column(Modifier.plate(gap = false).padding(horizontal = 22.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.size(44.dp, 40.dp)) { bubble(c.strokeStrong, 0f, 0f, size.width) }
         Spacer(Modifier.height(22.dp))
-        listOf("Ctrl K" to "search", "Ctrl B" to "hide the list", "Ctrl Shift B" to "hide the details").forEach { (keys, what) ->
-            Row(Modifier.width(210.dp).height(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(keys, style = Fetch.type.meta, color = c.textSecondary, modifier = Modifier.width(96.dp))
-                Text(what, style = Fetch.type.meta, color = c.textMuted)
-            }
+        // Two columns, as wide as their words: letters may be a third larger.
+        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Ctrl K", "Ctrl B", "Ctrl Shift B").forEach { Text(it, style = Fetch.type.meta, color = c.textSecondary) } }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { listOf("search", "hide the list", "hide the details").forEach { Text(it, style = Fetch.type.meta, color = c.textMuted) } }
         }
-    }
+    } }
 }

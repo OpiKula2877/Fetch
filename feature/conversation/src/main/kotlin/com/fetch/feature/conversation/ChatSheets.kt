@@ -1,5 +1,6 @@
 package com.fetch.feature.conversation
 
+import com.fetch.core.designsystem.plate
 import com.fetch.core.designsystem.scenery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -268,7 +269,7 @@ fun SearchOverlay(search: suspend (String) -> List<FoundMessage>, onOpen: (Found
             FetchTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), placeholder = "Search this chat")
         }
         val list = found
-        if (list != null && list.isEmpty()) Text("Nothing found. Sealed and timed messages are never searched.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(16.dp))
+        if (list != null && list.isEmpty()) Text("Nothing found. Sealed and timed messages are never searched.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(6.dp).plate(gap = false).padding(10.dp))
         LazyColumn(Modifier.fillMaxSize()) { items(list.orEmpty(), key = { it.id }) { f -> FoundRow(f.author, f.text, f.at, query) { onOpen(f) } } }
     }
 }

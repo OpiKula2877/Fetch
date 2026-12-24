@@ -1,5 +1,6 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.Section
 import androidx.compose.ui.unit.DpSize
 import com.fetch.core.designsystem.BannerImage
 import com.fetch.core.designsystem.Tile
@@ -82,37 +83,40 @@ internal fun LookEditor(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
         FetchButton("Save", { vm.run(ServerOp.EditServer(s.name, s.about, accent, look), "Everyone sees the new look") }, Modifier.fillMaxWidth(), enabled = accent != s.accent || look != s.look)
     }) {
         (draft ?: (accent to look)).let { (a, l) -> Preview(v, s, a, l) }
-        ListRow(if (v.icon == null) "Add a picture of the server" else "Change the server's picture", icon = FetchIcons.Camera, onClick = { icon.launch(images) })
-        SectionLabel("colours", Modifier.padding(top = 14.dp))
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            ColourField("Main", accent, { accent = it; if (it == 0L) look = look.copy(accent2 = 0); draft = null }, none = true, onDrag = { draft = it to look })
-            if (accent != 0L) {
-                Spacer(Modifier.height(14.dp))
-                ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it); draft = null }, none = true, onDrag = { draft = accent to look.copy(accent2 = it) })
+        Section { ListRow(if (v.icon == null) "Add a picture of the server" else "Change the server's picture", icon = FetchIcons.Camera, onClick = { icon.launch(images) }) }
+        Section("colours", Modifier.padding(top = 14.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                ColourField("Main", accent, { accent = it; if (it == 0L) look = look.copy(accent2 = 0); draft = null }, none = true, onDrag = { draft = it to look })
+                if (accent != 0L) {
+                    Spacer(Modifier.height(14.dp))
+                    ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it); draft = null }, none = true, onDrag = { draft = accent to look.copy(accent2 = it) })
+                }
             }
         }
-        SectionLabel("banner", Modifier.padding(top = 18.dp))
-        if (v.banner == null) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Pattern.entries.forEach { p ->
-                val key = if (p == Pattern.TILES) "" else p.key
-                Tile(p.label, look.pattern == key, { look = look.copy(pattern = key) }, size = DpSize(132.dp, 64.dp), what = "Banner") { BannerImage(v.id, null, accent.toAccent(c.text), look.accent2.tintOrNull(), Modifier.matchParentSize(), pattern = p.key) }
+        Section("banner", Modifier.padding(top = 18.dp)) {
+            if (v.banner == null) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pattern.entries.forEach { p ->
+                    val key = if (p == Pattern.TILES) "" else p.key
+                    Tile(p.label, look.pattern == key, { look = look.copy(pattern = key) }, size = DpSize(132.dp, 64.dp), what = "Banner") { BannerImage(v.id, null, accent.toAccent(c.text), look.accent2.tintOrNull(), Modifier.matchParentSize(), pattern = p.key) }
+                }
             }
+            ListRow(if (v.banner == null) "Use a picture" else "Change the picture", icon = FetchIcons.Image, onClick = { banner.launch(images) })
+            if (v.banner != null) ListRow("Back to a pattern", icon = FetchIcons.Close, onClick = { vm.setPicture("banner", null) })
         }
-        ListRow(if (v.banner == null) "Use a picture" else "Change the picture", icon = FetchIcons.Image, onClick = { banner.launch(images) })
-        if (v.banner != null) ListRow("Back to a pattern", icon = FetchIcons.Close, onClick = { vm.setPicture("banner", null) })
-        SectionLabel("behind the messages", Modifier.padding(top = 14.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Nothing chosen shows each member the background of their own app.
-            (listOf<Preset?>(null) + Preset.entries).forEach { p ->
-                val key = p?.key.orEmpty()
-                BackdropTile(p, look.backdrop == key, { look = look.copy(backdrop = key) }, usual = "Their own", tint = accent.tintOrNull())
+        Section("behind the messages", Modifier.padding(top = 14.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Nothing chosen shows each member the background of their own app.
+                (listOf<Preset?>(null) + Preset.entries).forEach { p ->
+                    val key = p?.key.orEmpty()
+                    BackdropTile(p, look.backdrop == key, { look = look.copy(backdrop = key) }, usual = "Their own", tint = accent.tintOrNull())
+                }
+                Tile("Picture", look.backdrop == SHARED_PICTURE, { if (v.backdrop == null || look.backdrop == SHARED_PICTURE) backdrop.launch(images) else look = look.copy(backdrop = SHARED_PICTURE) }, what = "Background") {
+                    if (v.backdrop != null) ChatBackground(SHARED_PICTURE, picture = v.backdrop)
+                    else androidx.compose.material3.Icon(FetchIcons.Image, null, tint = c.textMuted, modifier = Modifier.align(Alignment.Center).size(18.dp))
+                }
             }
-            Tile("Picture", look.backdrop == SHARED_PICTURE, { if (v.backdrop == null || look.backdrop == SHARED_PICTURE) backdrop.launch(images) else look = look.copy(backdrop = SHARED_PICTURE) }, what = "Background") {
-                if (v.backdrop != null) ChatBackground(SHARED_PICTURE, picture = v.backdrop)
-                else androidx.compose.material3.Icon(FetchIcons.Image, null, tint = c.textMuted, modifier = Modifier.align(Alignment.Center).size(18.dp))
-            }
+            Note("Colours are lightened when needed so text stays readable. Members can switch server looks off, or pick their own background for a room.")
         }
-        Note("Colours are lightened when needed so text stays readable. Members can switch server looks off, or pick their own background for a room.")
     }
 }
 

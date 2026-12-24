@@ -1,5 +1,9 @@
 package com.fetch.feature.servers
 
+import androidx.compose.ui.unit.Dp
+import com.fetch.core.designsystem.plated
+import com.fetch.core.designsystem.plate
+import com.fetch.core.designsystem.Section
 import com.fetch.core.designsystem.spills
 import com.fetch.core.designsystem.SpillHost
 import com.fetch.core.designsystem.ColourField
@@ -154,7 +158,15 @@ internal fun Page(title: String, subtitle: String, onBack: () -> Unit, action: (
 }
 
 @Composable
-internal fun Note(text: String) = Text(text, style = Fetch.type.small, color = Fetch.colors.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+internal fun Note(text: String) = Text(text, style = Fetch.type.small, color = Fetch.colors.textMuted, modifier = Modifier.plate().padding(horizontal = if (plated()) 10.dp else 16.dp, vertical = 8.dp))
+
+/** What can't be taken back stands apart: under a line, or in a frame of its own. */
+@Composable
+internal fun Apart(gap: Dp = 12.dp, content: @Composable ColumnScope.() -> Unit) {
+    Spacer(Modifier.height(gap))
+    if (!plated()) Hairline()
+    Section(content = content)
+}
 
 @Composable
 internal fun Chevron(text: String? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
@@ -168,38 +180,38 @@ internal fun Chevron(text: String? = null) = Row(verticalAlignment = Alignment.C
 @Composable
 private fun Root(v: ServerView, s: ServerStateW, vm: ServerViewModel, onOpen: (ServerPage, String?) -> Unit, onGone: () -> Unit) {
     var leaving by remember { mutableStateOf(false) }
-    SectionLabel("yours", Modifier.padding(top = 8.dp))
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Text("Notify me about", style = Fetch.type.body, color = Fetch.colors.text)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("ALL" to "Everything", "MENTIONS" to "Mentions", "NONE" to "Nothing").forEach { (k, l) -> Pill(l, v.notify == k, { vm.setNotify(k) }) }
+    Section("yours", Modifier.padding(top = 8.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text("Notify me about", style = Fetch.type.body, color = Fetch.colors.text)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ALL" to "Everything", "MENTIONS" to "Mentions", "NONE" to "Nothing").forEach { (k, l) -> Pill(l, v.notify == k, { vm.setNotify(k) }) }
+            }
         }
+        ListRow("You on this server", subtitle = v.mask?.let { if (it.ownKeys) "${it.name}, with a key of its own" else "Shown as ${it.name}" } ?: "Same as your profile", icon = FetchIcons.User, onClick = { onOpen(ServerPage.YOU, null) }, trailing = { Chevron() })
     }
-    ListRow("You on this server", subtitle = v.mask?.let { if (it.ownKeys) "${it.name}, with a key of its own" else "Shown as ${it.name}" } ?: "Same as your profile", icon = FetchIcons.User, onClick = { onOpen(ServerPage.YOU, null) }, trailing = { Chevron() })
-    SectionLabel("server", Modifier.padding(top = 12.dp))
-    if (v.can(Perm.MANAGE_SERVER)) ListRow("Overview", subtitle = "Name, about, picture", icon = FetchIcons.Edit, onClick = { onOpen(ServerPage.OVERVIEW, null) }, trailing = { Chevron() })
-    if (v.can(Perm.CHANGE_LOOK)) ListRow("Look", subtitle = "Picture, colours, banner, background", icon = FetchIcons.Palette, onClick = { onOpen(ServerPage.LOOK, null) }, trailing = { Chevron() })
-    if (v.can(Perm.MANAGE_BOTS)) ListRow("Bots", subtitle = "Timed messages, greetings, filters", icon = FetchIcons.Bot, onClick = { onOpen(ServerPage.BOTS, null) }, trailing = { Chevron("${s.bots.size}") })
-    if (v.can(Perm.MANAGE_ROOMS)) ListRow("Rooms", icon = FetchIcons.Hash, onClick = { onOpen(ServerPage.ROOMS, null) }, trailing = { Chevron("${v.rooms.size}") })
-    if (v.can(Perm.MANAGE_ROLES)) ListRow("Roles", icon = FetchIcons.Shield, onClick = { onOpen(ServerPage.ROLES, null) }, trailing = { Chevron("${s.roles.size - 1}") })
-    ListRow("Members", icon = FetchIcons.Users, onClick = { onOpen(ServerPage.MEMBERS, null) }, trailing = { Chevron("${s.members.size}") })
-    if (v.can(Perm.MANAGE_SERVER)) SwitchRow(
-        "Only members", s.onlyMembers, { vm.run(ServerOp.OnlyMembers(it)) }, enabled = v.modern, icon = FetchIcons.Lock,
-        subtitle = if (v.modern) "Nobody can make invites, old codes stop working" else "The host's device needs Fetch 1.1 for this",
-    )
-    ListRow("Levels", icon = FetchIcons.Crown, onClick = { onOpen(ServerPage.LEVELS, null) }, trailing = { Chevron(if (s.levels.off) "off" else v.level(v.me).takeIf { it > 0 }?.let { "you're $it" }) })
-    if (v.can(Perm.MANAGE_ROLES)) ListRow("Badges", icon = FetchIcons.Star, onClick = { onOpen(ServerPage.BADGES, null) }, trailing = { Chevron("${s.badges.size}") })
-    if (v.can(Perm.INVITE) || v.can(Perm.APPROVE)) ListRow("Invites", icon = FetchIcons.UserPlus, onClick = { onOpen(ServerPage.INVITES, null) }, trailing = { Chevron(if (s.onlyMembers) "closed" else v.requests.size.takeIf { it > 0 }?.let { "$it waiting" }) })
-    ListRow("Emoji and stickers", icon = FetchIcons.Smile, onClick = { onOpen(ServerPage.EMOJI, null) }, trailing = { Chevron("${v.emoji.size + v.stickers.size}") })
-    ListRow("Events", subtitle = "What is coming up", icon = FetchIcons.Calendar, onClick = { onOpen(ServerPage.EVENTS, null) }, trailing = { Chevron() })
-    ListRow("Sounds", subtitle = "The board everybody shares", icon = FetchIcons.Volume, onClick = { onOpen(ServerPage.SOUNDS, null) }, trailing = { Chevron("${v.sounds.size}") })
-    if (v.isOwner) ListRow("Backup host", subtitle = "Keeps the server up while this ${Device.NAME} is off", icon = FetchIcons.Storage, onClick = { onOpen(ServerPage.BACKUP, null) }, trailing = { Chevron(s.backup?.let { s.member(it)?.name }) })
-    if (v.can(Perm.BAN)) ListRow("Bans", icon = FetchIcons.Lock, onClick = { onOpen(ServerPage.BANS, null) }, trailing = { Chevron("${v.bans.size}") })
-    if (s.backup == v.me) ListRow("Stop being the backup host", icon = FetchIcons.Storage, onClick = { vm.run(ServerOp.AnswerBackup(false), "Your ${Device.NAME} no longer backs up this server") })
-    Spacer(Modifier.height(12.dp))
-    Hairline()
-    ListRow(if (v.isOwner) "Delete server" else "Leave server", icon = if (v.isOwner) FetchIcons.Trash else FetchIcons.Leave, destructive = true, onClick = { leaving = true })
+    Section("server", Modifier.padding(top = 12.dp)) {
+        if (v.can(Perm.MANAGE_SERVER)) ListRow("Overview", subtitle = "Name, about, picture", icon = FetchIcons.Edit, onClick = { onOpen(ServerPage.OVERVIEW, null) }, trailing = { Chevron() })
+        if (v.can(Perm.CHANGE_LOOK)) ListRow("Look", subtitle = "Picture, colours, banner, background", icon = FetchIcons.Palette, onClick = { onOpen(ServerPage.LOOK, null) }, trailing = { Chevron() })
+        if (v.can(Perm.MANAGE_BOTS)) ListRow("Bots", subtitle = "Timed messages, greetings, filters", icon = FetchIcons.Bot, onClick = { onOpen(ServerPage.BOTS, null) }, trailing = { Chevron("${s.bots.size}") })
+        if (v.can(Perm.MANAGE_ROOMS)) ListRow("Rooms", icon = FetchIcons.Hash, onClick = { onOpen(ServerPage.ROOMS, null) }, trailing = { Chevron("${v.rooms.size}") })
+        if (v.can(Perm.MANAGE_ROLES)) ListRow("Roles", icon = FetchIcons.Shield, onClick = { onOpen(ServerPage.ROLES, null) }, trailing = { Chevron("${s.roles.size - 1}") })
+        ListRow("Members", icon = FetchIcons.Users, onClick = { onOpen(ServerPage.MEMBERS, null) }, trailing = { Chevron("${s.members.size}") })
+        if (v.can(Perm.MANAGE_SERVER)) SwitchRow(
+            "Only members", s.onlyMembers, { vm.run(ServerOp.OnlyMembers(it)) }, enabled = v.modern, icon = FetchIcons.Lock,
+            subtitle = if (v.modern) "Nobody can make invites, old codes stop working" else "The host's device needs Fetch 1.1 for this",
+        )
+        ListRow("Levels", icon = FetchIcons.Crown, onClick = { onOpen(ServerPage.LEVELS, null) }, trailing = { Chevron(if (s.levels.off) "off" else v.level(v.me).takeIf { it > 0 }?.let { "you're $it" }) })
+        if (v.can(Perm.MANAGE_ROLES)) ListRow("Badges", icon = FetchIcons.Star, onClick = { onOpen(ServerPage.BADGES, null) }, trailing = { Chevron("${s.badges.size}") })
+        if (v.can(Perm.INVITE) || v.can(Perm.APPROVE)) ListRow("Invites", icon = FetchIcons.UserPlus, onClick = { onOpen(ServerPage.INVITES, null) }, trailing = { Chevron(if (s.onlyMembers) "closed" else v.requests.size.takeIf { it > 0 }?.let { "$it waiting" }) })
+        ListRow("Emoji and stickers", icon = FetchIcons.Smile, onClick = { onOpen(ServerPage.EMOJI, null) }, trailing = { Chevron("${v.emoji.size + v.stickers.size}") })
+        ListRow("Events", subtitle = "What is coming up", icon = FetchIcons.Calendar, onClick = { onOpen(ServerPage.EVENTS, null) }, trailing = { Chevron() })
+        ListRow("Sounds", subtitle = "The board everybody shares", icon = FetchIcons.Volume, onClick = { onOpen(ServerPage.SOUNDS, null) }, trailing = { Chevron("${v.sounds.size}") })
+        if (v.isOwner) ListRow("Backup host", subtitle = "Keeps the server up while this ${Device.NAME} is off", icon = FetchIcons.Storage, onClick = { onOpen(ServerPage.BACKUP, null) }, trailing = { Chevron(s.backup?.let { s.member(it)?.name }) })
+        if (v.can(Perm.BAN)) ListRow("Bans", icon = FetchIcons.Lock, onClick = { onOpen(ServerPage.BANS, null) }, trailing = { Chevron("${v.bans.size}") })
+        if (s.backup == v.me) ListRow("Stop being the backup host", icon = FetchIcons.Storage, onClick = { vm.run(ServerOp.AnswerBackup(false), "Your ${Device.NAME} no longer backs up this server") })
+    }
+    Apart { ListRow(if (v.isOwner) "Delete server" else "Leave server", icon = if (v.isOwner) FetchIcons.Trash else FetchIcons.Leave, destructive = true, onClick = { leaving = true }) }
     if (leaving) ConfirmDialog(
         title = if (v.isOwner) "Delete ${v.name}?" else "Leave ${v.name}?",
         text = if (v.isOwner) "Every member loses access and the whole history is erased from this ${Device.NAME}. This can't be undone." else "Its rooms and history go from this ${Device.NAME}. To come back you need a new invite and approval.",
@@ -219,18 +231,20 @@ private fun Overview(v: ServerView, s: ServerStateW, vm: ServerViewModel, onBack
     Page("Overview", v.name, onBack, bottom = {
         FetchButton("Save", { vm.run(ServerOp.EditServer(name, about, s.accent), "Saved") }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && (name != s.name || about != s.about))
     }) {
-        Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable(onClickLabel = "Change the picture") { icon.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                Avatar(name.ifBlank { "?" }, v.icon, size = 84.dp, square = true)
+        Section {
+            Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable(onClickLabel = "Change the picture") { icon.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    Avatar(name.ifBlank { "?" }, v.icon, size = 84.dp, square = true)
+                }
+                Text("${Device.TAP.lowercase()} to change", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 8.dp))
             }
-            Text("${Device.TAP.lowercase()} to change", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 8.dp))
+            Column(Modifier.padding(16.dp)) {
+                FetchTextField(name, { name = it.take(48) }, label = "Name")
+                Spacer(Modifier.height(14.dp))
+                FetchTextField(about, { about = it.take(280) }, label = "About", placeholder = "What is this place?", singleLine = false, minLines = 2)
+            }
+            if (v.icon != null) ListRow("Remove picture", icon = FetchIcons.Close, onClick = { vm.setPicture("icon", null) })
         }
-        Column(Modifier.padding(16.dp)) {
-            FetchTextField(name, { name = it.take(48) }, label = "Name")
-            Spacer(Modifier.height(14.dp))
-            FetchTextField(about, { about = it.take(280) }, label = "About", placeholder = "What is this place?", singleLine = false, minLines = 2)
-        }
-        if (v.icon != null) ListRow("Remove picture", icon = FetchIcons.Close, onClick = { vm.setPicture("icon", null) })
     }
 }
 
@@ -239,8 +253,7 @@ private fun Overview(v: ServerView, s: ServerStateW, vm: ServerViewModel, onBack
 @Composable
 private fun Rooms(v: ServerView, onOpen: (ServerPage, String?) -> Unit) {
     v.rooms.groupBy { it.room.category }.forEach { (cat, rooms) ->
-        SectionLabel(cat.ifBlank { "rooms" }.lowercase(), Modifier.padding(top = 8.dp))
-        rooms.forEach { r -> ListRow(r.room.name, subtitle = if (r.private) "Private" else null, icon = roomIcon(r.room.kind), onClick = { onOpen(ServerPage.ROOM, r.room.id) }, trailing = { Chevron() }) }
+        Section(cat.ifBlank { "rooms" }.lowercase(), Modifier.padding(top = 8.dp)) { rooms.forEach { r -> ListRow(r.room.name, subtitle = if (r.private) "Private" else null, icon = roomIcon(r.room.kind), onClick = { onOpen(ServerPage.ROOM, r.room.id) }, trailing = { Chevron() }) } }
     }
 }
 
@@ -262,55 +275,55 @@ private fun RoomEditor(v: ServerView, s: ServerStateW, item: String?, vm: Server
     Page(existing?.name ?: "New room", v.name, onBack, bottom = {
         FetchButton(if (existing == null) "Create room" else "Save", { vm.run(ServerOp.PutRoom(room), if (existing == null) null else "Saved"); if (existing == null) onBack() }, Modifier.fillMaxWidth(), enabled = room.name.isNotBlank() && room != existing)
     }) {
-        Column(Modifier.padding(16.dp)) {
-            if (existing == null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { RoomKind.entries.forEach { k -> Pill(k.label(), room.kind == k, { room = room.copy(kind = k) }) } }
-                Spacer(Modifier.height(16.dp))
-            }
-            FetchTextField(room.name, { room = room.copy(name = it.take(48)) }, label = "Name", placeholder = "general")
-            Spacer(Modifier.height(14.dp))
-            FetchTextField(room.topic, { room = room.copy(topic = it.take(280)) }, label = "Topic", placeholder = "Optional", singleLine = false)
-            Spacer(Modifier.height(14.dp))
-            FetchTextField(room.category, { room = room.copy(category = it.take(48)) }, label = "Category", placeholder = "Text")
-            if (existing != null) {
+        Section {
+            Column(Modifier.padding(16.dp)) {
+                if (existing == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { RoomKind.entries.forEach { k -> Pill(k.label(), room.kind == k, { room = room.copy(kind = k) }) } }
+                    Spacer(Modifier.height(16.dp))
+                }
+                FetchTextField(room.name, { room = room.copy(name = it.take(48)) }, label = "Name", placeholder = "general")
                 Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Position", style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.weight(1f))
-                    val order = v.rooms.map { it.room }
-                    val i = order.indexOfFirst { it.id == room.id }
-                    IconBtn(FetchIcons.Upload, "Move up", { order.getOrNull(i - 1)?.let { above -> swap(vm, order[i], above) } }, enabled = i > 0, iconSize = 16.dp)
-                    IconBtn(FetchIcons.Download, "Move down", { order.getOrNull(i + 1)?.let { below -> swap(vm, order[i], below) } }, enabled = i in 0 until order.lastIndex, iconSize = 16.dp)
+                FetchTextField(room.topic, { room = room.copy(topic = it.take(280)) }, label = "Topic", placeholder = "Optional", singleLine = false)
+                Spacer(Modifier.height(14.dp))
+                FetchTextField(room.category, { room = room.copy(category = it.take(48)) }, label = "Category", placeholder = "Text")
+                if (existing != null) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Position", style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.weight(1f))
+                        val order = v.rooms.map { it.room }
+                        val i = order.indexOfFirst { it.id == room.id }
+                        IconBtn(FetchIcons.Upload, "Move up", { order.getOrNull(i - 1)?.let { above -> swap(vm, order[i], above) } }, enabled = i > 0, iconSize = 16.dp)
+                        IconBtn(FetchIcons.Download, "Move down", { order.getOrNull(i + 1)?.let { below -> swap(vm, order[i], below) } }, enabled = i in 0 until order.lastIndex, iconSize = 16.dp)
+                    }
+                }
+                if (room.kind != RoomKind.VOICE) {
+                    Spacer(Modifier.height(14.dp))
+                    Text("Slow mode", style = Fetch.type.label, color = c.textSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { SLOW.forEach { (n, l) -> Pill(l, room.slowmode == n, { room = room.copy(slowmode = n) }) } }
                 }
             }
-            if (room.kind != RoomKind.VOICE) {
-                Spacer(Modifier.height(14.dp))
-                Text("Slow mode", style = Fetch.type.label, color = c.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { SLOW.forEach { (n, l) -> Pill(l, room.slowmode == n, { room = room.copy(slowmode = n) }) } }
+        }
+        Section("who can see it") {
+            SwitchRow("Private room", private, subtitle = "Encrypted with its own key. Others don't even see its name.", icon = FetchIcons.Lock,
+                onCheckedChange = { on -> set(RoleW.EVERYONE, if (on) everyone.copy(allow = everyone.allow and Perm.VIEW.inv(), deny = everyone.deny or Perm.VIEW) else everyone.copy(deny = everyone.deny and Perm.VIEW.inv())) })
+            if (private) {
+                s.roles.filter { it.id != RoleW.EVERYONE }.forEach { r ->
+                    val o = room.overrides[r.id] ?: OverrideW()
+                    val sees = o.allow and Perm.VIEW != 0L
+                    SwitchRow(r.name, sees, icon = FetchIcons.Shield, onCheckedChange = { on -> set(r.id, if (on) o.copy(allow = o.allow or Perm.VIEW, deny = o.deny and Perm.VIEW.inv()) else o.copy(allow = o.allow and Perm.VIEW.inv())) })
+                }
+                Note("The owner" + (if (s.backup != null) " and the backup host" else "") + " can always read it.")
             }
         }
-        SectionLabel("who can see it")
-        SwitchRow("Private room", private, subtitle = "Encrypted with its own key. Others don't even see its name.", icon = FetchIcons.Lock,
-            onCheckedChange = { on -> set(RoleW.EVERYONE, if (on) everyone.copy(allow = everyone.allow and Perm.VIEW.inv(), deny = everyone.deny or Perm.VIEW) else everyone.copy(deny = everyone.deny and Perm.VIEW.inv())) })
-        if (private) {
-            s.roles.filter { it.id != RoleW.EVERYONE }.forEach { r ->
-                val o = room.overrides[r.id] ?: OverrideW()
-                val sees = o.allow and Perm.VIEW != 0L
-                SwitchRow(r.name, sees, icon = FetchIcons.Shield, onCheckedChange = { on -> set(r.id, if (on) o.copy(allow = o.allow or Perm.VIEW, deny = o.deny and Perm.VIEW.inv()) else o.copy(allow = o.allow and Perm.VIEW.inv())) })
+        Section("rules in this room") {
+            s.roles.forEach { r ->
+                val o = room.overrides[r.id]
+                val n = o?.let { java.lang.Long.bitCount((it.allow or it.deny) and Perm.VIEW.inv()) } ?: 0
+                ListRow(if (r.id == RoleW.EVERYONE) "Everyone" else r.name, onClick = { tuning = r }, trailing = { Chevron(if (n == 0) "same as server" else "$n changed") })
             }
-            Note("The owner" + (if (s.backup != null) " and the backup host" else "") + " can always read it.")
         }
-        SectionLabel("rules in this room")
-        s.roles.forEach { r ->
-            val o = room.overrides[r.id]
-            val n = o?.let { java.lang.Long.bitCount((it.allow or it.deny) and Perm.VIEW.inv()) } ?: 0
-            ListRow(if (r.id == RoleW.EVERYONE) "Everyone" else r.name, onClick = { tuning = r }, trailing = { Chevron(if (n == 0) "same as server" else "$n changed") })
-        }
-        if (existing != null) {
-            Spacer(Modifier.height(12.dp))
-            Hairline()
-            ListRow("Delete room", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true })
-        }
+        if (existing != null) Apart { ListRow("Delete room", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true }) }
     }
     tuning?.let { r ->
         FetchSheet(onDismiss = { tuning = null }) {
@@ -355,11 +368,13 @@ internal val STAFF_PERMS = listOf(
 private fun Roles(s: ServerStateW, onOpen: (ServerPage, String?) -> Unit) {
     val c = Fetch.colors
     Note("Higher roles outrank lower ones. Nobody can hand out more than they hold.")
-    s.roles.sortedByDescending { it.position }.forEach { r ->
-        val n = if (r.id == RoleW.EVERYONE) s.members.size else s.members.count { r.id in it.roles }
-        ListRow(if (r.id == RoleW.EVERYONE) "Everyone" else r.name, onClick = { onOpen(ServerPage.ROLE, r.id) }, trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically) { RoleDot(r); Chevron(people(n)) }
-        })
+    Section {
+        s.roles.sortedByDescending { it.position }.forEach { r ->
+            val n = if (r.id == RoleW.EVERYONE) s.members.size else s.members.count { r.id in it.roles }
+            ListRow(if (r.id == RoleW.EVERYONE) "Everyone" else r.name, onClick = { onOpen(ServerPage.ROLE, r.id) }, trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) { RoleDot(r); Chevron(people(n)) }
+            })
+        }
     }
     Text("", color = c.textMuted)
 }
@@ -385,7 +400,7 @@ private fun RoleEditor(v: ServerView, s: ServerStateW, item: String?, vm: Server
     Page(if (everyone) "Everyone" else existing?.name ?: "New role", v.name, onBack, bottom = {
         FetchButton(if (existing == null) "Create role" else "Save", { vm.run(ServerOp.PutRole(role), if (existing == null) null else "Saved"); if (existing == null) onBack() }, Modifier.fillMaxWidth(), enabled = role.name.isNotBlank() && role != existing)
     }) {
-        if (!everyone) Column(Modifier.padding(16.dp)) {
+        if (!everyone) Section { Column(Modifier.padding(16.dp)) {
             FetchTextField(role.name, { role = role.copy(name = it.take(48)) }, label = "Name", placeholder = "Greeter")
             Spacer(Modifier.height(14.dp))
             ColourField("Colour", role.color, { role = role.copy(color = it, color2 = if (it == 0L) 0 else role.color2) }, none = true)
@@ -405,20 +420,15 @@ private fun RoleEditor(v: ServerView, s: ServerStateW, item: String?, vm: Server
                 Spacer(Modifier.width(8.dp))
                 Pill("+", false, { role = role.copy(position = (role.position + 1).coerceAtMost(99)) }, Modifier.semantics { contentDescription = "Raise rank" })
             }
-        } else Note("What every member can do without any role.")
+        } } else Note("What every member can do without any role.")
         @Composable fun perms(title: String, list: List<Pair<Long, String>>) {
-            SectionLabel(title, Modifier.padding(top = 8.dp))
-            list.forEach { (bit, label) ->
+            Section(title, Modifier.padding(top = 8.dp)) { list.forEach { (bit, label) ->
                 SwitchRow(label, role.permissions and bit != 0L, enabled = mine and bit != 0L, onCheckedChange = { on -> role = role.copy(permissions = if (on) role.permissions or bit else role.permissions and bit.inv()) })
-            }
+            } }
         }
         perms("talking", MEMBER_PERMS)
         perms("running the place", STAFF_PERMS)
-        if (existing != null && !everyone) {
-            Spacer(Modifier.height(12.dp))
-            Hairline()
-            ListRow("Delete role", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true })
-        }
+        if (existing != null && !everyone) Apart { ListRow("Delete role", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = true }) }
     }
     if (deleting) ConfirmDialog("Delete ${role.name}?", "People lose what this role allowed.", "Delete", { vm.run(ServerOp.DeleteRole(role.id)); onBack() }, { deleting = false }, destructive = true)
 }
@@ -443,7 +453,7 @@ private fun Members(v: ServerView, s: ServerStateW, onOpen: (ServerPage, String?
 @Composable
 private fun MemberRow(v: ServerView, s: ServerStateW, m: MemberW, onClick: () -> Unit) {
     val c = Fetch.colors
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.plate().fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(m.name, v.avatar(m.id), size = 36.dp, presence = if (m.id in v.online) PresenceStatus.ONLINE else null)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -475,24 +485,25 @@ private fun Member(v: ServerView, s: ServerStateW, id: String?, vm: ServerViewMo
         )
         val roles = s.roles.filter { it.id != RoleW.EVERYONE }.sortedByDescending { it.position }
         if (v.can(Perm.MANAGE_ROLES) && (below || m.id == v.me)) {
-            SectionLabel("roles")
-            roles.forEach { r ->
-                val has = r.id in m.roles
-                SwitchRow(r.name, has, { on -> vm.run(ServerOp.SetRoles(m.id, if (on) m.roles + r.id else m.roles - r.id)) }, enabled = r.position < ServerRules.rank(s, v.me), extra = { RoleDot(r) })
+            Section("roles") {
+                roles.forEach { r ->
+                    val has = r.id in m.roles
+                    SwitchRow(r.name, has, { on -> vm.run(ServerOp.SetRoles(m.id, if (on) m.roles + r.id else m.roles - r.id)) }, enabled = r.position < ServerRules.rank(s, v.me), extra = { RoleDot(r) })
+                }
             }
         } else if (m.roles.isNotEmpty()) {
-            SectionLabel("roles")
-            roles.filter { it.id in m.roles }.forEach { ListRow(it.name, trailing = { RoleDot(it) }) }
+            Section("roles") {
+                roles.filter { it.id in m.roles }.forEach { ListRow(it.name, trailing = { RoleDot(it) }) }
+            }
         }
         MemberMarks(v, s, m, vm)
         if (v.can(Perm.MANAGE_ROLES) && below) {
-            SectionLabel("rights", Modifier.padding(top = 8.dp))
-            val n = java.lang.Long.bitCount(m.allow or m.deny)
-            ListRow("What ${m.name} may do", subtitle = "Set just for them, on top of roles", icon = FetchIcons.Sliders, onClick = { onOpen(ServerPage.RIGHTS, m.id) }, trailing = { Chevron(if (n == 0) "as roles say" else "$n changed") })
+            Section("rights", Modifier.padding(top = 8.dp)) {
+                val n = java.lang.Long.bitCount(m.allow or m.deny)
+                ListRow("What ${m.name} may do", subtitle = "Set just for them, on top of roles", icon = FetchIcons.Sliders, onClick = { onOpen(ServerPage.RIGHTS, m.id) }, trailing = { Chevron(if (n == 0) "as roles say" else "$n changed") })
+            }
         }
-        if (below && (v.can(Perm.KICK) || v.can(Perm.BAN))) {
-            Spacer(Modifier.height(12.dp))
-            Hairline()
+        if (below && (v.can(Perm.KICK) || v.can(Perm.BAN))) Apart {
             if (v.can(Perm.KICK)) ListRow("Revoke access", subtitle = "Coming back takes a new code and a new approval", icon = FetchIcons.Key, destructive = true, onClick = { asking = false })
             if (v.can(Perm.BAN)) ListRow("Ban", subtitle = "No code will work for them", icon = FetchIcons.Lock, destructive = true, onClick = { asking = true })
         }
@@ -527,7 +538,7 @@ private fun InviteRow(i: InviteItem, onShow: () -> Unit, onRevoke: () -> Unit) {
         i.invite.expiresAt == 0L -> "no end"
         else -> "until ${Time.short(i.invite.expiresAt).let { d -> if (Time.startOfDay(i.invite.expiresAt) == Time.startOfDay(System.currentTimeMillis())) d else "$d ${Time.clock(i.invite.expiresAt)}" }}"
     }
-    ListRow("By ${i.creator}", subtitle = "$left · $until", icon = FetchIcons.Key, onClick = if (i.code != null && i.usable) onShow else null, trailing = {
+    ListRow("By ${i.creator}", Modifier.plate(), subtitle = "$left · $until", icon = FetchIcons.Key, onClick = if (i.code != null && i.usable) onShow else null, trailing = {
         Row {
             if (i.code != null && i.usable) IconBtn(FetchIcons.Qr, "Show code", onShow, size = 36.dp, iconSize = 16.dp)
             IconBtn(FetchIcons.Trash, "Revoke invite", onRevoke, size = 36.dp, iconSize = 16.dp)
@@ -539,7 +550,7 @@ private fun InviteRow(i: InviteItem, onShow: () -> Unit, onRevoke: () -> Unit) {
 private fun Bans(v: ServerView, vm: ServerViewModel) {
     if (v.bans.isEmpty()) Note("Nobody is banned.")
     v.bans.forEach { b ->
-        ListRow(b.name, subtitle = "${b.id.take(8)} · ${Time.short(b.at)}", trailing = { FetchButton("Lift", { vm.run(ServerOp.Unban(b.id), "They can ask to join again") }, secondary = true) })
+        ListRow(b.name, Modifier.plate(), subtitle = "${b.id.take(8)} · ${Time.short(b.at)}", trailing = { FetchButton("Lift", { vm.run(ServerOp.Unban(b.id), "They can ask to join again") }, secondary = true) })
     }
 }
 
@@ -555,25 +566,27 @@ private fun Emoji(v: ServerView, vm: ServerViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { vm.setPicture("$kind:$name", uri); name = "" }
     }
-    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Pill("Emoji · ${v.emoji.size}", kind == "emoji", { kind = "emoji" })
-        Pill("Stickers · ${v.stickers.size}", kind == "sticker", { kind = "sticker" })
-    }
-    val all = if (kind == "emoji") v.emoji else v.stickers
-    if (may) Column(Modifier.padding(horizontal = 16.dp)) {
-        val ok = Regex("[a-z0-9_]{2,24}").matches(name)
-        FetchTextField(name, { name = it.lowercase().filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' }.take(24) }, label = "Name", placeholder = "skull_laugh", mono = true)
-        Spacer(Modifier.height(10.dp))
-        FetchButton(if (name in all) "Replace picture" else "Pick a picture", { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.fillMaxWidth(), enabled = ok, secondary = true, icon = FetchIcons.Image)
-    }
-    if (all.isEmpty()) Note(if (kind == "emoji") "No custom emoji yet. In a chat they're written as :name:." else "No stickers yet.")
-    val side = if (kind == "emoji") 34.dp else 84.dp
-    FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        all.toSortedMap().forEach { (n, bytes) ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = may, role = Role.Button) { removing = n }.padding(4.dp)) {
-                Picture(bytes, n, Modifier.size(side))
-                Spacer(Modifier.height(4.dp))
-                Text(n, style = Fetch.type.meta, color = c.textMuted, maxLines = 1)
+    Section {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Emoji · ${v.emoji.size}", kind == "emoji", { kind = "emoji" })
+            Pill("Stickers · ${v.stickers.size}", kind == "sticker", { kind = "sticker" })
+        }
+        val all = if (kind == "emoji") v.emoji else v.stickers
+        if (may) Column(Modifier.padding(horizontal = 16.dp)) {
+            val ok = Regex("[a-z0-9_]{2,24}").matches(name)
+            FetchTextField(name, { name = it.lowercase().filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' }.take(24) }, label = "Name", placeholder = "skull_laugh", mono = true)
+            Spacer(Modifier.height(10.dp))
+            FetchButton(if (name in all) "Replace picture" else "Pick a picture", { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.fillMaxWidth(), enabled = ok, secondary = true, icon = FetchIcons.Image)
+        }
+        if (all.isEmpty()) Note(if (kind == "emoji") "No custom emoji yet. In a chat they're written as :name:." else "No stickers yet.")
+        val side = if (kind == "emoji") 34.dp else 84.dp
+        FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            all.toSortedMap().forEach { (n, bytes) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = may, role = Role.Button) { removing = n }.padding(4.dp)) {
+                    Picture(bytes, n, Modifier.size(side))
+                    Spacer(Modifier.height(4.dp))
+                    Text(n, style = Fetch.type.meta, color = c.textMuted, maxLines = 1)
+                }
             }
         }
     }
@@ -598,19 +611,21 @@ private fun Backup(v: ServerView, s: ServerStateW, vm: ServerViewModel) {
     val invited = s.backupInvited?.let(s::member)
     if (backup != null || invited != null) {
         val m = backup ?: invited!!
-        SectionLabel(if (backup != null) "standing by" else "asked, not answered yet")
-        ListRow(m.name, subtitle = if (backup != null && !v.hosting) "Hosting right now" else null, trailing = {
-            FetchButton(if (backup != null) "Remove" else "Take back", { vm.run(ServerOp.SetBackup(null), "Done") }, secondary = true)
-        })
+        Section(if (backup != null) "standing by" else "asked, not answered yet") {
+            ListRow(m.name, subtitle = if (backup != null && !v.hosting) "Hosting right now" else null, trailing = {
+                FetchButton(if (backup != null) "Remove" else "Take back", { vm.run(ServerOp.SetBackup(null), "Done") }, secondary = true)
+            })
+        }
     }
-    SectionLabel(if (backup != null) "pick somebody else" else "pick somebody you trust")
-    val rest = s.members.filter { it.id != v.me && it.id != s.backup && it.id != s.backupInvited }
-    if (rest.isEmpty()) Note("Nobody else is here yet.")
-    rest.forEach { m ->
-        Row(Modifier.fillMaxWidth().clickable { asking = m }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(m.name, v.avatar(m.id), size = 32.dp)
-            Spacer(Modifier.width(12.dp))
-            Text(m.name, style = Fetch.type.body, color = c.text)
+    Section(if (backup != null) "pick somebody else" else "pick somebody you trust") {
+        val rest = s.members.filter { it.id != v.me && it.id != s.backup && it.id != s.backupInvited }
+        if (rest.isEmpty()) Note("Nobody else is here yet.")
+        rest.forEach { m ->
+            Row(Modifier.fillMaxWidth().clickable { asking = m }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(m.name, v.avatar(m.id), size = 32.dp)
+                Spacer(Modifier.width(12.dp))
+                Text(m.name, style = Fetch.type.body, color = c.text)
+            }
         }
     }
     asking?.let { m ->

@@ -1,5 +1,7 @@
 package com.fetch.feature.settings
 
+import com.fetch.core.designsystem.plated
+import com.fetch.core.designsystem.plate
 import com.fetch.core.designsystem.InSight
 import com.fetch.core.model.ProfileLook
 import androidx.compose.ui.unit.Density
@@ -145,10 +147,12 @@ internal fun ProfilePage(vm: SettingsViewModel) {
         ListRow("Save a banner template", subtitle = "A PNG that shows which part is used", icon = FetchIcons.Download, onClick = { template.launch("fetch-banner.png") })
         if (banner != null) ListRow("Remove banner", icon = FetchIcons.Close, onClick = { banner = null })
     }
-    FetchTextField(name, { name = it.take(40) }, label = "Name")
-    Spacer(Modifier.height(14.dp))
-    FetchTextField(about, { about = it.take(140) }, label = "About", placeholder = "A line about you", singleLine = false, maxLines = 3)
-    Spacer(Modifier.height(8.dp))
+    val framed = plated()
+    Column(if (framed) Modifier.wide().plate().padding(horizontal = 10.dp, vertical = 12.dp) else Modifier.padding(bottom = 8.dp)) {
+        FetchTextField(name, { name = it.take(40) }, label = "Name")
+        Spacer(Modifier.height(14.dp))
+        FetchTextField(about, { about = it.take(140) }, label = "About", placeholder = "A line about you", singleLine = false, maxLines = 3)
+    }
     Group("colours") {
         Column(Modifier.padding(horizontal = 16.dp)) {
             ColourField("Main", look.accent, { look = look.copy(accent = it, accent2 = if (it == 0L) 0 else look.accent2); draft = null }, none = true, onDrag = { draft = look.copy(accent = it) })
@@ -207,7 +211,7 @@ internal fun AppearancePage(vm: SettingsViewModel, draft: MutableState<Pair<Long
     val c = Fetch.colors
     val edge = Modifier.padding(horizontal = 16.dp)
     LaunchedEffect(s.accent, s.accent2) { if (draft.value == s.accent to s.accent2) draft.value = null }
-    Column(Modifier.wide().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+    Column(Modifier.wide().plate().padding(horizontal = if (plated()) 10.dp else 16.dp).padding(top = if (plated()) 10.dp else 0.dp, bottom = 12.dp)) {
         // On the way only the sample above changes colour. The whole app follows once, when the finger lets go.
         ColourField("Accent", s.accent, { v -> draft.value = v to s.accent2; vm.update { it.copy(accent = v) } }, onDrag = { draft.value = it to s.accent2 })
         ColourField("Fades into", s.accent2, { v -> draft.value = s.accent to v; vm.update { it.copy(accent2 = v) } }, Modifier.padding(top = 10.dp), none = true, onDrag = { draft.value = s.accent to it })
@@ -222,6 +226,7 @@ internal fun AppearancePage(vm: SettingsViewModel, draft: MutableState<Pair<Long
         if (s.scene != Preset.NONE.key) {
             Percent("Strength", s.sceneStrength, AppSettings.SCENE_STRENGTHS, { "$it %" }) { v -> vm.update { it.copy(sceneStrength = v) } }
             Percent("Speed", s.sceneSpeed, AppSettings.SCENE_SPEEDS, { if (it == 0) "still" else "$it %" }) { v -> vm.update { it.copy(sceneSpeed = v) } }
+            Percent("Behind text", s.plate, AppSettings.PLATES, { "$it %" }) { v -> vm.update { it.copy(plate = v) } }
             Choices(listOf(false, true), s.sceneTinted, { if (it) "In your accent" else "In its own colours" }, { v -> vm.update { it.copy(sceneTinted = v) } }, edge)
         }
     }
@@ -259,7 +264,7 @@ internal fun Percent(label: String, value: Int, range: IntRange, say: (Int) -> S
     val first = range.first; val wide = (range.last - range.first).toFloat()
     Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            Slide(label, (value - first) / wide, Brush.linearGradient(listOf(c.surfaceHighest, c.strokeStrong)), c.text) { v ->
+            Slide(label, (value - first) / wide, Brush.linearGradient(listOf(c.surfaceHighest, c.strokeStrong)), c.text, labelWidth = 84.dp) { v ->
                 val next = ((first + v * wide) / 5 + 0.5f).toInt() * 5
                 if (next != now) onChange(next)
             }
@@ -306,7 +311,7 @@ private fun Sample(vm: SettingsViewModel) {
     val r = when (s.bubbleStyle) { BubbleStyle.ROUNDED -> 18.dp; BubbleStyle.SHARP -> 4.dp; BubbleStyle.MINIMAL -> 10.dp }
     Column(Modifier.fillMaxWidth().testTag("look_sample")) {
         Box(Modifier.fillMaxWidth().scenery()) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = if (s.density == Spacing.COMPACT) 7.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.plate().padding(horizontal = 16.dp, vertical = if (s.density == Spacing.COMPACT) 7.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 ProfilePicture("Mia", null, size = 34.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
 import com.fetch.core.call.CallPhase
 import com.fetch.core.model.PresenceStatus
@@ -30,6 +31,7 @@ class CallTest {
     @Test fun `video, screen and hanging up`() = World().use { w ->
         val ada = w.account("Ada"); val bruno = w.account("Bruno")
         val (toBruno, _) = runBlocking { befriend(ada, bruno) }
+        runBlocking { ada.parts.settings.update { it.copy(callFold = true, callOpen = true) } }
         lateinit var keys: (androidx.compose.ui.input.key.KeyEvent) -> Boolean
         stageOf(ada, 980, 640, { CallInside(ada, remembered, {}, { keys = it }) }) {
             runBlocking { ada.parts.calls.start(toBruno, true) }
@@ -80,6 +82,48 @@ class CallTest {
                 assertEquals(name, listOf("Mute", "Camera", "Share", "Sounds", "End"), pressed.toList())
                 press("Call controls"); rest(600)
             }
+        }
+    }
+
+    /** Without the one button all of them stand in a row, whatever [BurstMenu] was told about being open. */
+    @Test fun `nothing folds unless asked to`() = World().use { w ->
+        val ada = w.account("Ada"); val side = mutableStateOf(CallSide.MIDDLE); val pressed = mutableListOf<String>()
+        val names = listOf("Mute", "Camera", "Share", "Speaker", "Sounds", "End")
+        // As narrow as the window of a call gets. A phone's row, with its smaller gaps, is in UiTest.
+        stageOf(ada, 348, 200, {
+            Box(Modifier.fillMaxSize().padding(12.dp)) {
+                BurstMenu(names.map { l -> MenuItem(FetchIcons.Mic, l, ends = l == "End") { pressed += l } }, false, { }, side.value, Unfold.GLITCH, muted = true, folds = false)
+            }
+        }) {
+            for (p in CallSide.entries) {
+                side.value = p; pressed.clear(); rest(100); shot("call/row-$p")
+                assertTrue("$p", !has("Call controls"))
+                val places = names.map { ui.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+                assertTrue("$p: $places", places.all { it.left >= 12f && it.right <= 336f && it.width >= 40f } && places.zipWithNext().all { (a, b) -> a.right <= b.left })
+                names.forEach { press(it) }
+                assertEquals("$p", names, pressed.toList())
+            }
+        }
+    }
+
+    /** Whoever had calls start folded still gets every button after the update, and may turn the one button on in the middle of a call. */
+    @Test fun `a call after an update shows every button`() = World().use { w ->
+        val ada = w.account("Ada"); val bruno = w.account("Bruno")
+        val (toBruno, _) = runBlocking { befriend(ada, bruno) }
+        runBlocking { ada.parts.settings.update { it.copy(callOpen = false) } }
+        stageOf(ada, 348, 596, { CallInside(ada, remembered, {}, {}) }) {
+            runBlocking { ada.parts.calls.start(toBruno, true) }
+            wait("the ring") { bruno.phase() == CallPhase.INCOMING }
+            runBlocking { bruno.parts.calls.accept(true) }
+            wait("the call", 25) { ada.phase() == CallPhase.ACTIVE }
+            rest(900); shot("call/row")
+            assertTrue(has("Mute") && has("End") && !has("Call controls"))
+            runBlocking { ada.parts.settings.update { it.copy(callFold = true) } }
+            wait("the one button") { has("Call controls") }; rest(900)
+            assertTrue("folded", !has("Mute")); assertEquals(CallPhase.ACTIVE, ada.phase())
+            runBlocking { ada.parts.settings.update { it.copy(callFold = false) } }
+            wait("the row") { !has("Call controls") }; rest(300); assertTrue(has("Mute"))
+            press("End"); wait("quiet") { ada.phase() == null }
         }
     }
 

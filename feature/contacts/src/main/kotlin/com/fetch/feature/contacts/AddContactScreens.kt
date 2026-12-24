@@ -1,5 +1,7 @@
 package com.fetch.feature.contacts
 
+import com.fetch.core.designsystem.framedPage
+import com.fetch.core.designsystem.plateAround
 import com.fetch.core.designsystem.scenery
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -57,7 +59,7 @@ fun AddContactScreen(onBack: () -> Unit, onSent: () -> Unit, vm: AddContactViewM
     }
     Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("Add contact", onBack = onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).framedPage()) {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Enter code", !scanning, { scanning = false })
@@ -128,6 +130,7 @@ private fun SentNotice(onDone: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("// request sealed and sent", style = Fetch.type.meta, color = c.textMuted)
         Spacer(Modifier.height(10.dp))
         Text("Waiting for them", style = Fetch.type.display, color = c.text)
@@ -141,6 +144,7 @@ private fun SentNotice(onDone: () -> Unit) {
         )
         Spacer(Modifier.height(28.dp))
         FetchButton("Done", onDone)
+        }
     }
 }
 
@@ -163,8 +167,10 @@ fun MyCodeScreen(onBack: () -> Unit, vm: MyCodeViewModel = hiltViewModel()) {
             Spacer(Modifier.height(24.dp))
             QrCard(payload, Modifier.widthIn(max = 260.dp).fillMaxWidth())
             Spacer(Modifier.height(12.dp))
-            Text(id.profile.displayName, style = Fetch.type.title, color = c.text)
-            Text("scan to send me a request", style = Fetch.type.meta, color = c.textMuted)
+            Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(id.profile.displayName, style = Fetch.type.title, color = c.text)
+                Text("scan to send me a request", style = Fetch.type.meta, color = c.textMuted)
+            }
             Spacer(Modifier.height(24.dp))
             Panel {
                 Column(Modifier.padding(16.dp)) {
@@ -202,6 +208,7 @@ fun MyCodeScreen(onBack: () -> Unit, vm: MyCodeViewModel = hiltViewModel()) {
             Spacer(Modifier.height(12.dp))
             Text(
                 "Anyone with both can ask to connect. A new password stops old ones from working; your contacts stay.",
+                modifier = Modifier.plateAround(),
                 style = Fetch.type.small,
                 color = c.textMuted,
             )

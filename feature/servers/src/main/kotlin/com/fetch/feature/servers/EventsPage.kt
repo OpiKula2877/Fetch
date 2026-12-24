@@ -1,5 +1,7 @@
 package com.fetch.feature.servers
 
+import androidx.compose.ui.Modifier
+import com.fetch.core.designsystem.plate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,7 +30,7 @@ internal fun Events(v: ServerView, vm: ServerViewModel, onOpen: (String, String?
     val planned by vm.planned.collectAsStateWithLifecycle()
     planned.forEach { e ->
         val room = v.rooms.firstOrNull { it.conversationId == e.conversationId } ?: return@forEach
-        ListRow(e.event.title, subtitle = "${moment(e.event.at)} · #${room.room.name} · ${e.going} going", icon = FetchIcons.Calendar, onClick = { onOpen(e.conversationId, e.threadRoot, e.messageId) }, trailing = { Chevron() })
+        ListRow(e.event.title, Modifier.plate(), subtitle = "${moment(e.event.at)} · #${room.room.name} · ${e.going} going", icon = FetchIcons.Calendar, onClick = { onOpen(e.conversationId, e.threadRoot, e.messageId) }, trailing = { Chevron() })
     }
     if (planned.isEmpty()) Note("Nothing is planned.")
     Note(if (v.can(Perm.EVENTS)) "Plan one in any text room: plus, then Event. Whoever says yes or maybe gets a reminder." else "Members with the right to plan events add them in the rooms.")

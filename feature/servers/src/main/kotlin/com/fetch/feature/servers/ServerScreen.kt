@@ -1,5 +1,8 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.plateEdge
+import com.fetch.core.designsystem.plateAround
+import com.fetch.core.designsystem.plate
 import com.fetch.core.designsystem.scenery
 import com.fetch.core.designsystem.AccentScope
 import com.fetch.core.call.CallCore
@@ -143,7 +146,7 @@ private fun ServerHome(
             if (v.state?.backupInvited == v.me) item { BackupAsk(vm) }
             if (planned.isNotEmpty()) item(key = "events") {
                 val e = planned.first()
-                ListRow(e.event.title, subtitle = moment(e.event.at) + if (planned.size > 1) " · ${planned.size - 1} more" else "", icon = FetchIcons.Calendar, onClick = { onOpenPage(ServerPage.EVENTS, null) }, trailing = { Chevron() })
+                ListRow(e.event.title, Modifier.plate(), subtitle = moment(e.event.at) + if (planned.size > 1) " · ${planned.size - 1} more" else "", icon = FetchIcons.Calendar, onClick = { onOpenPage(ServerPage.EVENTS, null) }, trailing = { Chevron() })
             }
             val groups = v.rooms.groupBy { it.room.category }
             groups.forEach { (category, rooms) ->
@@ -154,7 +157,7 @@ private fun ServerHome(
                 }
                 items(rooms, key = { it.conversationId }) { r ->
                     val inside = voice[r.conversationId].orEmpty()
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier.animateItem().plate()) {
                     RoomRow(r, inside.size, (if (r.conversationId == open) Modifier.background(c.surfaceHigh) else Modifier).combinedClickable(
                         onClick = { if (r.room.kind == RoomKind.VOICE) onVoice(r.conversationId) else onOpenRoom(r.conversationId, r.room.kind == RoomKind.FORUM) },
                         onLongClick = { actions = r },
@@ -192,21 +195,21 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Box(Modifier.clip(RoundedCornerShape(20.dp)).background(c.bg).padding(3.dp)) { Avatar(v.name, v.icon, size = 58.dp, square = true) }
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
+                Box(Modifier.weight(1f).padding(bottom = 4.dp)) { Column(Modifier.plateAround(10.dp, 6.dp)) {
                     NameText(v.name, Fetch.type.display, first = accent, second = v.state?.look?.accent2?.tintOrNull())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         HostDot(v.hostOnline && v.status == ServerStatus.ACTIVE)
                         Spacer(Modifier.width(6.dp))
                         Text(hostLine(v), style = Fetch.type.meta, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                }
+                } }
             }
             val about = v.state?.about.orEmpty()
-            if (about.isNotBlank()) Text(about, style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(top = 10.dp))
+            if (about.isNotBlank()) Text(about, style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(top = 10.dp).plateAround(10.dp, 6.dp))
             if (!v.hostOnline && v.status == ServerStatus.ACTIVE) {
                 Text(
                     "The host's device is offline. You can write; messages arrive when it's back" + if (v.state?.backup != null) " or the backup takes over." else ".",
-                    style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(top = 10.dp),
+                    style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(top = 10.dp).plateAround(10.dp, 6.dp),
                 )
             }
         }
@@ -263,7 +266,7 @@ internal fun roomIcon(kind: RoomKind) = when (kind) {
 @Composable
 internal fun Requests(v: ServerView, vm: ServerViewModel) {
     val c = Fetch.colors
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Panel(Modifier.padding(horizontal = plateEdge(), vertical = 6.dp)) {
         Text("// at the door", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
         v.requests.forEachIndexed { i, r ->
             if (i > 0) Hairline(inset = 14.dp)
@@ -285,7 +288,7 @@ internal fun Requests(v: ServerView, vm: ServerViewModel) {
 @Composable
 private fun BackupAsk(vm: ServerViewModel) {
     val c = Fetch.colors
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Panel(Modifier.padding(horizontal = plateEdge(), vertical = 6.dp)) {
         Column(Modifier.padding(14.dp)) {
             Text("Be the backup host?", style = Fetch.type.bodyStrong, color = c.text)
             Spacer(Modifier.height(4.dp))
@@ -305,7 +308,7 @@ private fun BackupAsk(vm: ServerViewModel) {
 @Composable
 private fun Gone(v: ServerView, onJoin: () -> Unit, onForget: () -> Unit) {
     val c = Fetch.colors
-    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(12.dp).plate(gap = false).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(v.note?.ifEmpty { null } ?: "You're not on this server", style = Fetch.type.title, color = c.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         val banned = v.note.orEmpty().startsWith("You were banned")
