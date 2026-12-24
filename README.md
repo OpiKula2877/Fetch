@@ -8,42 +8,57 @@ On a computer, Fetch can have accounts of its own, several in one window, or be 
 
 ## Screenshots
 
+### Windows
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/windows-chat.webp" alt="Fetch for Windows: chats, an open chat and the profile of the person in it"></td>
+    <td width="50%"><img src="docs/screenshots/windows-server.webp" alt="Fetch for Windows: a server room with a poll and the list of members"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Chats, with the other person beside them</sub></td>
+    <td align="center"><sub>A server and its members</sub></td>
+  </tr>
+</table>
+
+### Android
+
 <table>
   <tr>
     <td width="25%"><img src="docs/screenshots/server.webp" alt="A server with text, forum, private and voice rooms"></td>
     <td width="25%"><img src="docs/screenshots/memes.webp" alt="A room with a meme, reactions, a bot message and a poll"></td>
-    <td width="25%"><img src="docs/screenshots/gta.webp" alt="A room where a bot removed a message"></td>
+    <td width="25%"><img src="docs/screenshots/direct.webp" alt="A direct chat with a photo, a voice message and a screenshot notice"></td>
     <td width="25%"><img src="docs/screenshots/private.webp" alt="A private room encrypted with its own key"></td>
   </tr>
   <tr>
     <td align="center"><sub>Your own server</sub></td>
     <td align="center"><sub>Polls, reactions, custom emoji</sub></td>
-    <td align="center"><sub>A bot keeping order</sub></td>
+    <td align="center"><sub>Disappearing messages, screenshot notice</sub></td>
     <td align="center"><sub>Private room with its own key</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/chats.webp" alt="The list of chats"></td>
-    <td><img src="docs/screenshots/direct.webp" alt="A direct chat with a photo, a voice message and a screenshot notice"></td>
-    <td><img src="docs/screenshots/incoming-call.webp" alt="An incoming video call"></td>
-    <td><img src="docs/screenshots/video-call.webp" alt="A video call"></td>
+    <td><img src="docs/screenshots/chats.webp" alt="The list of chats over a moving backdrop"></td>
+    <td><img src="docs/screenshots/profile.webp" alt="A profile with a cat that reaches out of its banner, and a safety code"></td>
+    <td><img src="docs/screenshots/banners.webp" alt="Choosing colours, a banner and a frame for a profile"></td>
+    <td><img src="docs/screenshots/appearance.webp" alt="The Appearance page with its colour fields and backdrops"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Chats and groups</sub></td>
-    <td align="center"><sub>Disappearing messages, screenshot notice</sub></td>
-    <td align="center"><sub>Incoming call</sub></td>
-    <td align="center"><sub>Video call</sub></td>
+    <td align="center"><sub>Chats, over a moving backdrop</sub></td>
+    <td align="center"><sub>Profile and safety code</sub></td>
+    <td align="center"><sub>Colours, banners and frames</sub></td>
+    <td align="center"><sub>Any accent, any backdrop</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/video-call.webp" alt="A video call with its controls folded into one button"></td>
     <td><img src="docs/screenshots/voice-room.webp" alt="Six people in a voice room"></td>
-    <td><img src="docs/screenshots/screen-share.webp" alt="Someone sharing their screen in a voice room"></td>
+    <td><img src="docs/screenshots/screen-share.webp" alt="Someone sharing their screen in a voice room, with the controls unfolded"></td>
     <td><img src="docs/screenshots/bots.webp" alt="A bot with two timed rules"></td>
-    <td><img src="docs/screenshots/profile.webp" alt="A profile with a frame, an effect and a safety code"></td>
   </tr>
   <tr>
+    <td align="center"><sub>Video call, controls folded away</sub></td>
     <td align="center"><sub>Voice room</sub></td>
     <td align="center"><sub>Screen sharing</sub></td>
     <td align="center"><sub>Bots without code</sub></td>
-    <td align="center"><sub>Profile and safety code</sub></td>
   </tr>
 </table>
 
