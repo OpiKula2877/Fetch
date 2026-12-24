@@ -68,6 +68,11 @@ data class ConversationEntity(
     val sharedBy: String? = null,
     /** OWN or SHARED once picked. Until then the shared one shows as long as we have none of our own. */
     val backgroundMode: String? = null,
+    /** The colours and dimming that go with [background] and with [sharedBackground], as ChatLook in :core:protocol writes them. */
+    val look: String? = null,
+    val sharedLook: String? = null,
+    /** Where the shared picture can be fetched, to tell it again to whoever joins or when only the colours change. */
+    val sharedPicture: String? = null,
 )
 
 @Entity(

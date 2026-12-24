@@ -37,6 +37,19 @@ object Contrast {
         return c
     }
 
+    /**
+     * [first] and [second] as somebody picked them, and black or white to write on them. Between them the text can always
+     * be read; only two colours too far apart for that move towards each other, as little as it takes.
+     */
+    fun onto(first: Color, second: Color? = null, target: Float = 4.5f): Triple<Color, Color?, Color> {
+        val both = listOfNotNull(first, second)
+        val dark = Color(0xFF050505)
+        val text = if (both.minOf { ratio(dark, it) } >= both.minOf { ratio(Color.White, it) }) dark else Color.White
+        val away = if (text == dark) Color.White else Color.Black
+        fun fit(c: Color): Color { var n = c; var i = 0; while (ratio(text, n) < target && i++ < 40) n = lerp(n, away, 0.06f); return n }
+        return Triple(fit(first), second?.let(::fit), text)
+    }
+
     /** Alpha of a black scrim (0..1) needed over a background of [bgLuminance]. */
     fun scrimFor(text: Color, bgLuminance: Float, target: Float = 7f): Float {
         val lt = luminance(text)

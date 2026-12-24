@@ -39,6 +39,7 @@ import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.ProfileLookW
 import com.fetch.core.protocol.WireJson
+import com.fetch.core.protocol.ChatLook
 import com.fetch.core.protocol.fx
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -46,6 +47,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** What a chat wears. */
+data class ChatDress(val background: String? = null, val look: ChatLook = ChatLook())
 
 data class ConversationDetail(
     val conversation: Conversation,
@@ -58,6 +62,11 @@ data class ConversationDetail(
     /** The background everybody here may use, if somebody set one. */
     val shared: String? = null,
     val usesShared: Boolean = false,
+    /** The colours and dimming that go with [background]. */
+    val look: ChatLook = ChatLook(),
+    /** Both to choose from, whichever is in use: our own, and the one everybody shares or null while there is none. */
+    val own: ChatDress = ChatDress(),
+    val ours: ChatDress? = null,
 )
 
 data class FoundMessage(val id: String, val conversationId: String, val threadRootId: String?, val place: String, val author: String, val text: String, val at: Long)
@@ -103,12 +112,18 @@ class ChatRepository @Inject constructor(
         combine(conversations.observe(id), contacts.observeAll(), engine.typing) { c, people, typing ->
             c ?: return@combine null
             val peer = people.firstOrNull { it.id == c.peerId }
+            val ours = if (c.sharedBackground == null && c.sharedLook == null) null else ChatDress(c.sharedBackground, ChatLook.read(c.sharedLook))
+            val own = ChatDress(c.background, ChatLook.read(c.look))
+            val sharing = c.backgroundMode == SHARED || c.backgroundMode == null && c.background == null && c.look == null && ours != null
             ConversationDetail(
                 conversation = c.toModel(peer, typing[c.id].orEmpty()),
-                background = if (c.backgroundMode == SHARED || c.backgroundMode == null && c.background == null && c.sharedBackground != null) c.sharedBackground?.takeUnless { it.startsWith(MessagingEngine.REMOTE) || it.startsWith(LinkCopy.ON_PHONE) }
-                    else c.background?.takeUnless { it.startsWith(LinkCopy.ON_PHONE) },
+                // A picture may still be on its way.
+                background = (if (sharing) c.sharedBackground else c.background)?.takeUnless { it.startsWith(MessagingEngine.REMOTE) || it.startsWith(LinkCopy.ON_PHONE) },
+                look = if (sharing) ours?.look ?: ChatLook() else own.look,
+                own = own,
+                ours = ours,
                 shared = c.sharedBackground,
-                usesShared = c.sharedBackground != null && (c.backgroundMode == SHARED || c.backgroundMode == null && c.background == null),
+                usesShared = sharing && ours != null,
                 draft = c.draft,
                 isGroup = c.type == ConversationType.GROUP.name,
                 myRole = c.myRole?.let { r -> GroupRole.entries.firstOrNull { it.name.equals(r, true) } },
@@ -213,11 +228,13 @@ class ChatRepository @Inject constructor(
 
     suspend fun setMuted(id: String, muted: Boolean) { conversations.setMuted(id, muted); line.phone?.tell(Act.Mute(id, muted)) }
     suspend fun setPinned(id: String, pinned: Boolean) { conversations.setPinned(id, pinned); line.phone?.tell(Act.Pin(id, pinned)) }
-    suspend fun setBackground(id: String, background: String?) {
+    /** Without a [look] the one there is stays. */
+    suspend fun setBackground(id: String, background: String?, look: ChatLook? = null) {
         val picture = if (line.phone == null) null else background?.takeIf { it.startsWith(PICTURE) }?.let { media.keepBackground(it.removePrefix(PICTURE)) }
         conversations.setBackground(id, picture?.let { PICTURE + it.first } ?: background)
+        if (look != null) conversations.setLook(id, look.write())
         conversations.setBackgroundMode(id, OWN)
-        line.phone?.tell(Act.Background(id, if (picture == null) background else PICTURE, picture?.second))
+        line.phone?.tell(Act.Background(id, if (picture == null) background else PICTURE, picture?.second, look))
     }
     /** Use the background everybody shares, or our own. */
     suspend fun useShared(id: String, on: Boolean) { conversations.setBackgroundMode(id, if (on) SHARED else OWN); line.phone?.tell(Act.UseShared(id, on)) }

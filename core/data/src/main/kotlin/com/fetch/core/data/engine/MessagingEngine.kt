@@ -47,6 +47,7 @@ import com.fetch.core.nostr.RelayPool
 import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
+import com.fetch.core.protocol.ChatLook
 import com.fetch.core.protocol.ContactCode
 import com.fetch.core.protocol.ContactProof
 import com.fetch.core.protocol.Content
@@ -75,6 +76,7 @@ import com.fetch.core.protocol.SessionSetup
 import com.fetch.core.protocol.WireJson
 import com.fetch.core.protocol.fx
 import com.fetch.core.protocol.wire
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -741,11 +743,14 @@ class MessagingEngine @Inject constructor(
 
     // ───────────────────────── shared background ─────────────────────────
 
-    /** Sets the background everybody in the chat may use. [value] is a preset, or empty with a [picture]; both empty removes it. */
-    suspend fun setShared(conversationId: String, value: String, picture: Body.Media? = null, localPath: String? = null): Unit = phone?.let { it.ask(Act.Share(conversationId, value, picture)); Unit } ?: locked {
+    /**
+     * Sets the background everybody in the chat may use. [value] is a preset, or empty with a [picture]; both empty removes it.
+     * Without a [look] the colours and the dimming stay as they are.
+     */
+    suspend fun setShared(conversationId: String, value: String, picture: Body.Media? = null, localPath: String? = null, look: ChatLook? = null): Unit = phone?.let { it.ask(Act.Share(conversationId, value, picture, look)); Unit } ?: locked {
         val conv = conversations.get(conversationId) ?: return@locked
         if (conv.left) throw FetchException("You're no longer in this group")
-        val b = Body.Backdrop(value, maxOf(clock.now(), conv.sharedAt + 1), picture)
+        val b = Body.Backdrop(value, maxOf(clock.now(), conv.sharedAt + 1), picture, look?.clean() ?: ChatLook.read(conv.sharedLook))
         applyShared(conversationId, b, me, "You", localPath)
         val c = content(conversationId, 0, b)
         deliver(conv, c, c.messageId)
@@ -754,18 +759,32 @@ class MessagingEngine @Inject constructor(
     private suspend fun applyShared(convId: String, b: Body.Backdrop, by: String, name: String, localPath: String? = null) {
         if (b.at > clock.now() + 10 * 60_000) return
         val conv = conversations.get(convId) ?: return
+        val look = b.look?.clean()?.write() ?: if (b.look == null) conv.sharedLook else null
         val stored = when {
+            // Only the look around it is new.
+            b.picture?.let { samePicture(conv, it) } == true -> conv.sharedBackground
             localPath != null -> "image:$localPath"
             b.picture != null -> REMOTE + WireJson.encodeToString(Body.serializer(), b.picture!!)
             else -> b.value.take(64).takeIf { it.isNotEmpty() && !it.startsWith("image:") }
         }
-        if (conversations.setShared(convId, stored, b.at, by) == 0) return
+        // Small ones travel inside the message and are read from their file again. Kept here they would go to a linked computer with every message.
+        val source = b.picture?.takeIf { it.url != null }?.let { WireJson.encodeToString(Body.serializer(), it) }
+        if (conversations.setShared(convId, stored, look, source, b.at, by) == 0) return
         // Known only to be passed on to people who join later.
         shared[convId] = b
         if (conv.sharedBackground != stored) {
             systemMessage(convId, SystemEvent.BACKGROUND, if (stored == null) "$name removed the shared background" else "$name set a shared background")
-        }
+        } else if (conv.sharedLook != look) systemMessage(convId, SystemEvent.BACKGROUND, "$name changed how this chat looks")
     }
+
+    private fun samePicture(conv: ConversationEntity, p: Body.Media): Boolean {
+        val held = conv.sharedBackground?.takeIf { it.startsWith("image:") }?.let { File(it.removePrefix("image:").substringBefore('?')) } ?: return false
+        val small = p.inline
+        return if (small != null) held.length() == small.size.toLong() && held.readBytes().contentEquals(small)
+        else p.sha256 != null && held.exists() && pictureOf(conv.sharedPicture)?.sha256 == p.sha256
+    }
+
+    private fun pictureOf(text: String?): Body.Media? = text?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it) }.getOrNull() } as? Body.Media
 
     private val shared = java.util.concurrent.ConcurrentHashMap<String, Body.Backdrop>()
 
@@ -1210,9 +1229,11 @@ class MessagingEngine @Inject constructor(
     private suspend fun sharedOf(convId: String): Body.Backdrop? {
         shared[convId]?.let { return it }
         val c = conversations.get(convId)?.takeIf { it.sharedAt > 0 } ?: return null
-        val v = c.sharedBackground ?: return null
+        val look = ChatLook.read(c.sharedLook)
+        val v = c.sharedBackground ?: return if (c.sharedLook == null) null else Body.Backdrop("", c.sharedAt, look = look)
+        val picture = pictureOf(c.sharedPicture) ?: pictureOf(v.takeIf { it.startsWith(REMOTE) }?.removePrefix(REMOTE))
         // A picture that is on this phone only can't be passed on without uploading it again.
-        return if (v.startsWith("image:") || v.startsWith(REMOTE)) null else Body.Backdrop(v, c.sharedAt)
+        return if (picture != null) Body.Backdrop("", c.sharedAt, picture, look) else if (v.startsWith("image:") || v.startsWith(REMOTE)) null else Body.Backdrop(v, c.sharedAt, look = look)
     }
 
     private suspend fun Batch.onGroupLeave(from: IdentityW, groupId: String) {

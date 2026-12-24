@@ -52,10 +52,12 @@ object Mouse {
 /** Menus and small forms, next to where the mouse was pressed. A press anywhere else or Escape closes them. */
 @Composable
 fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalLocked.current) return
     val c = Fetch.colors
     val at = remember { Mouse.at }
     val come = remember { Animatable(0f) }
     LaunchedEffect(Unit) { come.animateTo(1f, tween(130)) }
+    LocalCovers.current.Cover()
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Black.copy(alpha = 0.28f))) {
         with(Mouse) {
             Box(Modifier.fillMaxSize().watched().pointerInput(Unit) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(); if (e.type == PointerEventType.Press && e.changes.none { it.isConsumed }) onDismiss() } } }) {

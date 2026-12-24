@@ -27,7 +27,7 @@ class TestRelay : AutoCloseable {
     @Volatile var drop: (JsonObject) -> Boolean = { false }
     val url: String
     val media: String
-    private val blobs = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    val blobs = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
     init {
         server.dispatcher = object : Dispatcher() {

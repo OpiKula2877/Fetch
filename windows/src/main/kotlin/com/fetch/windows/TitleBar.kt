@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.fetch.core.designsystem.Covers
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.LocalMotion
@@ -51,8 +52,9 @@ import kotlin.random.Random
 class Grip {
     @Volatile var bar: Rect = Rect.Zero
     private val buttons = java.util.concurrent.ConcurrentHashMap<Any, Rect>()
-    /** Off while something lies over the whole window. */
-    fun free(x: Int, y: Int): Boolean { val p = Offset(x.toFloat(), y.toFloat()); return bar.contains(p) && buttons.values.none { it.contains(p) } }
+    /** What lies over the bar right now. A press there is meant for it. */
+    val covers = Covers()
+    fun free(x: Int, y: Int): Boolean { val p = Offset(x.toFloat(), y.toFloat()); return !covers.any && bar.contains(p) && buttons.values.none { it.contains(p) } }
 
     fun Modifier.button(): Modifier = composed {
         val key = remember { Any() }

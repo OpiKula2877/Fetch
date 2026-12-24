@@ -8,6 +8,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContrastTest {
+    @Test fun text_canBeReadOnAnyPairOfColours_andOneColourIsLeftAlone() {
+        val some = listOf(0xFF000000, 0xFFFFFFFF, 0xFF0000FF, 0xFFFFFF00, 0xFFFF0000, 0xFF00FF00, 0xFF777777, 0xFF3A1D78, 0xFFE8A0B0).map { Color(it) }
+        some.forEach { a ->
+            assertEquals(a, Contrast.onto(a).first)
+            (some + null).forEach { b ->
+                val (x, y, text) = Contrast.onto(a, b)
+                listOfNotNull(x, y).forEach { assertTrue("$a $b: ${Contrast.ratio(text, it)}", Contrast.ratio(text, it) >= 4.5f) }
+            }
+        }
+    }
+
     private val black = Color(0xFF000000)
     private val palette = FetchColors()
 

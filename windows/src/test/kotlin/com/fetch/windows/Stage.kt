@@ -46,6 +46,7 @@ class Stage(val ui: DesktopComposeUiTest) {
     val remembered = BackStack()
     val goals = MutableStateFlow<Pair<String, Goal>?>(null)
     val keys = Keys()
+    val grip = Grip()
 
     /** Everything drawn right now, with whatever lies on top, into `build/shots/<name>.png`. */
     fun shot(name: String) {
@@ -86,6 +87,10 @@ class Stage(val ui: DesktopComposeUiTest) {
     }
     /** The mouse to this place, from another one. */
     fun hover(x: Float, y: Float) { ui.onAllNodes(isRoot()).onFirst().performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(x + 5, y)); moveTo(androidx.compose.ui.geometry.Offset(x, y)) }; rest(200) }
+    /** Keys of a real keyboard, to whatever has the focus. */
+    fun type(keys: List<Key>) { keys.forEach { k -> ui.onAllNodes(isRoot()).onLast().performKeyInput { pressKey(k) } }; rest(300) }
+    /** What the picture of the window has at this place, in pixels. */
+    fun colourAt(x: Int, y: Int): Int { ui.waitForIdle(); return ui.captureToImage().toAwtImage().getRGB(x, y) and 0xFFFFFF }
     fun escape() { ui.onAllNodes(isRoot()).onLast().performKeyInput { pressKey(Key.Escape) }; rest(400) }
     fun plus(what: String) { press("Add to message"); click(what) }
     /** The right button on the last such text: the chat comes after the list, which shows the newest message too. */
@@ -110,7 +115,7 @@ private fun onWindowThread(act: () -> Unit) {
 
 /** Puts [desk] on a stage of the given size in dp, drawn [scale] times as fine. */
 fun stage(desk: Desk, width: Int = 1180, height: Int = 760, scale: Float = 1f, act: Stage.() -> Unit) =
-    onStage((width * scale).toInt(), (height * scale).toInt(), { s -> CompositionLocalProvider(LocalDensity provides Density(scale)) { Shell(desk, s.keys, Grip(), WindowMoves({}, {}, {}, false), s.goals, onOpenCall = {}, intro = false) } }, act)
+    onStage((width * scale).toInt(), (height * scale).toInt(), { s -> CompositionLocalProvider(LocalDensity provides Density(scale)) { Shell(desk, s.keys, s.grip, WindowMoves({}, {}, {}, false), s.goals, onOpenCall = {}, intro = false) } }, act)
 
 /** The inside of one of the small windows, as [account] sees it. */
 fun stageOf(account: Account, width: Int, height: Int, content: @Composable Stage.() -> Unit, act: Stage.() -> Unit) =

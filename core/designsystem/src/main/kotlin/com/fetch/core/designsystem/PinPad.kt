@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
@@ -52,17 +64,33 @@ fun PinDots(length: Int, filled: Int, errorKey: Int, modifier: Modifier = Modifi
     }
 }
 
-/** Hairline numeric keypad. [extra] sits bottom-left (biometric, for example). */
+/**
+ * Hairline numeric keypad. [extra] sits bottom-left (biometric, for example). A real keyboard types into it as well,
+ * with the row above the letters or the block beside them, and Enter does [onEnter].
+ */
 @Composable
 fun PinPad(
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     extra: (@Composable () -> Unit)? = null,
+    onEnter: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val rows = listOf("123", "456", "789")
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val typed = { e: KeyEvent ->
+        val digit = digit(e.key)
+        when {
+            e.type != KeyEventType.KeyDown || e.isCtrlPressed || e.isAltPressed || e.isMetaPressed -> false
+            digit != null -> { onDigit(digit); true }
+            e.key == Key.Backspace || e.key == Key.Delete -> { onDelete(); true }
+            onEnter != null && (e.key == Key.Enter || e.key == Key.NumPadEnter) -> { onEnter(); true }
+            else -> false
+        }
+    }
+    Column(modifier.onKeyEvent(typed).focusRequester(focus).focusable(), horizontalAlignment = Alignment.CenterHorizontally) {
         rows.forEach { r ->
             Row {
                 r.forEach { d ->
@@ -81,6 +109,21 @@ fun PinPad(
             }
         }
     }
+}
+
+/** By the place of the key and not by what it writes: a Czech keyboard has ě, š and č up there. */
+private fun digit(k: Key): Char? = when (k) {
+    Key.Zero, Key.NumPad0 -> '0'
+    Key.One, Key.NumPad1 -> '1'
+    Key.Two, Key.NumPad2 -> '2'
+    Key.Three, Key.NumPad3 -> '3'
+    Key.Four, Key.NumPad4 -> '4'
+    Key.Five, Key.NumPad5 -> '5'
+    Key.Six, Key.NumPad6 -> '6'
+    Key.Seven, Key.NumPad7 -> '7'
+    Key.Eight, Key.NumPad8 -> '8'
+    Key.Nine, Key.NumPad9 -> '9'
+    else -> null
 }
 
 @Composable

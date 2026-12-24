@@ -26,6 +26,7 @@ import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -63,6 +64,7 @@ import com.fetch.core.call.CallState
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.IconBtn
+import com.fetch.core.designsystem.LocalCovers
 import com.fetch.core.designsystem.Mouse
 import com.fetch.core.designsystem.Pill
 import com.fetch.core.model.PresenceStatus
@@ -140,10 +142,10 @@ private fun Large(account: Account, s: CallState, stand: CallStand, onApp: () ->
         }
         LaunchedEffect(stand.raise) { window.isMinimized = false; this@Window.window.toFront(); this@Window.window.requestFocus() }
         Frame(account, back) {
-            Column(Modifier.fillMaxSize().background(Fetch.colors.bg)) {
+            CompositionLocalProvider(LocalCovers provides grip.covers) { Column(Modifier.fillMaxSize().background(Fetch.colors.bg)) {
                 TitleBar(grip, window.moves(shrink), null, {}, null, {})
                 CallInside(account, back, onSmall = shrink, onKeys = { keys = it })
-            }
+            } }
         }
     }
 }

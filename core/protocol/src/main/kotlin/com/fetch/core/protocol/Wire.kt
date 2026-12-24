@@ -25,6 +25,29 @@ val WireJson = Json {
     classDiscriminator = "t"
 }
 
+/** How a chat looks besides its background. A colour of 0 is the usual one. */
+@Serializable
+data class ChatLook(
+    /** How much of the background is covered in black, in percent. At 0 a picture is shown as it is. */
+    @SerialName("d") val dim: Int = 0,
+    /** The bubbles of whoever is looking, and the colour they fade into. */
+    @SerialName("m") val mine: Long = 0,
+    @SerialName("m2") val mine2: Long = 0,
+    /** Everybody else's bubbles. */
+    @SerialName("t") val theirs: Long = 0,
+) {
+    /** What came from somebody else, made to fit. */
+    fun clean() = ChatLook(dim.coerceIn(0, MAX_DIM), solid(mine), if (mine == 0L) 0 else solid(mine2), solid(theirs))
+    fun write(): String? = takeIf { it != ChatLook() }?.let { WireJson.encodeToString(serializer(), it) }
+
+    companion object {
+        /** Darker than this there would be nothing left to see. */
+        const val MAX_DIM = 90
+        private fun solid(c: Long) = if (c == 0L) 0L else 0xFF000000L or (c and 0xFFFFFFL)
+        fun read(text: String?): ChatLook = text?.let { runCatching { WireJson.decodeFromString(serializer(), it).clean() }.getOrNull() } ?: ChatLook()
+    }
+}
+
 /** Public keys of a person, hex encoded. */
 @Serializable
 data class IdentityW(
@@ -291,9 +314,12 @@ sealed class Body {
 
     // Since 1.1. Older versions drop kinds they don't know, so these are never numbered: a number would leave a hole.
 
-    /** The background everybody in a chat may share. The latest [at] wins; an empty [value] takes it away. */
+    /**
+     * The background everybody in a chat may share. The latest [at] wins; an empty [value] takes it away.
+     * [look] came with 1.2.2 and always goes along since: without it the sender doesn't know looks, and the one there is stays.
+     */
     @Serializable @SerialName("backdrop")
-    data class Backdrop(val value: String, val at: Long, @SerialName("p") val picture: Media? = null) : Body()
+    data class Backdrop(val value: String, val at: Long, @SerialName("p") val picture: Media? = null, @SerialName("l") val look: ChatLook? = null) : Body()
 
     /** "I opened these and they burned." */
     @Serializable @SerialName("burned")

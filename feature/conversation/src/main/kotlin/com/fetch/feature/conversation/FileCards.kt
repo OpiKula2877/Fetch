@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.call.FileState
 import com.fetch.core.designsystem.Device
@@ -58,6 +57,7 @@ import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.IconBtn
+import com.fetch.core.designsystem.WholeScreen
 import com.fetch.core.model.Message
 import com.fetch.core.protocol.Fx
 import kotlinx.coroutines.Dispatchers
@@ -160,7 +160,7 @@ fun FilmViewer(file: File, name: String, onDismiss: () -> Unit) {
     val state = remember(file) { FilmState() }
     var controls by remember { mutableStateOf(true) }
     LaunchedEffect(controls, state.playing) { if (controls && state.playing) { delay(2_800); controls = false } }
-    Dialog(onDismiss, Device.wholeScreen) {
+    WholeScreen(onDismiss) {
         Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { controls = !controls } }, contentAlignment = Alignment.Center) {
             Film(file, state, if (state.ratio > 0) Modifier.aspectRatio(state.ratio) else Modifier.fillMaxWidth().aspectRatio(16 / 9f))
             if (state.failed) Text("This ${Device.NAME} can't play that video. Save a copy and try another app.", style = Fetch.type.small, color = Color.White, modifier = Modifier.padding(40.dp))

@@ -1,6 +1,7 @@
 package com.fetch.windows
 
 import androidx.room.useReaderConnection
+import androidx.room.useWriterConnection
 import com.fetch.core.data.LinkCopy
 import com.fetch.core.database.LinkCopier
 import com.fetch.core.database.LinkTables
@@ -9,6 +10,7 @@ import com.fetch.core.link.Linking
 import com.fetch.core.model.MessageKind
 import com.fetch.core.model.PresenceStatus
 import com.fetch.core.protocol.Act
+import com.fetch.core.protocol.ChatLook
 import com.fetch.core.protocol.LinkCode
 import com.fetch.core.protocol.LinkMsg
 import kotlinx.coroutines.delay
@@ -112,6 +114,59 @@ class LinkTest {
             e.sendText(room, "in a room")
             until("the phone's room") { "in a room" in ada.texts(room) }
             assertTrue(pc.parts.servers.invite(s, 1, 3_600_000).isNotBlank())
+        }
+    }
+
+    @Test fun `the look of a chat is set from the computer too`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            val (a, b) = befriend(ada, bruno)
+            val pc = w.link(ada)
+            until("the chat") { pc.parts.chats.conversations().first().any { it.id == a } }
+            suspend fun Account.dress(id: String) = parts.chats.conversation(id).first()!!
+            // A small photo travels inside the message, a large one is fetched from the media server.
+            listOf(40, 900).forEachIndexed { i, side ->
+                val photo = java.io.File(w.folder("things").apply { mkdirs() }, "$side.jpg")
+                val noise = java.util.Random(1)
+                val img = java.awt.image.BufferedImage(side, side, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { repeat(side * side) { setRGB(it % side, it / side, noise.nextInt()) } }
+                javax.imageio.ImageIO.write(img, "jpg", photo)
+                val first = ChatLook(dim = 10 + i, mine = 0xFF204080)
+                pc.parts.media.shareLook(a, pc.parts.media.draftBackground(android.net.Uri.fromFile(photo)), first)
+                until("Bruno sees $side") { bruno.dress(b).let { it.look == first && it.usesShared } }
+                until("the picture of $side at Bruno's") { bruno.parts.media.fetchBackground(b); bruno.dress(b).background?.startsWith("image:") == true }
+                until("the phone has it") { ada.parts.media.fetchBackground(a); ada.dress(a).let { it.look == first && it.background?.startsWith("image:") == true } }
+                until("the computer has it back") { pc.parts.media.fetchBackground(a); pc.dress(a).let { it.look == first && it.background?.startsWith("image:") == true } }
+                val held = bruno.dress(b).background
+                val then = ChatLook(dim = 50 + i, theirs = 0xFF802040)
+                pc.parts.media.shareLook(a, pc.dress(a).ours!!.background, then)
+                until("only the look is new") { bruno.dress(b).look == then }
+                assertEquals("the same picture stays", held, bruno.dress(b).background)
+            }
+            pc.parts.chats.setBackground(a, "preset:space", ChatLook(dim = 30)); pc.parts.chats.useShared(a, false)
+            until("the phone's own look") { ada.dress(a).let { it.own.look.dim == 30 && it.background == "preset:space" } }
+            assertEquals(51, bruno.dress(b).look.dim)
+        }
+    }
+
+    @Test fun `a database from before looks is brought up to date`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            val (a, b) = befriend(ada, bruno)
+            bruno.parts.engine.sendText(b, "from before"); until("it") { ada.texts(a).isNotEmpty() }
+            ada.parts.chats.setBackground(a, "preset:space")
+            ada.parts.database.useWriterConnection { c ->
+                // They name every column, and are written anew when they differ.
+                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'link_conversations%'") { q -> buildList { while (q.step()) add(q.getText(0)) } }
+                assertTrue(triggers.isNotEmpty()); triggers.forEach { t -> c.usePrepared("DROP TRIGGER `$t`") { it.step() } }
+                listOf("look", "sharedLook", "sharedPicture").forEach { col -> c.usePrepared("ALTER TABLE conversations DROP COLUMN $col") { it.step() } }
+                c.usePrepared("PRAGMA user_version = 6") { it.step() }
+            }
+            w.close("Ada")
+            val again = w.reopen("Ada")
+            assertEquals(listOf("from before"), again.texts(a))
+            val d = again.parts.chats.conversation(a).first()!!
+            assertEquals("preset:space", d.background); assertEquals(ChatLook(), d.look)
+            again.parts.chats.setBackground(a, null, ChatLook(dim = 5)); assertEquals(5, again.parts.chats.conversation(a).first()!!.look.dim)
         }
     }
 

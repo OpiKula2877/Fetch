@@ -43,14 +43,13 @@ internal val MessageEntity.effect: Fx?
 /** Takes no effect along that belongs to its chat, its moment or its reader. */
 internal fun forwardable(m: MessageEntity): Boolean =
     !m.deleted && m.kind != MessageKind.SYSTEM.name && m.kind != MessageKind.POLL.name &&
-        m.fx !in setOf(Fx.SEALED, Fx.BOMB, Fx.CAPSULE, Fx.BURN, Fx.INK, Fx.NUKE, Fx.SWEEP, Fx.GAME, Fx.MOVE)
+        m.fx !in setOf(Fx.SEALED, Fx.BOMB, Fx.CAPSULE, Fx.BURN, Fx.NUKE, Fx.SWEEP, Fx.GAME, Fx.MOVE)
 
 /** One line about a message, for lists, replies and notifications. */
 fun previewOf(kind: String?, body: String?, fx: String?, deleted: Boolean = false): String? = when {
     kind == null -> null
     fx == Fx.BURN && deleted -> "Burned"
     deleted -> "Message deleted"
-    fx == Fx.INK -> "Invisible ink"
     fx == Fx.STICKER -> "Sticker"
     fx == Fx.CLIP -> "Sound"
     fx == Fx.ROUND -> "Video message"

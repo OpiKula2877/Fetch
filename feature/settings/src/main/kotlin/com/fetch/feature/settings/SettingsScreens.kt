@@ -340,6 +340,7 @@ private fun PinSetupSheet(title: String, fixedLength: Int?, onDone: (String) -> 
                     if (fixedLength != null && entered.length == fixedLength) submit()
                 },
                 onDelete = { entered = entered.dropLast(1) },
+                onEnter = { if (fixedLength == null && entered.length >= 4) submit() },
             )
             if (fixedLength == null) {
                 Spacer(Modifier.height(8.dp))

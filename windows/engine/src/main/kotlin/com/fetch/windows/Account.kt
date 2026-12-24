@@ -120,12 +120,16 @@ class Account(val id: String, val folder: File, notifier: Notifier, private val 
         val p = parts
         p.engine.setForeground(on)
         if (on) scope.launch {
-            p.lock.onForeground(p.settings.current().appLockDelaySeconds)
             if (p.identity.hasIdentity) runCatching { p.engine.broadcastPresence(foreground = true) }
         } else {
-            p.lock.backgroundedAt = System.currentTimeMillis()
             scope.launch { if (p.identity.hasIdentity) runCatching { p.engine.broadcastPresence(foreground = false) } }
         }
+    }
+
+    /** The user came to any of Fetch's windows, or left all of them. A call has a window of its own, and going there is not leaving. */
+    fun near(on: Boolean) {
+        val lock = parts.lock
+        if (on) scope.launch { lock.onForeground(parts.settings.current().appLockDelaySeconds) } else lock.backgroundedAt = System.currentTimeMillis()
     }
 
     /** Whether the window shows it right now, and whether it should let go because the account is about to close. */

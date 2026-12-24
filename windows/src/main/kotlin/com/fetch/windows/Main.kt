@@ -96,6 +96,7 @@ fun main(args: Array<String>) {
         }
         // Not while somebody is waiting for the window.
         LaunchedEffect(Unit) { kotlinx.coroutines.delay(45_000); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { HeadStart.prepare(home) } } }
+        LaunchedEffect(Unit) { near(activeWindow(), Win::inFront).collect(desk::near) }
         val waiting by desk.waiting.collectAsState()
         val tray = rememberTrayState()
         Tray(AppMark, tray, tooltip = if (waiting == 0) "Fetch" else "Fetch · $waiting unread", onAction = ::show, menu = {

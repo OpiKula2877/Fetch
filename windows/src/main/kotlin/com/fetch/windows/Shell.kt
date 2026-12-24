@@ -90,6 +90,8 @@ import com.fetch.core.designsystem.Grain
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.LocalBackShown
+import com.fetch.core.designsystem.LocalCovers
+import com.fetch.core.designsystem.LocalLocked
 import com.fetch.core.designsystem.Mouse
 import com.fetch.core.designsystem.NoticeDialog
 import com.fetch.core.designsystem.scanlines
@@ -175,7 +177,7 @@ fun Shell(desk: Desk, keys: Keys, grip: Grip, moves: WindowMoves, goals: Mutable
     val again = { scope.launch { desk.reopen(account) }; Unit }
 
     FetchTheme(Color(s.accent), s.accent2.tintOrNull(), s.tone, s.textScale / 100f, s.motion && animated) {
-        CompositionLocalProvider(LocalContext provides account.context, LocalModels provides account.models, LocalBackStack provides keys.back) {
+        CompositionLocalProvider(LocalContext provides account.context, LocalModels provides account.models, LocalBackStack provides keys.back, LocalCovers provides grip.covers) {
             with(Mouse) {
                 var saving by remember { mutableStateOf(false) }
                 LaunchedEffect(seen) { while (seen) { saving = Win.savesPower(); delay(30_000) } }
@@ -202,7 +204,7 @@ fun Shell(desk: Desk, keys: Keys, grip: Grip, moves: WindowMoves, goals: Mutable
                                         if (welcome) Welcome(desk, account, step, onAdd = { step = it; desk.add() }, onDone = { step = null; welcome = false }, onRestored = again)
                                         // Behind the lock nothing may be read out either.
                                         else Box(if (locked) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                                            Columns(desk, account, state, keys, single, showsRight, goals, onOpenCall, onAdd = { step = it; desk.add() }, onPreview = { preview = true }, onErased = again)
+                                            CompositionLocalProvider(LocalLocked provides locked) { Columns(desk, account, state, keys, single, showsRight, goals, onOpenCall, onAdd = { step = it; desk.add() }, onPreview = { preview = true }, onErased = again) }
                                         }
                                         if (locked && !welcome && me != null) Row(Modifier.fillMaxSize()) {
                                             Rail(desk, account, null, null, null, emptyList(), {}, {}, {}, {}, {}, {}, onAdd = { step = it; desk.add() })

@@ -31,7 +31,7 @@ object LinkTables {
     /** In the order a new computer gets them: first what the lists need, then messages from new to old, then the rest. */
     val PARTS: List<Part> = listOf(
         part("contacts", "id", "dhKey inboxKey displayName about state verified safetyCode presence lastSeen addedAt introducedBy requestedAt lookJson nickname"),
-        part("conversations", "id", "type title peerId muted pinned archived disappearingSeconds background lastMessageAt groupJson myRole left serverId sharedBackground sharedAt sharedBy backgroundMode"),
+        part("conversations", "id", "type title peerId muted pinned archived disappearingSeconds background lastMessageAt groupJson myRole left serverId sharedBackground sharedAt sharedBy backgroundMode look sharedLook sharedPicture"),
         part("servers", "id", "name dhKey inboxKey status epoch term activeHost hosting lastBeat syncedAt note notify position joinedAt ownKeys myId myName"),
         part("group_members", "groupId memberId", "displayName role introducedBy"),
         part("servers", "id", "stateJson privateJson myAvatar", "servers.state", "servers"),

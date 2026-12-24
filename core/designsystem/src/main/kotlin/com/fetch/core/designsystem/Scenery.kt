@@ -122,9 +122,9 @@ fun SceneHost(key: String, strength: Int, speed: Int, tinted: Boolean, running: 
 /**
  * The app's background with its piece of the scene, for whatever covers a whole column or screen.
  * [quiet] is for pages full of text. [scene] and [tint] are for chats and servers with one of their own;
- * [small] squeezes a whole scene into a tile.
+ * [small] squeezes a whole scene into a tile. [full] draws it as strong as it gets, whatever the strength in Appearance.
  */
-fun Modifier.scenery(quiet: Boolean = false, scene: Preset? = null, tint: Color? = null, small: Boolean = false): Modifier = composed {
+fun Modifier.scenery(quiet: Boolean = false, scene: Preset? = null, tint: Color? = null, small: Boolean = false, full: Boolean = false): Modifier = composed {
     val c = Fetch.colors
     val s = LocalScene.current ?: remember { SceneState() }
     var at by remember { mutableStateOf(Offset.Zero) }
@@ -137,7 +137,7 @@ fun Modifier.scenery(quiet: Boolean = false, scene: Preset? = null, tint: Color?
         val what = scene ?: s.preset
         if (what == Preset.NONE) return@drawBehind
         val ink = tint ?: if (s.tinted && scene == null) c.accent else null
-        val power = (if (small) 1.1f else s.strength) * if (quiet) 0.55f else 1f
+        val power = (if (small || full) 1.1f else s.strength) * if (quiet) 0.55f else 1f
         clipRect {
             if (small) {
                 val by = 0.42f

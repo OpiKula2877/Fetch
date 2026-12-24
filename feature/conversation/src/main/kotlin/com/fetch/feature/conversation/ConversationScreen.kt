@@ -1,14 +1,14 @@
 package com.fetch.feature.conversation
 
-import com.fetch.core.designsystem.Tile
-import com.fetch.core.designsystem.BackdropTile
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.QUICK_REACTIONS
 import com.fetch.core.designsystem.tintOrNull
 import com.fetch.core.designsystem.SHARED_PICTURE
-import com.fetch.core.designsystem.Preset
 import com.fetch.core.designsystem.ChatBackground
 import com.fetch.core.designsystem.AccentScope
+import com.fetch.core.data.ChatDress
+import com.fetch.core.protocol.ChatLook
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -75,8 +75,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -94,6 +92,7 @@ import com.fetch.core.designsystem.Pill
 import com.fetch.core.designsystem.SectionLabel
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.nowish
+import com.fetch.core.designsystem.WholeScreen
 import com.fetch.core.model.AppSettings
 import com.fetch.core.model.ContactState
 import com.fetch.core.model.Message
@@ -116,7 +115,8 @@ fun ConversationScreen(
     val room by vm.room.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val state = room?.server?.state?.takeIf { settings.serverLooks }
-    AccentScope(state?.accent ?: 0, state?.look?.accent2 ?: 0) { Conversation(onBack, onOpenThread, onOpenInfo, onCall, vm) }
+    val d by vm.detail.collectAsStateWithLifecycle()
+    AccentScope(state?.accent ?: 0, state?.look?.accent2 ?: 0) { ChatColours(ChatDress(d?.background, d?.look ?: ChatLook())) { Conversation(onBack, onOpenThread, onOpenInfo, onCall, vm) } }
 }
 
 @Composable
@@ -145,7 +145,7 @@ private fun Conversation(
     var actionsFor by remember { mutableStateOf<Message?>(null) }
     var confirmDelete by remember { mutableStateOf<Message?>(null) }
     var showTimer by remember { mutableStateOf(false) }
-    var showBackground by remember { mutableStateOf(false) }
+    var showLook by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<File?>(null) }
     var highlight by remember { mutableStateOf<String?>(null) }
@@ -295,7 +295,7 @@ private fun Conversation(
     Box(Modifier.fillMaxSize().takesFiles(give)) {
         val shared = server?.state?.look?.backdrop?.takeIf { settings.serverLooks && it.isNotEmpty() }?.let { if (it == SHARED_PICTURE) it else "preset:$it" }
         val own = d?.background
-        ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null)
+        ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null, dim = d?.look?.dim?.takeIf { own != null })
         if (scene.gone > 0 && !isThread) Smoke(scene.gone, thin = !shown.isNullOrEmpty(), Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().graphicsLayer {
             // Two waves out of step feel like ground, one would feel like a bell.
@@ -377,7 +377,7 @@ private fun Conversation(
                                         cb = callbacks,
                                     )
                                     if (m.id == vm.threadRootId) {
-                                        SectionLabel(when (list.size) { 1 -> "no replies yet"; 2 -> "1 reply"; else -> "${list.size - 1} replies" }, Modifier.padding(top = 8.dp))
+                                        SectionLabel(when (list.size) { 1 -> "no replies yet"; 2 -> "1 reply"; else -> "${list.size - 1} replies" }, Modifier.padding(top = 8.dp).grounded())
                                     }
                                 }
                             }
@@ -523,7 +523,7 @@ private fun Conversation(
             if (!vm.isRoom && !self) ListRow("Disappearing messages", icon = FetchIcons.Timer, onClick = { showMenu = false; showTimer = true }, trailing = {
                 Text(Time.timer(d.conversation.disappearingSeconds), style = Fetch.type.meta, color = c.textSecondary)
             })
-            ListRow("Chat background", icon = FetchIcons.Image, onClick = { showMenu = false; showBackground = true })
+            ListRow("Appearance", subtitle = "Background and colours of this chat", icon = FetchIcons.Image, onClick = { showMenu = false; showLook = true })
             if (!self) ListRow(if (d.conversation.muted) "Unmute" else "Mute", icon = if (d.conversation.muted) FetchIcons.Bell else FetchIcons.BellOff, onClick = {
                 vm.setMuted(!d.conversation.muted); showMenu = false
             })
@@ -543,17 +543,14 @@ private fun Conversation(
             }
         }
     }
-    if (showBackground) {
-        BackgroundSheet(
-            current = d?.background,
+    if (showLook && d != null) {
+        LookSheet(
+            own = d.own, ours = d.ours.takeIf { !vm.isRoom && !self }, usesOurs = d.usesShared,
             // On a server its look decides for everyone, and that has its own page.
-            shared = d?.shared.takeIf { !vm.isRoom && !self },
-            usesShared = d?.usesShared == true,
-            canShare = !vm.isRoom && !self && d?.left == false,
-            onUseShared = { vm.useShared(it) },
-            onPick = { value, all -> if (all) vm.shareBackground(value.orEmpty()) else vm.setBackground(value); showBackground = false },
-            onImage = { uri, all -> if (all) vm.shareBackground(uri) else vm.setBackgroundImage(uri); showBackground = false },
-            onDismiss = { showBackground = false },
+            canShare = !vm.isRoom && !self && !d.left, isGroup = d.isGroup, style = settings.bubbleStyle, usual = settings.globalChatBackground,
+            onPhoto = vm::draftBackground,
+            onSave = { everyone, dress -> vm.saveLook(everyone, dress); showLook = false },
+            onDismiss = { showLook = false },
         )
     }
     viewer?.let { f -> ImageViewer(f) { viewer = null } }
@@ -563,7 +560,7 @@ private fun Conversation(
 @Composable
 private fun EmptyConversation(title: String, thread: Boolean, server: String?, topic: String?) {
     val c = Fetch.colors
-    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize().padding(32.dp).wrapContentHeight().grounded(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (thread) "// no replies yet" else if (server != null) "// quiet in here" else "// sealed channel open", style = Fetch.type.meta, color = c.textMuted)
         Spacer(Modifier.height(6.dp))
         Text(
@@ -676,50 +673,12 @@ private fun DeleteDialog(m: Message, inRoom: Boolean, onForMe: () -> Unit, onFor
 }
 
 @Composable
-private fun BackgroundSheet(
-    current: String?,
-    shared: String?,
-    usesShared: Boolean,
-    canShare: Boolean,
-    onUseShared: (Boolean) -> Unit,
-    onPick: (String?, everyone: Boolean) -> Unit,
-    onImage: (android.net.Uri, everyone: Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var everyone by remember { mutableStateOf(usesShared) }
-    val c = Fetch.colors
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImage(uri, everyone) }
-    FetchSheet(onDismiss = onDismiss) {
-        Text("Chat background", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        Text("Text stays readable on any choice: photos get dimmed as much as needed.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp))
-        if (canShare) {
-            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Just me", !everyone, { everyone = false; if (shared != null) onUseShared(false) })
-                Pill("Everybody here", everyone, { everyone = true; if (shared != null) onUseShared(true) })
-            }
-            Text(
-                if (!everyone) "Only you see what you pick." else if (shared != null) "This is the one the chat shares. Pick another and it changes for everyone who uses it." else "Nobody has set a shared background yet. Pick one and everyone gets it, unless they chose their own.",
-                style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-            )
-        }
-        FlowRow(Modifier.padding(16.dp).heightIn(max = 400.dp).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Null means "whatever is usual here": the server's background or the one from Appearance.
-            (listOf<Preset?>(null) + Preset.entries).forEach { p ->
-                val value = p?.let { "preset:${it.key}" }
-                BackdropTile(p, current == value, { onPick(value, everyone) })
-            }
-            Tile("Photo", false, { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Icon(FetchIcons.Image, null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
-        }
-    }
-}
-
-@Composable
 private fun ImageViewer(file: File, onDismiss: () -> Unit) {
     var image by remember(file) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(file) { image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { decodeSampled(file, 2400) } }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    WholeScreen(onDismiss) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             image?.let {
                 Image(
@@ -734,7 +693,8 @@ private fun ImageViewer(file: File, onDismiss: () -> Unit) {
                         .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
                 )
             }
-            IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White, modifier = Modifier.statusBarsPadding().padding(8.dp))
+            // On its own dark ground: the picture behind it may be white.
+            IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White, size = 44.dp, modifier = Modifier.statusBarsPadding().padding(10.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape))
         }
     }
 }

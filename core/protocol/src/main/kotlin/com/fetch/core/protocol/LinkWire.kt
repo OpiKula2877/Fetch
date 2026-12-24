@@ -187,9 +187,9 @@ sealed class Act {
     @Serializable @SerialName("mute") data class Mute(val conversation: String, val on: Boolean) : Act()
     @Serializable @SerialName("pin") data class Pin(val conversation: String, val on: Boolean) : Act()
     /** [picture] goes with a [value] of "image:". */
-    @Serializable @SerialName("wall") data class Background(val conversation: String, val value: String?, val picture: Bytes? = null) : Act()
+    @Serializable @SerialName("wall") data class Background(val conversation: String, val value: String?, val picture: Bytes? = null, val look: ChatLook? = null) : Act()
     @Serializable @SerialName("useshared") data class UseShared(val conversation: String, val on: Boolean) : Act()
-    @Serializable @SerialName("share") data class Share(val conversation: String, val value: String, val picture: Body.Media? = null) : Act()
+    @Serializable @SerialName("share") data class Share(val conversation: String, val value: String, val picture: Body.Media? = null, val look: ChatLook? = null) : Act()
     @Serializable @SerialName("timer") data class Disappearing(val conversation: String, val seconds: Long) : Act()
     @Serializable @SerialName("clear") data class DeleteChat(val conversation: String) : Act()
 

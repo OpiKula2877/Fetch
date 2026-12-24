@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -79,6 +80,17 @@ fun Long.tintOrNull(): Color? = if (this == 0L) null else tint(Color.White)
 
 /** From one colour to another, or a plain one. */
 fun blend(a: Color, b: Color?): Brush = Brush.linearGradient(listOf(a, b ?: a))
+
+/** A bubble in colours somebody picked, with a text that can be read on them. */
+class BubblePaint private constructor(first: Color, second: Color?, val text: Color) {
+    val brush: Brush = blend(first, second)
+
+    companion object {
+        /** Null for 0, the usual bubble. */
+        fun of(first: Long, second: Long = 0): BubblePaint? =
+            if (first == 0L) null else Contrast.onto(Color(first), second.takeIf { it != 0L }?.let { Color(it) }).let { (a, b, t) -> BubblePaint(a, b, t) }
+    }
+}
 
 /** A name in one colour or running between two. */
 @Composable
@@ -105,7 +117,7 @@ fun Tag(text: String, modifier: Modifier = Modifier) {
  * a preview that is cheap to draw.
  */
 @Composable
-fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: Modifier = Modifier, none: Boolean = false, onDrag: ((Long) -> Unit)? = null) {
+fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: Modifier = Modifier, none: Boolean = false, /** The colour is used as it is, not made lighter to be read as text. */ exact: Boolean = false, onDrag: ((Long) -> Unit)? = null) {
     val c = Fetch.colors
     val change by rememberUpdatedState(onChange)
     val tell by rememberUpdatedState(onDrag)
@@ -127,7 +139,7 @@ fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: 
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = Fetch.type.body, color = c.text, modifier = Modifier.weight(1f))
             if (none && !empty) Icon(FetchIcons.Close, "No colour", tint = c.textMuted, modifier = Modifier.clip(CircleShape).clickable { mine = 0; change(0) }.padding(10.dp).size(12.dp))
-            Box(Modifier.size(12.dp).drawBehind { drawCircle(if (empty) c.surfaceHighest else (if (held) mine ?: value else value).tint(c.text)) })
+            Box(Modifier.size(12.dp).drawBehind { drawCircle(if (empty) c.surfaceHighest else shown.let { if (exact) Color(it) else it.tint(c.text) }); if (exact) drawCircle(c.strokeStrong, style = Stroke(1.dp.toPx())) })
             Spacer(Modifier.width(8.dp))
             ColourCode(label, if (empty) null else shown) { v -> val h = hsv(v); hue = h[0]; strength = h[1]; mine = v; change(v) }
         }

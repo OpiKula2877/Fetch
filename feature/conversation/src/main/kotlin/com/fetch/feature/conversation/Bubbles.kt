@@ -179,7 +179,7 @@ fun MessageItem(
         ) {
             if (isGroup && !m.mine && pos.first) {
                 val (first, second) = look?.colors?.invoke(m.senderId) ?: (0L to 0L)
-                Row(Modifier.padding(start = if (pictured) 4.dp else 12.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = if (pictured) 4.dp else 12.dp, bottom = 3.dp).grounded(), verticalAlignment = Alignment.CenterVertically) {
                     NameText(m.senderName, Fetch.type.meta, first = first.tint(c.textSecondary), second = second.tintOrNull())
                     if (look?.isBot?.invoke(m.senderId) == true) { Spacer(Modifier.width(6.dp)); Tag("bot") }
                     look?.marks?.invoke(m.senderId)?.let { (badges, level) ->
@@ -188,7 +188,7 @@ fun MessageItem(
                     }
                 }
             }
-            if (m.forwarded && !m.deleted) Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (m.forwarded && !m.deleted) Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp).grounded(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(FetchIcons.Forward, null, tint = c.textMuted, modifier = Modifier.size(10.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("forwarded", style = Fetch.type.meta, color = c.textMuted)
@@ -205,11 +205,11 @@ fun MessageItem(
                     "↳ ${m.threadCount} ${if (m.threadCount == 1) "reply" else "replies"}",
                     style = Fetch.type.meta,
                     color = c.textSecondary,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { cb.onOpenThread(m) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(top = if (LocalOverPicture.current) 3.dp else 0.dp).grounded().clip(RoundedCornerShape(6.dp)).clickable { cb.onOpenThread(m) }.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
             if (m.state == DeliveryState.FAILED) {
-                Text("Not sent · ${Device.TAP.lowercase()} to retry", style = Fetch.type.meta, color = c.danger, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
+                Text("Not sent · ${Device.TAP.lowercase()} to retry", style = Fetch.type.meta, color = c.danger, modifier = Modifier.padding(top = 2.dp, end = 4.dp).grounded())
             }
         }
     }
@@ -237,26 +237,30 @@ private fun shapeFor(mine: Boolean, pos: RunPosition, style: BubbleStyle): Shape
 private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Boolean, progress: Float, cb: BubbleCallbacks, modifier: Modifier) {
     val c = Fetch.colors
     val shape = shapeFor(m.mine, pos, style)
+    val paint = LocalChatPaint.current.let { if (m.mine) it.mine else it.theirs }
     val minimal = style == BubbleStyle.MINIMAL
     val fx = (m.effect as? Fx)?.takeUnless { m.deleted }
     val sticker = !m.deleted && (m.kind == MessageKind.STICKER || fx is Fx.Sticker || fx is Fx.Round)
     val bg = when {
+        m.deleted && LocalOverPicture.current -> c.bg.copy(alpha = 0.85f)
         m.deleted || sticker -> Color.Transparent
         m.mine && !minimal -> c.accent
         m.mine -> c.surfaceHighest
         else -> c.surfaceHigh
     }
-    val onAccent = m.mine && !minimal && !m.deleted && !sticker
-    val fg = if (onAccent) c.onAccent else c.text
-    val sub = if (onAccent) c.onAccent.copy(alpha = 0.62f) else c.textMuted
+    // The chat's own colours, wherever a bubble is drawn at all.
+    val own = paint?.takeIf { !m.deleted && !sticker }
+    val onAccent = own == null && m.mine && !minimal && !m.deleted && !sticker
+    val fg = own?.text ?: if (onAccent) c.onAccent else c.text
+    val sub = own?.text?.copy(alpha = 0.85f) ?: if (onAccent) c.onAccent.copy(alpha = 0.62f) else c.textMuted
     val isImage = m.kind == MessageKind.IMAGE && !m.deleted && !sticker
     Column(
         modifier
             .widthIn(max = 300.dp)
             .width(IntrinsicSize.Max) // children can then fill the widest line, so the time sits in the corner
             .clip(shape)
-            .then(if (onAccent) Modifier.background(blend(c.accent, c.accent2)) else Modifier.background(bg))
-            .then(if ((!m.mine || m.deleted || minimal) && !sticker) Modifier.border(0.5.dp, c.stroke, shape) else Modifier)
+            .then(if (own != null) Modifier.background(own.brush) else if (onAccent) Modifier.background(blend(c.accent, c.accent2)) else Modifier.background(bg))
+            .then(if (own == null && (!m.mine || m.deleted || minimal) && !sticker) Modifier.border(0.5.dp, c.stroke, shape) else Modifier)
             .padding(if (isImage) 3.dp else 0.dp),
     ) {
         if (m.replyToId != null && !m.deleted) {
@@ -295,13 +299,6 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
 @Composable
 private fun ColumnScope.TextWithMeta(text: String?, m: Message, fg: Color, sub: Color, modifier: Modifier) {
     val meta = @Composable { Meta(m, sub) }
-    if (text != null && m.effect == Fx.Ink) {
-        Column(modifier.fillMaxWidth()) {
-            InkText(text, m.id, fg, androidx.compose.ui.graphics.lerp(if (fg == Fetch.colors.onAccent) Fetch.colors.accent else Fetch.colors.surfaceHigh, fg, 0.16f))
-            Row(Modifier.align(Alignment.End).padding(top = 3.dp)) { meta() }
-        }
-        return
-    }
     if (text == null) {
         Row(modifier.align(Alignment.End)) { meta() }
         return

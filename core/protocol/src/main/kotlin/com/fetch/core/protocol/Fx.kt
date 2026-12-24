@@ -26,10 +26,6 @@ sealed interface Fx : MessageEffect {
     @Serializable
     data class Bomb(val text: String, val at: Long) : Fx
 
-    /** Unreadable until rubbed clear. */
-    @Serializable
-    data object Ink : Fx
-
     /** Opens at [at]. The app keeps it shut; it isn't encrypted against its reader. */
     @Serializable
     data class Capsule(val text: String, val at: Long) : Fx
@@ -86,6 +82,7 @@ sealed interface Fx : MessageEffect {
     companion object {
         const val SEALED = "sealed"
         const val BOMB = "bomb"
+        /** Hid the words until they were rubbed clear, up to 1.2.1. Now they are just words. */
         const val INK = "ink"
         const val CAPSULE = "capsule"
         const val BURN = "burn"
@@ -136,7 +133,7 @@ sealed interface Fx : MessageEffect {
 /** Apart from [Fx], whose own setup must not wait for that of its kinds. */
 private object FxKinds {
     val all: Map<String, KSerializer<out Fx>> = mapOf(
-        Fx.SEALED to Fx.Sealed.serializer(), Fx.BOMB to Fx.Bomb.serializer(), Fx.INK to Fx.Ink.serializer(), Fx.CAPSULE to Fx.Capsule.serializer(),
+        Fx.SEALED to Fx.Sealed.serializer(), Fx.BOMB to Fx.Bomb.serializer(), Fx.CAPSULE to Fx.Capsule.serializer(),
         Fx.BURN to Fx.Burn.serializer(), Fx.QUAKE to Fx.Quake.serializer(), Fx.NUKE to Fx.Nuke.serializer(), Fx.SWEEP to Fx.Sweep.serializer(),
         Fx.STICKER to Fx.Sticker.serializer(), Fx.CLIP to Fx.Clip.serializer(), Fx.ROUND to Fx.Round.serializer(), Fx.FILE to Fx.File.serializer(),
         Fx.EVENT to Fx.Event.serializer(), Fx.GAME to Fx.Game.serializer(), Fx.MOVE to Fx.Move.serializer(), Fx.THEME to Fx.Theme.serializer(),
@@ -146,7 +143,6 @@ private object FxKinds {
 fun Fx.wire(): FxW = when (this) {
     is Fx.Sealed -> pack(Fx.SEALED, Fx.Sealed.serializer(), this)
     is Fx.Bomb -> pack(Fx.BOMB, Fx.Bomb.serializer(), this)
-    Fx.Ink -> FxW(Fx.INK)
     is Fx.Capsule -> pack(Fx.CAPSULE, Fx.Capsule.serializer(), this)
     is Fx.Burn -> pack(Fx.BURN, Fx.Burn.serializer(), this)
     Fx.Quake -> FxW(Fx.QUAKE)

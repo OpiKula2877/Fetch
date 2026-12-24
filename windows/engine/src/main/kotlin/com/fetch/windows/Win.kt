@@ -11,6 +11,7 @@ object Win {
     private interface User32 : StdCallLibrary { 
         fun SystemParametersInfoW(action: Int, param: Int, value: IntByReference, flags: Int): Boolean
         fun IsWindow(w: Pointer): Boolean
+        fun GetForegroundWindow(): Pointer?
         fun AllowSetForegroundWindow(process: Int): Boolean
         fun GetWindowThreadProcessId(w: Pointer, id: IntByReference): Int
     }
@@ -45,6 +46,9 @@ object Win {
         val id = IntByReference(); user32.GetWindowThreadProcessId(Pointer(window), id)
         id.value.toLong() == ProcessHandle.current().pid()
     }.getOrDefault(false)
+
+    /** Whether the user is in one of Fetch's windows, also one that Windows drew for it, such as the choice of a file. */
+    fun inFront(): Boolean = runCatching { user32.GetForegroundWindow()?.let { ours(Pointer.nativeValue(it)) } }.getOrNull() ?: false
 
     /** Whether little windows are welcome: not over a game, a film, a talk, or in the hour Windows keeps quiet. */
     fun undisturbed(): Boolean = runCatching { val s = IntByReference(); shell32.SHQueryUserNotificationState(s) != 0 || s.value == QUNS_ACCEPTS || s.value == QUNS_APP }.getOrDefault(true)

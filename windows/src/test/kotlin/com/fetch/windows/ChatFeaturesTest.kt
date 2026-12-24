@@ -1,6 +1,16 @@
 package com.fetch.windows
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import com.fetch.core.protocol.ChatLook
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toAwtImage
 import com.fetch.core.model.Message
 import com.fetch.core.model.MessageKind
 import com.fetch.core.protocol.Fx
@@ -70,6 +80,61 @@ class ChatFeaturesTest {
         press("Conversation options"); shot("chat/options"); click("Search"); shot("chat/search")
     }
 
+    @Test fun `a look for both, and one just for me`() = chat { t ->
+        val dir = t.w.folder("things").apply { mkdirs() }
+        val photo = picture(File(dir, "sunset.jpg"))
+        runBlocking { t.bruno.parts.engine.sendText(t.b, "hello from Bruno") }
+        say("hello from Ada"); waitText("hello from Bruno")
+        fun bruno() = runBlocking { t.bruno.parts.chats.conversation(t.b).first()!! }
+        fun ada() = runBlocking { t.ada.parts.chats.conversation(t.a).first()!! }
+        press("Conversation options"); click("Appearance"); rest(400); shot("look/empty")
+        Files.picked = { photo }
+        click("Photo"); wait("the photo in the sample") { sees("Darker") }; rest(700); shot("look/photo")
+        assertTrue("nothing leaves before Save", bruno().ours == null)
+        click("Save for both"); wait("it arrived", 25) { bruno().usesShared }
+        // What the open chat does over there.
+        runBlocking { t.bruno.parts.media.fetchBackground(t.b) }
+        assertTrue(bruno().background?.startsWith("image:") == true)
+        assertEquals(0, bruno().look.dim); assertTrue(bruno().usesShared)
+        rest(900); shot("look/chat-full")
+        // The photo's own white, not a grey one.
+        val full = brightest(); assertTrue("the picture at full strength: $full", full > 235)
+
+        // Colours and dimming alone: the picture is not sent again.
+        val before = t.w.relay.blobs.size
+        runBlocking { t.ada.parts.media.shareLook(t.a, ada().ours!!.background, ChatLook(dim = 60, mine = 0xFF6A2BFF, mine2 = 0xFFFF5C8A, theirs = 0xFF0F3B2E)) }
+        wait("the look arrived") { bruno().look == ChatLook(60, 0xFF6A2BFF, 0xFFFF5C8A, 0xFF0F3B2E) }
+        assertEquals(before, t.w.relay.blobs.size)
+        assertTrue(bruno().background?.startsWith("image:") == true)
+        rest(900); shot("look/chat-dim")
+        assertTrue("darker: ${brightest()} after $full", brightest() < full * 0.6)
+
+        // Just for me: Bruno keeps what both had.
+        press("Conversation options"); click("Appearance"); rest(300); shot("look/shared"); click("Just me"); rest(300); click("Save for me"); rest(500)
+        wait("my own") { !ada().usesShared }
+        assertEquals(60, bruno().look.dim)
+        assertTrue(ada().look == ChatLook())
+    }
+
+    /** The brightest spot in the middle of the chat, where the photo has its white disc and no message lies. */
+    private fun Stage.brightest(): Int { ui.waitForIdle(); val i = ui.captureToImage().toAwtImage(); return (400 until 890 step 6).maxOf { x -> (160 until 420 step 6).maxOf { y -> val c = Color(i.getRGB(x, y)); minOf(c.red, c.green, c.blue) } } }
+
+    @Test fun `a full picture can be closed at its corner`() = chat { t ->
+        val dir = t.w.folder("things").apply { mkdirs() }
+        val photo = picture(File(dir, "sunset.jpg"))
+        Files.picked = { photo }
+        assertTrue("the title bar moves the window", grip.free(500, 8))
+        plus("Photo or video"); rest(500)
+        assertTrue("not while something covers it", !grip.free(500, 8))
+        click("Send"); wait("the photo", 25) { t.got().any { it.kind == MessageKind.IMAGE } }; rest(700)
+        assertTrue(grip.free(500, 8))
+        ui.onAllNodesWithContentDescription("Photo").onLast().performMouseInput { click() }; rest(600); shot("look/viewer")
+        val x = ui.onAllNodesWithContentDescription("Close").onLast().fetchSemanticsNode().boundsInWindow.center
+        assertTrue("the X is ours and not the title bar's", !grip.free(x.x.toInt(), x.y.toInt()))
+        ui.onAllNodes(isRoot()).onLast().performMouseInput { click(x) }; rest(600)
+        wait("it is closed") { grip.free(500, 8) }
+    }
+
     @Test fun `pictures, files and sounds`() = chat { t ->
         val dir = t.w.folder("things").apply { mkdirs() }
         val photo = picture(File(dir, "sunset.jpg"))
@@ -116,14 +181,13 @@ class ChatFeaturesTest {
     }
 
     @Test fun `message effects`() = chat { t ->
-        press("Message effects"); shot("chat/effects"); click("Sealed")
+        press("Message effects"); check(!sees("Invisible ink")); shot("chat/effects"); click("Sealed")
         fill("At least 4 characters", "melon"); click("Seal the next message"); say("the code is 7")
         wait("the sealed one") { t.got().any { it.effect is Fx.Sealed } }
-        press("Message effects"); click("Invisible ink"); say("rub me")
         press("Message effects"); click("Bomb"); rest(200); shot("chat/bomb"); click("Set the bomb"); say("tick tock")
         press("Message effects"); click("Burns after reading"); say("read once")
         press("Message effects"); click("Earthquake"); say("shake"); shot("chat/quake")
-        wait("all of them") { t.got().size >= 5 }
+        wait("all of them") { t.got().size >= 4 }
         rest(1500); shot("chat/armed")
         plus("Game"); shot("chat/games"); click("Five in a row"); rest(900)
         plus("Event"); escape(); check(!sees("Plan something")) { "Esc left the sheet open" }

@@ -17,7 +17,7 @@ class FxTest {
 
     @Test fun everyKind_survivesTheWire() {
         val text = listOf(
-            Fx.Bomb("boo", now), Fx.Ink, Fx.Capsule("later", now), Fx.Burn("gone", 10), Fx.Quake, Fx.Nuke(now), Fx.Sweep(listOf("a", "b")),
+            Fx.Bomb("boo", now), Fx.Capsule("later", now), Fx.Burn("gone", 10), Fx.Quake, Fx.Nuke(now), Fx.Sweep(listOf("a", "b")),
             Fx.Event("Party", now, "Here", "Bring snacks"), Fx.Game(Games.HANGMAN, "ab"), Fx.Move("g", 3, "7"), Fx.Theme("fetch-theme:x"),
         )
         text.forEach { assertEquals(it, roundTrip(Body.Text("x", fxw = it.wire())).fx) }
@@ -47,6 +47,8 @@ class FxTest {
 
     @Test fun unknownOrBrokenKinds_areJustText() {
         assertNull(roundTrip(Body.Text("hi", fxw = FxW("hologram", "{}"))).fx)
+        // Older versions still send it.
+        assertNull(roundTrip(Body.Text("hi", fxw = FxW(Fx.INK))).fx)
         assertNull(roundTrip(Body.Text("hi", fxw = FxW(Fx.NUKE, "not json"))).fx)
         // A sticker needs a picture and a nuke needs none: neither works on the other's kind of message.
         assertNull(Body.Text("hi", fxw = Fx.Sticker("x", 100).wire()).fx)

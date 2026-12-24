@@ -53,9 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.fetch.core.data.MediaRepository
-import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -63,6 +61,7 @@ import com.fetch.core.designsystem.FetchTextField
 import com.fetch.core.designsystem.FetchTopBar
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.Slide
+import com.fetch.core.designsystem.WholeScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,7 +102,7 @@ fun PhotoPreview(uri: Uri, startCaption: String, onSend: (caption: String, drawn
             onDismiss()
         }
     }
-    Dialog(onDismiss, Device.wholeScreen) {
+    WholeScreen(onDismiss) {
         Column(Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding().testTag("photo_preview")) {
             FetchTopBar("Send photo", onBack = onDismiss, actions = {
                 if (drawing) IconBtn(FetchIcons.Undo, "Undo", { lines.removeLastOrNull() }, enabled = lines.isNotEmpty())

@@ -26,6 +26,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.ChatRepository
+import com.fetch.core.data.ChatDress
+import com.fetch.core.data.FetchMediaException
+import com.fetch.core.data.LinkCopy
 import com.fetch.core.data.GameTable
 import com.fetch.core.data.GameRepository
 import com.fetch.core.data.EventRepository
@@ -82,7 +85,6 @@ sealed interface Armed {
     data class Sealed(val password: String, val hint: String) : Armed
     data class Bomb(val fuse: Long) : Armed
     data class Capsule(val at: Long) : Armed
-    data object Ink : Armed
     data object Burn : Armed
     data object Quake : Armed
 }
@@ -234,7 +236,6 @@ class ConversationViewModel @Inject constructor(
         is Armed.Sealed -> withContext(Dispatchers.Default) { Sealing.seal(text, a.password, a.hint) }
         is Armed.Bomb -> Fx.Bomb(text, SystemClock.now() + a.fuse)
         is Armed.Capsule -> Fx.Capsule(text, a.at)
-        Armed.Ink -> Fx.Ink
         Armed.Burn -> Fx.Burn(text)
         Armed.Quake -> Fx.Quake
     }
@@ -393,17 +394,17 @@ class ConversationViewModel @Inject constructor(
     fun setMuted(muted: Boolean) = launchCatching { chats.setMuted(conversationId, muted) }
     fun screenshot() = launchCatching { engine.screenshotTaken(conversationId) }
 
-    fun setBackground(value: String?) = launchCatching { chats.setBackground(conversationId, value) }
-    fun useShared(on: Boolean) = launchCatching { chats.useShared(conversationId, on) }
-    fun shareBackground(value: String) = launchCatching { engine.setShared(conversationId, value); chats.useShared(conversationId, true) }
-    fun shareBackground(uri: Uri) = launchCatching { media.shareBackground(conversationId, uri); chats.useShared(conversationId, true) }
+    /** A photo ready to be tried out, or null after saying what was wrong with it. */
+    suspend fun draftBackground(uri: Uri): String? = runCatching { media.draftBackground(uri) }.onFailure { _errors.send(it.message ?: "Couldn't read that image") }.getOrNull()
 
-    fun setBackgroundImage(uri: Uri) = launchCatching {
-        val file = File(context.filesDir, "backgrounds").apply { mkdirs() }.let { File(it, "$conversationId.jpg".replace(':', '_')) }
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
-            context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+    fun saveLook(everyone: Boolean, dress: ChatDress) = launchCatching {
+        if (!everyone) {
+            if (dress.background?.startsWith(LinkCopy.ON_PHONE) == true) throw FetchMediaException("The picture is still on its way. Try again in a moment")
+            chats.setBackground(conversationId, media.adoptBackground(conversationId, dress.background), dress.look)
+        } else {
+            if (dress != (detail.value?.ours ?: ChatDress())) media.shareLook(conversationId, dress.background, dress.look)
+            chats.useShared(conversationId, true)
         }
-        chats.setBackground(conversationId, "image:${file.absolutePath}?v=${System.currentTimeMillis()}")
     }
 
     fun insert(text: String) = _composer.update {
@@ -416,10 +417,10 @@ class ConversationViewModel @Inject constructor(
     fun vote(m: Message, options: List<Int>) = launchCatching { servers.post(conversationId, Body.Vote(m.id, options.sorted())) }
     fun pin(m: Message, on: Boolean) = launchCatching { servers.post(conversationId, Body.Pin(m.id, on)) }
 
-    fun canEdit(m: Message) = m.mine && !m.deleted && m.kind == MessageKind.TEXT && (m.effect == null || m.effect == Fx.Quake || m.effect == Fx.Ink)
+    fun canEdit(m: Message) = m.mine && !m.deleted && m.kind == MessageKind.TEXT && (m.effect == null || m.effect == Fx.Quake)
     /** Everything but what belongs to its chat, its moment or its reader. The engine checks again. */
     fun canForward(m: Message): Boolean = !m.deleted && m.kind != MessageKind.SYSTEM && m.kind != MessageKind.POLL && (m.kind != MessageKind.STICKER) &&
-        m.effect.let { f -> f !is Fx || !(f.secret || f == Fx.Ink || f is Fx.Nuke || f is Fx.Sweep || f is Fx.Game || f is Fx.Move) }
+        m.effect.let { f -> f !is Fx || !(f.secret || f is Fx.Nuke || f is Fx.Sweep || f is Fx.Game || f is Fx.Move) }
 
     private fun launchCatching(block: suspend () -> Unit) {
         viewModelScope.launch {

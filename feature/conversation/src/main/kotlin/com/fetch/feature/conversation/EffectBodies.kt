@@ -1,14 +1,9 @@
 package com.fetch.feature.conversation
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -39,9 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -51,11 +43,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -280,63 +270,6 @@ private fun Modifier.burning(progress: Float, seed: Int): Modifier = if (progres
             drawCircle(Color(0xFFFF9A3C).copy(alpha = (1 - rise) * 0.9f), (0.6f + r.nextFloat()) * 1.4.dp.toPx(), Offset(x + sin(rise * 6 + it) * 6.dp.toPx(), edge - rise * 46.dp.toPx()))
         }
     }
-
-// ───────────────────────── ink ─────────────────────────
-
-/** Words under a layer of ink that comes off under the finger. */
-@Composable
-fun InkText(text: String, id: String, fg: Color, ground: Color, modifier: Modifier = Modifier) {
-    val strokes = remember(id) { androidx.compose.runtime.mutableStateListOf<Offset>() }
-    val rubbed = remember(id) { HashSet<Int>() }
-    val clear = remember(id) { Animatable(0f) }
-    var cleared by remember(id) { mutableStateOf(false) }
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(cleared) { if (cleared) clear.animateTo(1f, tween(450)) else while (true) { delay(90); tick++ } }
-    Box(
-        // Rubbing starts near the edge of the screen, where Android would take it for going back, also a moment after it is clear.
-        modifier.systemGestureExclusion().semantics { contentDescription = if (cleared) text else "Hidden in ink, rub to read" }.pointerInput(id, cleared) {
-            if (cleared) return@pointerInput
-            val cols = 12
-            val rows = (size.height / 14.dp.toPx()).toInt().coerceIn(1, 20)
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                fun rub(o: Offset) {
-                    strokes += o
-                    val x = (o.x / size.width * cols).toInt()
-                    val y = (o.y / size.height * rows).toInt()
-                    for (dx in -1..1) if (x + dx in 0 until cols && y in 0 until rows) rubbed += y * cols + x + dx
-                    if (rubbed.size > cols * rows * 0.62f) cleared = true
-                }
-                var moved = false
-                while (true) {
-                    val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!ch.pressed) break
-                    if (!moved && (ch.position - down.position).getDistance() < 3.dp.toPx()) continue
-                    if (!moved) { strokes += Offset.Unspecified; rub(down.position); moved = true }
-                    rub(ch.position)
-                    ch.consume()
-                }
-            }
-        },
-    ) {
-        RichText(text, Fetch.type.body, fg, Modifier.graphicsLayer { alpha = if (cleared || strokes.isNotEmpty()) 1f else 0f })
-        if (clear.value < 1f) Canvas(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = 1 - clear.value }) {
-            val pad = 3.dp.toPx()
-            drawRoundRect(ground, Offset(-pad, -pad / 2), Size(size.width + 2 * pad, size.height + pad), CornerRadius(6.dp.toPx()))
-            val r = Random(id.hashCode())
-            val n = (size.width * size.height / 5.dp.toPx() / 5.dp.toPx()).toInt().coerceIn(80, 1400)
-            repeat(n) {
-                val phase = r.nextFloat() * 6.28f
-                val at = Offset(r.nextFloat() * size.width + sin(tick * 0.35f + phase) * 2.dp.toPx(), r.nextFloat() * size.height + sin(tick * 0.27f + phase * 2) * 1.6.dp.toPx())
-                drawCircle(fg.copy(alpha = 0.25f + 0.65f * r.nextFloat()), (0.35f + r.nextFloat() * 0.65f) * 0.95.dp.toPx(), at)
-            }
-            val wipe = Path()
-            var fresh = true
-            strokes.forEach { o -> if (o == Offset.Unspecified) fresh = true else if (fresh) { wipe.moveTo(o.x, o.y); fresh = false } else wipe.lineTo(o.x, o.y) }
-            drawPath(wipe, Color.Black, style = Stroke(24.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Clear)
-        }
-    }
-}
 
 // ───────────────────────── nuke ─────────────────────────
 

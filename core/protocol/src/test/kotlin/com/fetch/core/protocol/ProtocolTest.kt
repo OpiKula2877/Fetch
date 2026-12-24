@@ -10,11 +10,33 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtocolTest {
+    /** How 1.2.1 declared a shared background. */
+    @kotlinx.serialization.Serializable
+    private data class OldBackdrop(val value: String, val at: Long)
+
+    @Test fun `a look goes along with the background, and versions without looks still understand it`() {
+        val look = ChatLook(dim = 30, mine = 0xFF3050FF, theirs = 0xFF202020)
+        val text = WireJson.encodeToString(Body.serializer(), Body.Backdrop("preset:space", 7, look = look))
+        assertEquals(look, (WireJson.decodeFromString(Body.serializer(), text) as Body.Backdrop).look)
+        assertEquals(OldBackdrop("preset:space", 7), WireJson.decodeFromString(OldBackdrop.serializer(), text))
+        // The usual look is told as well: only from an old version there is none at all.
+        assertEquals(ChatLook(), (WireJson.decodeFromString(Body.serializer(), WireJson.encodeToString(Body.serializer(), Body.Backdrop("", 7, look = ChatLook()))) as Body.Backdrop).look)
+        assertNull((WireJson.decodeFromString(Body.serializer(), """{"t":"backdrop","value":"preset:space","at":7}""") as Body.Backdrop).look)
+    }
+
+    @Test fun `a look from somebody else is made to fit`() {
+        assertEquals(ChatLook(ChatLook.MAX_DIM, 0xFF123456, 0, 0xFF000001), ChatLook(900, 0x123456, 0, 0x7F000001).clean())
+        assertEquals("nothing to fade from", ChatLook(), ChatLook(-5, 0, 0xFFFFFFFF).clean())
+        assertEquals(ChatLook(), ChatLook.read("not json")); assertNull(ChatLook().write())
+        assertEquals(ChatLook(dim = 20), ChatLook.read(ChatLook(dim = 20).write()))
+    }
+
 
     private fun newKeys(): LocalKeys {
         val sign = Ed25519.generate()

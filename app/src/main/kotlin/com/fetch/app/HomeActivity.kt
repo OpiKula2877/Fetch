@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchTheme
 import com.fetch.core.designsystem.Grain
+import com.fetch.core.designsystem.LocalLocked
 import com.fetch.core.designsystem.scanlines
 import com.fetch.core.model.AppSettings
 import com.fetch.feature.intro.IntroScreen
@@ -115,7 +117,7 @@ class HomeActivity : FragmentActivity() {
                     // The bar stands where the status bar's space was, so the screens below must not leave it again.
                     AnimatedVisibility(calling) { CallBar(onOpen = ::openCall, Modifier.background(Fetch.colors.bg).statusBarsPadding()) }
                     Box(Modifier.weight(1f).then(if (calling) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
-                    FetchNavHost(
+                    CompositionLocalProvider(LocalLocked provides (locked && me != null)) { FetchNavHost(
                         hasIdentity = me != null,
                         pendingConversation = pendingConversation,
                         pendingServer = pendingServer,
@@ -125,7 +127,7 @@ class HomeActivity : FragmentActivity() {
                         onRestart = { FetchApp.restart(this@HomeActivity) },
                         onPreviewIntro = { previewIntro = true },
                         onOpenCall = ::openCall,
-                    )
+                    ) }
                     }
                     }
                     }

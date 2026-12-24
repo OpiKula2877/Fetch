@@ -62,6 +62,9 @@ class Desk(val home: File, private val notifier: (String) -> Notifier, private v
     private var front = false
     val isFront: Boolean get() = front
 
+    /** Whether the user is in any of Fetch's windows, a call's included. Only leaving all of them can lock the account. */
+    private var near = false
+
     init {
         Computer.open(home)
         // Should the list get lost, the accounts themselves are still there.
@@ -89,7 +92,12 @@ class Desk(val home: File, private val notifier: (String) -> Notifier, private v
 
     private fun pick(a: Account) {
         val before = _current.value
-        if (before !== a) { before?.takeIf { front && it in _accounts.value }?.shown(false); _current.value = a; if (front) a.shown(true) }
+        if (before !== a) {
+            before?.takeIf { it in _accounts.value }?.let { if (front) it.shown(false); if (near) it.near(false) }
+            _current.value = a
+            if (front) a.shown(true)
+            if (near) a.near(true)
+        }
         _state.update { s -> s.copy(accounts = _accounts.value.map { it.id }, current = a.id) }
     }
 
@@ -99,6 +107,12 @@ class Desk(val home: File, private val notifier: (String) -> Notifier, private v
         if (front == on) return
         front = on
         _current.value?.shown(on)
+    }
+
+    fun near(on: Boolean) {
+        if (near == on) return
+        near = on
+        _current.value?.near(on)
     }
 
     fun select(id: String) {
@@ -126,7 +140,7 @@ class Desk(val home: File, private val notifier: (String) -> Notifier, private v
         a.close()
         val again = open(a.id)
         _accounts.update { all -> all.map { if (it === a) again else it } }
-        if (_current.value === a) { _current.value = again; if (front) again.shown(true) }
+        if (_current.value === a) { _current.value = again; if (front) again.shown(true); if (near) again.near(true) }
     }
 
     private fun drop(a: Account) {

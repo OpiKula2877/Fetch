@@ -40,13 +40,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.fetch.core.call.Media
-import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.IconBtn
+import com.fetch.core.designsystem.WholeScreen
 import com.fetch.windows.media.Microphone
 import com.fetch.windows.media.Recorder
 import com.fetch.windows.media.picture
@@ -185,7 +184,7 @@ fun RoundCameraScreen(newFile: () -> File, onSend: (File, Long) -> Unit, onProbl
         elapsed = 0
     }
     fun leave() { take?.first?.delete(); onDismiss() }
-    Dialog(::leave, Device.wholeScreen) {
+    WholeScreen(::leave) {
         Column(Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.96f)), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(8.dp)) { IconBtn(FetchIcons.Close, "Close", ::leave, tint = c.text) }
             Spacer(Modifier.weight(1f))

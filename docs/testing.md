@@ -223,6 +223,20 @@ Measured in the emulator with release builds, 1.2.0 against 1.2.1. `dumpsys gfxi
 
 A drag is saved once, when the finger lifts. A banner is one layer that scrolling only moves. A real phone has not been measured.
 
+## Version 1.2.2, the look of a chat and the lock on Windows (2026-12-24)
+
+Unit tests 196, Windows tests 51, app tests in the emulator 15, `:core:data` 17 and `:core:call` 4. All passed.
+
+- **Look of a chat**: one side saves a photo for both, and it arrives with its full brightness. Changing only the darkness and the colours reaches the other side without sending the picture again. "Just me" leaves the other side alone. From a linked computer the same works with a small and a large photo.
+- **Older versions**: a message with a look can still be read by the format of 1.2.1, which shows the background without the colours. A background sent by an older version keeps the colours that are there.
+- **Lock on Windows**: going from one window of Fetch to another, or to a file dialog, doesn't lock. Leaving all of them does. The PIN can be typed with the upper row and the number pad, when unlocking and when choosing a new one.
+- **Full pictures on Windows**: the title bar underneath no longer takes the click meant for the X.
+- **Database**: one put back to the structure of 1.2.1 opens with its messages and background.
+- **Update from 1.2.1**: the released 1.2.1 in the emulator with an identity, a message and a chat background, then the release build of 1.2.2 over it. All of them stayed.
+- **Real windows**: `-Dfetch.windows=true` opens two for a moment and changes between them. Fetch counted as left only after both were closed. A real call in its own window has not been tried with the lock on.
+
+An open sheet or picture used to stay above the lock screen. It is hidden now while Fetch is locked.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

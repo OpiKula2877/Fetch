@@ -148,12 +148,15 @@ interface ConversationDao {
     @Query("UPDATE conversations SET background = :background WHERE id = :id")
     suspend fun setBackground(id: String, background: String?)
 
+    @Query("UPDATE conversations SET look = :look WHERE id = :id")
+    suspend fun setLook(id: String, look: String?)
+
     @Query("UPDATE conversations SET backgroundMode = :mode WHERE id = :id")
     suspend fun setBackgroundMode(id: String, mode: String?)
 
     /** The latest one wins, whatever order they arrive in. */
-    @Query("UPDATE conversations SET sharedBackground = :value, sharedAt = :at, sharedBy = :by WHERE id = :id AND sharedAt < :at")
-    suspend fun setShared(id: String, value: String?, at: Long, by: String): Int
+    @Query("UPDATE conversations SET sharedBackground = :value, sharedLook = :look, sharedPicture = :picture, sharedAt = :at, sharedBy = :by WHERE id = :id AND sharedAt < :at")
+    suspend fun setShared(id: String, value: String?, look: String?, picture: String?, at: Long, by: String): Int
 
     @Query("UPDATE conversations SET sharedBackground = :value WHERE id = :id AND sharedAt = :at")
     suspend fun fillShared(id: String, value: String, at: Long)

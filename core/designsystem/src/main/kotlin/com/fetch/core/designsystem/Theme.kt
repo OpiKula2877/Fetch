@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -40,9 +41,11 @@ data class FetchColors(
     val accent2: Color? = null,
     val glitchA: Color = Color(0xFFFF2A6D),
     val glitchB: Color = Color(0xFF00F0FF),
+    /** How much [veil] hides. Over a bright picture it has to be more. */
+    val cover: Float = 0.55f,
 ) {
     /** Under bars that stand still: dark enough to read on, thin enough to let what is behind through. */
-    val veil: Color get() = bg.copy(alpha = 0.55f)
+    val veil: Color get() = bg.copy(alpha = cover)
 }
 
 /** Surfaces per tone. Text greys move along so contrast stays the same. */
@@ -92,6 +95,9 @@ fun FetchType.scaled(by: Float): FetchType {
 
 /** Whether decorations may move. */
 val LocalMotion = staticCompositionLocalOf { true }
+
+/** The app is locked. Sheets and pictures are windows of their own and would lie over the lock, so they wait behind it. */
+val LocalLocked = compositionLocalOf { false }
 
 val LocalFetchColors = staticCompositionLocalOf { FetchColors() }
 val LocalFetchType = staticCompositionLocalOf { FetchType() }

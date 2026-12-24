@@ -1,13 +1,17 @@
 package com.fetch.core.designsystem
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 /** What Fetch runs on: the Windows half of the phone's file of the same name. */
@@ -19,9 +23,6 @@ object Device {
     const val TAP = "Click"
     const val HOLD = "Right-click"
 
-    /** For dialogs that take the whole window. */
-    val wholeScreen = DialogProperties(usePlatformDefaultWidth = false)
-
     /** There is no other app to hand a text to, so it goes to the clipboard. */
     fun share(context: Context, text: String, title: String) {
         java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
@@ -30,6 +31,26 @@ object Device {
     fun openNotificationSettings(context: Context) {
         runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("ms-settings:notifications")) }
     }
+}
+
+/**
+ * How many things lie over a whole window, its title bar included. Windows would take a press up there for moving the
+ * window, and never pass it on to a button that is drawn over the bar.
+ */
+class Covers {
+    private val open = java.util.concurrent.atomic.AtomicInteger()
+    val any: Boolean get() = open.get() > 0
+    @Composable fun Cover() = DisposableEffect(this) { open.incrementAndGet(); onDispose { open.decrementAndGet() } }
+}
+
+val LocalCovers = staticCompositionLocalOf { Covers() }
+
+/** Something that takes the whole window until it is closed. */
+@Composable
+fun WholeScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    if (LocalLocked.current) return
+    LocalCovers.current.Cover()
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false), content)
 }
 
 /** The right button does what holding a finger does on a phone. */

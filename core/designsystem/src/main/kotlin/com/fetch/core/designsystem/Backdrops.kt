@@ -51,19 +51,22 @@ fun presetOf(value: String?): Preset? =
     value?.removePrefix("preset:")?.let { if (it == "none") Preset.NONE.key else it }?.let { k -> Preset.entries.firstOrNull { it.key == k } }
 
 /**
- * The chat wallpaper; null continues what is behind the app. Presets are drawn faintly; a custom photo gets a black scrim
- * strong enough that light text keeps a 7:1 contrast over its average brightness.
+ * The chat wallpaper; null continues what is behind the app. [dim] is how much of it is covered in black, in percent:
+ * at 0 it is there in full. Left out, presets are drawn faintly and a photo gets a black scrim strong enough that light
+ * text keeps a 7:1 contrast over its average brightness.
  */
 @Composable
-fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null, /** A sample on a small tile. */ small: Boolean = false) {
+fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null, /** A sample on a small tile. */ small: Boolean = false, dim: Int? = null) {
     val c = Fetch.colors
     val ink = tint ?: Color.White
     val scene = presetOf(value)?.takeIf { it.alive }
-    if (value == null || scene != null) return Box(modifier.fillMaxSize().scenery(quiet = !small, scene = scene, tint = tint, small = small))
+    val shade = dim?.let { it.coerceIn(0, 100) / 100f }
+    if (value == null) return Box(modifier.fillMaxSize().scenery(quiet = !small, small = small, tint = tint))
+    if (scene != null) return Box(modifier.fillMaxSize().scenery(quiet = !small && shade == null, scene = scene, tint = tint, small = small, full = shade != null)) { Shade(shade) }
     Box(modifier.fillMaxSize().background(c.bg)) {
         when {
-            value == SHARED_PICTURE -> if (picture != null) PhotoBackground(picture.contentHashCode()) { loadWithLuminance(picture) }
-            value.startsWith("image:") -> value.removePrefix("image:").substringBefore("?v=").let { path -> PhotoBackground(path) { loadWithLuminance(path) } }
+            value == SHARED_PICTURE -> if (picture != null) PhotoBackground(picture.contentHashCode(), shade) { loadWithLuminance(picture) }
+            value.startsWith("image:") -> value.removePrefix("image:").substringBefore("?v=").let { path -> PhotoBackground(path, shade) { loadWithLuminance(path) } }
             else -> when (presetOf(value)) {
                 Preset.GRID -> Canvas(Modifier.fillMaxSize()) { grid(if (tint == null) c.hairline else ink.copy(alpha = 0.09f)) }
                 Preset.DOTS -> Canvas(Modifier.fillMaxSize()) { dots(if (tint == null) c.stroke else ink.copy(alpha = 0.17f)) }
@@ -76,8 +79,12 @@ fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteA
                 else -> {}
             }
         }
+        if (!value.startsWith(SHARED_PICTURE)) Shade(shade)
     }
 }
+
+@Composable
+private fun Shade(much: Float?) { if (much != null && much > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = much))) }
 
 private fun DrawScope.grid(color: Color) {
     val step = 28.dp.toPx()
@@ -162,24 +169,24 @@ private fun GlyphRain(ink: Color) {
 }
 
 @Composable
-private fun PhotoBackground(key: Any, load: () -> Pair<ImageBitmap, Float>?) {
+private fun PhotoBackground(key: Any, shade: Float?, load: () -> Pair<ImageBitmap, Float>?) {
     val c = Fetch.colors
     var image by remember(key) { mutableStateOf<Pair<ImageBitmap, Float>?>(null) }
     LaunchedEffect(key) {
         image = withContext(Dispatchers.IO) { load() }
     }
     val (bmp, lum) = image ?: return
-    // Black scrim so the lightest text stays readable, with a floor that keeps photos calm.
-    val scrim = maxOf(0.45f, Contrast.scrimFor(c.text, lum, target = 7f))
     Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
+    // Left to us: black enough that the lightest text stays readable, with a floor that keeps photos calm.
+    Shade(shade ?: maxOf(0.45f, Contrast.scrimFor(c.text, lum, target = 7f)))
 }
 
 private fun loadWithLuminance(path: String): Pair<ImageBitmap, Float>? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     var sample = 1
-    while (bounds.outWidth / sample > 1440 || bounds.outHeight / sample > 2560) sample *= 2
+    // A window can be much wider than a phone.
+    while (bounds.outWidth / sample > (if (Device.PC) 3840 else 1440) || bounds.outHeight / sample > 2560) sample *= 2
     BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })?.withLuminance()
 }.getOrNull()
 

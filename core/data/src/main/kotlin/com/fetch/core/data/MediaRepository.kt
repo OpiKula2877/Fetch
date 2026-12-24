@@ -23,6 +23,7 @@ import com.fetch.core.database.MessageDao
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.nostr.Blossom
 import com.fetch.core.protocol.Body
+import com.fetch.core.protocol.ChatLook
 import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.Pieces
 import com.fetch.core.protocol.WireJson
@@ -242,20 +243,53 @@ class MediaRepository @Inject constructor(
             )
         }
 
-    /** Makes a photo the background of everybody in the chat. */
-    suspend fun shareBackground(conversationId: String, uri: Uri) = withContext(Dispatchers.IO) {
-        val (jpeg, w, h) = compress(uri)
-        val local = File(dir, "shared_${MessagingEngine.newId()}.jpg").apply { writeBytes(jpeg) }
-        val base = Body.Media(mime = "image/jpeg", size = jpeg.size.toLong(), width = w, height = h)
-        val body = ship(jpeg, base).copy(root = null)
-        engine.setShared(conversationId, "", body, local.absolutePath)
+    /** Takes a photo as a background to try out, upright and without what else its file tells, and says how to name it. */
+    suspend fun draftBackground(uri: Uri): String = withContext(Dispatchers.IO) {
+        val jpeg = compress(uri, MAX_BACKGROUND, 88).first
+        drafts.listFiles()?.forEach { if (it.lastModified() < System.currentTimeMillis() - 86_400_000) it.delete() }
+        "image:" + File(drafts, "${MessagingEngine.newId()}.jpg").apply { writeBytes(jpeg) }.absolutePath
     }
+    private val drafts: File get() = File(context.cacheDir, "backgrounds").apply { mkdirs() }
+
+    /** Keeps what [draftBackground] made as our own background of a chat. */
+    suspend fun adoptBackground(conversationId: String, background: String?): String? = withContext(Dispatchers.IO) {
+        val from = background?.takeIf { it.startsWith("image:") }?.let { File(it.removePrefix("image:").substringBefore('?')) } ?: return@withContext background
+        if (from.parentFile != drafts) return@withContext background
+        val file = File(File(context.filesDir, "backgrounds").apply { mkdirs() }, "$conversationId.jpg".replace(':', '_'))
+        from.copyTo(file, overwrite = true)
+        // The same name every time: the number tells a new picture from the old one.
+        "image:${file.absolutePath}?v=${System.currentTimeMillis()}"
+    }
+
+    /**
+     * Makes this the look of the chat for everybody in it. [background] is a preset, the photo [draftBackground] made,
+     * or what the chat shares already, so that only the [look] changes.
+     */
+    suspend fun shareLook(conversationId: String, background: String?, look: ChatLook) = withContext(Dispatchers.IO) {
+        val conv = conversations.get(conversationId) ?: return@withContext
+        val same = background == conv.sharedBackground
+        when {
+            background == null || background.startsWith("preset:") -> engine.setShared(conversationId, background.orEmpty(), look = look)
+            background.startsWith(MessagingEngine.REMOTE) -> engine.setShared(conversationId, "", decode(background.removePrefix(MessagingEngine.REMOTE)), look = look)
+            same && conv.sharedPicture != null -> engine.setShared(conversationId, "", decode(conv.sharedPicture), look = look)
+            !background.startsWith("image:") -> throw FetchMediaException("The picture is still on its way. Try again in a moment")
+            else -> {
+                val from = File(background.removePrefix("image:").substringBefore('?'))
+                val jpeg = from.readBytes()
+                val local = if (same) from else File(dir, "shared_${MessagingEngine.newId()}.jpg").apply { writeBytes(jpeg) }
+                val body = ship(jpeg, Body.Media(mime = "image/jpeg", size = jpeg.size.toLong())).copy(root = null)
+                engine.setShared(conversationId, "", body, local.absolutePath, look)
+            }
+        }
+    }
+
+    private fun decode(text: String?): Body.Media? = text?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it) }.getOrNull() } as? Body.Media
 
     /** Fetches a shared background somebody else set. */
     suspend fun fetchBackground(conversationId: String): Unit = withContext(Dispatchers.IO) {
         val conv = conversations.get(conversationId) ?: return@withContext
         val value = conv.sharedBackground?.takeIf { it.startsWith(MessagingEngine.REMOTE) } ?: return@withContext
-        val b = runCatching { WireJson.decodeFromString(Body.serializer(), value.removePrefix(MessagingEngine.REMOTE)) }.getOrNull() as? Body.Media ?: return@withContext
+        val b = decode(value.removePrefix(MessagingEngine.REMOTE)) ?: return@withContext
         val plain = b.inline ?: download(b.url ?: return@withContext, b.key ?: return@withContext, b.sha256) ?: return@withContext
         val file = File(dir, "shared_${MessagingEngine.newId()}.jpg").apply { writeBytes(plain) }
         conversations.fillShared(conversationId, "image:${file.absolutePath}", conv.sharedAt)
@@ -313,11 +347,11 @@ class MediaRepository @Inject constructor(
         return Uploaded(url, hash, key)
     }
 
-    private fun compress(uri: Uri): Triple<ByteArray, Int, Int> {
+    private fun compress(uri: Uri, most: Int = MAX_IMAGE, quality: Int = 82): Triple<ByteArray, Int, Int> {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
-        while (bounds.outWidth / sample > MAX_IMAGE * 2 || bounds.outHeight / sample > MAX_IMAGE * 2) sample *= 2
+        while (bounds.outWidth / sample > most * 2 || bounds.outHeight / sample > most * 2) sample *= 2
         val raw = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         } ?: throw FetchMediaException("Couldn't read that image")
@@ -329,12 +363,12 @@ class MediaRepository @Inject constructor(
                 else -> 0f
             }
         } ?: 0f
-        val scale = minOf(1f, MAX_IMAGE.toFloat() / maxOf(raw.width, raw.height))
+        val scale = minOf(1f, most.toFloat() / maxOf(raw.width, raw.height))
         val matrix = Matrix().apply { postScale(scale, scale); postRotate(rotation) }
         // Re-encoding drops EXIF metadata such as GPS location.
         val bmp = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
         val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         return Triple(out.toByteArray(), bmp.width, bmp.height)
     }
 
@@ -352,6 +386,8 @@ class MediaRepository @Inject constructor(
         /** Base64 is applied three times on the way out; above this an event would pass the 64 KB many relays allow. */
         const val INLINE_LIMIT = 20 * 1024
         const val MAX_IMAGE = 1600
+        /** A background fills a computer's whole window. */
+        const val MAX_BACKGROUND = 2560
         /** What a linked computer asks its phone for: the file of a message. */
         const val IN_MESSAGE = "message"
         /** Bytes a file's little picture may take up in its message. */

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ModalBottomSheet
@@ -21,9 +22,12 @@ import androidx.compose.ui.unit.dp
 /** Menus and small forms. They come from the bottom on a phone, and open next to the mouse on a computer. */
 @Composable
 fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalLocked.current) return
     val c = Fetch.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        // The tallest ones end below the clock.
+        modifier = Modifier.statusBarsPadding(),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = c.surface,
         contentColor = c.text,

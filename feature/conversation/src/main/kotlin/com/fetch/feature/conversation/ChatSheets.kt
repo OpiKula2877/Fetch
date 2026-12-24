@@ -68,7 +68,6 @@ import kotlinx.coroutines.launch
 enum class EffectKind(val label: String, val about: String, val icon: ImageVector) {
     SEALED("Sealed", "Blacked out. Only a password opens it.", FetchIcons.Lock),
     BOMB("Bomb", "Ticks in the chat and blows up with the message.", FetchIcons.Bomb),
-    INK("Invisible ink", "They have to rub it clear.", FetchIcons.Ink),
     CAPSULE("Time capsule", "Stays shut until the day you pick.", FetchIcons.Hourglass),
     BURN("Burns after reading", "Ten seconds, then flames.", FetchIcons.Flame),
     QUAKE("Earthquake", "Shakes the whole chat when it lands.", FetchIcons.Quake),
@@ -88,7 +87,6 @@ fun EffectsSheet(start: EffectKind?, offered: List<EffectKind>, onArm: (Armed) -
                 offered.forEach { e ->
                     ListRow(e.label, subtitle = e.about, icon = e.icon, onClick = {
                         when (e) {
-                            EffectKind.INK -> onArm(Armed.Ink)
                             EffectKind.BURN -> onArm(Armed.Burn)
                             EffectKind.QUAKE -> onArm(Armed.Quake)
                             else -> kind = e
@@ -146,7 +144,6 @@ fun ArmedChip(a: Armed, onClear: () -> Unit) {
         is Armed.Sealed -> EffectKind.SEALED to "password set"
         is Armed.Bomb -> EffectKind.BOMB to digits(a.fuse)
         is Armed.Capsule -> EffectKind.CAPSULE to "${Time.day(a.at)}, ${Time.clock(a.at)}"
-        Armed.Ink -> EffectKind.INK to null
         Armed.Burn -> EffectKind.BURN to null
         Armed.Quake -> EffectKind.QUAKE to null
     }

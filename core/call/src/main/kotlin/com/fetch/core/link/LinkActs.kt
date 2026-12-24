@@ -73,9 +73,9 @@ class LinkActs @Inject constructor(
 
             is Act.Mute -> chats.setMuted(a.conversation, a.on)
             is Act.Pin -> chats.setPinned(a.conversation, a.on)
-            is Act.Background -> chats.setBackground(a.conversation, a.picture?.let { PICTURE + media.keepBackground(it) } ?: a.value?.takeIf { !it.startsWith(PICTURE) })
+            is Act.Background -> chats.setBackground(a.conversation, a.picture?.let { PICTURE + media.keepBackground(it) } ?: a.value?.takeIf { !it.startsWith(PICTURE) }, a.look)
             is Act.UseShared -> chats.useShared(a.conversation, a.on)
-            is Act.Share -> engine.setShared(a.conversation, a.value.takeIf { !it.startsWith(PICTURE) }.orEmpty(), a.picture, a.picture?.inline?.let(media::keepBackground))
+            is Act.Share -> engine.setShared(a.conversation, a.value.takeIf { !it.startsWith(PICTURE) }.orEmpty(), a.picture, a.picture?.inline?.let(media::keepBackground), a.look)
             is Act.Disappearing -> engine.setDisappearing(a.conversation, a.seconds)
             is Act.DeleteChat -> chats.deleteConversation(a.conversation)
 
