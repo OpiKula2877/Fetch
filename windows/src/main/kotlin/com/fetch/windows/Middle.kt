@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.navigation.navArgument
 import androidx.savedstate.read
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.LocalBackShown
+import com.fetch.core.designsystem.LocalOpenSides
 import com.fetch.feature.contacts.AddContactScreen
 import com.fetch.feature.contacts.ContactDetailScreen
 import com.fetch.feature.contacts.GroupInfoScreen
@@ -80,8 +82,10 @@ fun Middle(nav: NavHostController, around: Around) {
         // The first screen after the empty one was opened from the list next to it, so there is nothing to go back to.
         val first = nav.previousBackStackEntry?.destination?.route == Paths.NOTHING && nav.currentBackStackEntry?.id == entry.id
         CompositionLocalProvider(LocalBackShown provides (around.single || !first)) {
-            Box(Modifier.fillMaxSize().scenery(quiet = true), contentAlignment = Alignment.TopCenter) {
-                Box(if (wide) Modifier.fillMaxSize() else Modifier.widthIn(max = 640.dp).fillMaxSize()) { content(entry) }
+            BoxWithConstraints(Modifier.fillMaxSize().scenery(quiet = true), contentAlignment = Alignment.TopCenter) {
+                CompositionLocalProvider(LocalOpenSides provides (!wide && maxWidth > 680.dp)) {
+                    Box(if (wide) Modifier.fillMaxSize() else Modifier.widthIn(max = 640.dp).fillMaxSize()) { content(entry) }
+                }
             }
         }
     }

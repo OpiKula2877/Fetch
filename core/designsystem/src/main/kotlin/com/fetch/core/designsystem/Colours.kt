@@ -1,6 +1,17 @@
 package com.fetch.core.designsystem
 
 import kotlin.math.abs
+import kotlin.math.hypot
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.conflate
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.stateDescription
@@ -88,34 +99,43 @@ fun Tag(text: String, modifier: Modifier = Modifier) {
 /**
  * Any colour, straight away: a field of dots, hues from left to right and paler towards the bottom, and its code to
  * type. [none] offers "no colour" as 0, which is also what an untouched field shows.
+ *
+ * The knob follows the finger on its own and [onChange] comes once, when it is let go: whoever saves the colour or
+ * paints the whole app with it does so a single time. [onDrag] tells the colour on the way, at most once a frame, for
+ * a preview that is cheap to draw.
  */
 @Composable
-fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: Modifier = Modifier, none: Boolean = false) {
+fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: Modifier = Modifier, none: Boolean = false, onDrag: ((Long) -> Unit)? = null) {
     val c = Fetch.colors
     val change by rememberUpdatedState(onChange)
+    val tell by rememberUpdatedState(onDrag)
     // The knob's own place: greys can't tell their hue, and a saved colour comes back a moment later.
     var mine by remember { mutableStateOf<Long?>(null) }
     var hue by remember { mutableFloatStateOf(hsv(value)[0]) }
     var strength by remember { mutableFloatStateOf(hsv(value)[1]) }
-    LaunchedEffect(value) { if (value != mine) { val v = hsv(value); if (v[1] > 0.02f) hue = v[0]; strength = v[1]; mine = null } }
     var held by remember { mutableStateOf(false) }
+    LaunchedEffect(value) { if (!held && value != mine) { val v = hsv(value); if (v[1] > 0.02f) hue = v[0]; strength = v[1]; mine = null } }
+    // A mouse can move a thousand times a second; a preview is only seen once a frame.
+    LaunchedEffect(held) { if (held) snapshotFlow { mine }.conflate().collect { v -> if (v != null) tell?.invoke(v); withFrameNanos { } } }
     val lens by animateFloatAsState(if (held) 1f else 0.55f, spring(dampingRatio = 0.6f, stiffness = 420f), label = "lens")
-    val empty = value == 0L && none
+    val shown = if (held) mine ?: value else value
+    val empty = shown == 0L && none
     val awake by animateFloatAsState(if (empty) 0.5f else 1f, label = "awake")
-    fun pick(h: Float, st: Float) { hue = h.coerceIn(0f, 359.9f); strength = st.coerceIn(0f, 1f); argb(hue, strength).let { mine = it; change(it) } }
+    fun place(h: Float, st: Float) { hue = h.coerceIn(0f, 359.9f); strength = st.coerceIn(0f, 1f); mine = argb(hue, strength) }
+    fun pick(h: Float, st: Float) { place(h, st); mine?.let(change) }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = Fetch.type.body, color = c.text, modifier = Modifier.weight(1f))
             if (none && !empty) Icon(FetchIcons.Close, "No colour", tint = c.textMuted, modifier = Modifier.clip(CircleShape).clickable { mine = 0; change(0) }.padding(10.dp).size(12.dp))
-            Box(Modifier.size(12.dp).background(if (empty) c.surfaceHighest else value.tint(c.text), CircleShape))
+            Box(Modifier.size(12.dp).drawBehind { drawCircle(if (empty) c.surfaceHighest else (if (held) mine ?: value else value).tint(c.text)) })
             Spacer(Modifier.width(8.dp))
-            ColourCode(label, if (empty) null else value) { v -> val h = hsv(v); hue = h[0]; strength = h[1]; mine = v; change(v) }
+            ColourCode(label, if (empty) null else shown) { v -> val h = hsv(v); hue = h[0]; strength = h[1]; mine = v; change(v) }
         }
-        Canvas(
+        Spacer(
             Modifier.fillMaxWidth().height(104.dp)
                 .semantics {
                     contentDescription = "$label: hue"
-                    stateDescription = if (empty) "No colour" else hex(value)
+                    stateDescription = if (empty) "No colour" else hex(shown)
                     progressBarRangeInfo = ProgressBarRangeInfo(hue / 360f, 0f..1f)
                     setProgress { pick(it * 360f, strength.coerceAtLeast(0.45f)); true }
                     customActions = listOf(
@@ -124,7 +144,7 @@ fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: 
                     )
                 }
                 .pointerInput(Unit) {
-                    fun at(p: Offset) { val r = 8.dp.toPx(); pick((p.x - r) / (size.width - 2 * r) * 360f, 1 - (p.y - r) / (size.height - 2 * r)) }
+                    fun at(p: Offset) { val r = 8.dp.toPx(); place((p.x - r) / (size.width - 2 * r) * 360f, 1 - (p.y - r) / (size.height - 2 * r)) }
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         // A finger that moves on up or down at once wants the page, not a colour.
@@ -133,40 +153,48 @@ fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: 
                             val e = withTimeoutOrNull(HOLD) { awaitPointerEvent() } ?: break
                             val now = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                             if (now.isConsumed) return@awaitEachGesture
-                            if (!now.pressed) { now.consume(); at(now.position); return@awaitEachGesture }
+                            if (!now.pressed) { now.consume(); at(now.position); mine?.let(change); return@awaitEachGesture }
                             val moved = now.position - down.position
-                            if (abs(moved.x) > viewConfiguration.touchSlop) ours = true
-                            else if (abs(moved.y) > viewConfiguration.touchSlop) return@awaitEachGesture
+                            // Slanted counts as ours, and has to be taken before the page sees it.
+                            if (moved.getDistance() > viewConfiguration.touchSlop) { if (abs(moved.x) * 2 < abs(moved.y)) return@awaitEachGesture; now.consume(); ours = true }
                             if (now.uptimeMillis - down.uptimeMillis > HOLD) ours = true
                         }
                         held = true
                         down.consume(); at(down.position)
-                        try { drag(down.id) { it.consume(); at(it.position) } } finally { held = false }
+                        try { drag(down.id) { it.consume(); at(it.position) } } finally { mine?.let(change); held = false }
+                    }
+                }
+                .graphicsLayer()
+                .drawWithCache {
+                    val r = 8.dp.toPx(); val wide = size.width - 2 * r; val tall = size.height - 2 * r
+                    val columns = (wide / 9.dp.toPx()).toInt().coerceAtLeast(2); val rows = 11
+                    val across = wide / (columns - 1); val down = tall / (rows - 1)
+                    val colours = Array(columns * rows) { i -> Color.hsv(i % columns / (columns - 1f) * 359.9f, 1 - i / columns / (rows - 1f), 1f) }
+                    fun DrawScope.dot(x: Int, y: Int, radius: Float, alpha: Float) = drawCircle(colours[y * columns + x], radius, Offset(r + x * across, r + y * down), alpha)
+                    // Hundreds of dots that never change are painted once. Only those around the knob are drawn anew.
+                    val sheet = ImageBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+                    CanvasDrawScope().draw(this, layoutDirection, Canvas(sheet), size) { for (y in 0 until rows) for (x in 0 until columns) dot(x, y, 1.5f * density, 0.66f) }
+                    val reach = 46.dp.toPx()
+                    onDrawBehind {
+                        drawImage(sheet, alpha = awake)
+                        if (empty) return@onDrawBehind
+                        val knob = Offset(r + hue / 360f * wide, r + (1 - strength) * tall)
+                        for (y in ((knob.y - reach - r) / down).toInt().coerceAtLeast(0)..((knob.y + reach - r) / down).toInt().coerceAtMost(rows - 1))
+                            for (x in ((knob.x - reach - r) / across).toInt().coerceAtLeast(0)..((knob.x + reach - r) / across).toInt().coerceAtMost(columns - 1)) {
+                                val near = 1 - hypot(r + x * across - knob.x, r + y * down - knob.y) / reach
+                                if (near > 0) dot(x, y, (1.5f + 3.8f * near * near * lens) * density, (0.66f + 0.34f * near) * awake)
+                            }
+                        val big = (7f + 5f * lens) * density
+                        drawCircle(c.bg, big + 2.5f * density, knob)
+                        drawCircle(Color(argb(hue, strength)), big, knob)
                     }
                 },
-        ) {
-            val r = 8.dp.toPx()
-            val knob = Offset(r + hue / 360f * (size.width - 2 * r), r + (1 - strength) * (size.height - 2 * r))
-            val columns = ((size.width - 2 * r) / 9.dp.toPx()).toInt().coerceAtLeast(2)
-            val rows = 11
-            val reach = 46.dp.toPx()
-            for (y in 0 until rows) for (x in 0 until columns) {
-                val u = x / (columns - 1f); val v = y / (rows - 1f)
-                val at = Offset(r + u * (size.width - 2 * r), r + v * (size.height - 2 * r))
-                val near = if (empty) 0f else (1 - (at - knob).getDistance() / reach).coerceAtLeast(0f)
-                drawCircle(Color.hsv(u * 359.9f, 1 - v, 1f), (1.5f + 2.7f * near * near * lens * 1.4f) * density, at, alpha = (0.66f + 0.34f * near) * awake)
-            }
-            if (!empty) {
-                val big = (7f + 5f * lens) * density
-                drawCircle(c.bg, big + 2.5f * density, knob)
-                drawCircle(Color(argb(hue, strength)), big, knob)
-            }
-        }
+        )
     }
 }
 
 /** How long a finger rests before the field is sure it is meant. */
-private const val HOLD = 130L
+private const val HOLD = 100L
 
 /** The colour as six characters. Taken over as soon as all six are there. */
 @Composable
@@ -206,6 +234,8 @@ private fun argb(hue: Float, saturation: Float): Long = Color.hsv(hue.coerceIn(0
 fun Slide(label: String, value: Float, track: Brush, knob: Color, onChange: (Float) -> Unit) {
     val c = Fetch.colors
     val change by rememberUpdatedState(onChange)
+    // Under the finger the knob doesn't wait for what it changes.
+    var live by remember { mutableStateOf<Float?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.width(64.dp))
         Canvas(
@@ -216,17 +246,17 @@ fun Slide(label: String, value: Float, track: Brush, knob: Color, onChange: (Flo
                     setProgress { change(it.coerceIn(0f, 1f)); true }
                 }
                 .pointerInput(Unit) {
-                    fun at(x: Float) = change(((x - 11.dp.toPx()) / (size.width - 22.dp.toPx())).coerceIn(0f, 1f))
+                    fun at(x: Float) = ((x - 11.dp.toPx()) / (size.width - 22.dp.toPx())).coerceIn(0f, 1f).let { live = it; change(it) }
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume(); at(down.position.x)
-                        horizontalDrag(down.id) { it.consume(); at(it.position.x) }
+                        try { horizontalDrag(down.id) { it.consume(); at(it.position.x) } } finally { live = null }
                     }
                 },
         ) {
             val h = 6.dp.toPx()
             drawRoundRect(track, Offset(0f, (size.height - h) / 2), androidx.compose.ui.geometry.Size(size.width, h), CornerRadius(h / 2))
-            val x = 11.dp.toPx() + value.coerceIn(0f, 1f) * (size.width - 22.dp.toPx())
+            val x = 11.dp.toPx() + (live ?: value).coerceIn(0f, 1f) * (size.width - 22.dp.toPx())
             drawCircle(c.bg, 11.dp.toPx(), Offset(x, size.height / 2))
             drawCircle(knob, 8.dp.toPx(), Offset(x, size.height / 2))
         }

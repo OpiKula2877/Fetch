@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -106,9 +108,9 @@ private fun onWindowThread(act: () -> Unit) {
     failed?.let { throw it }
 }
 
-/** Puts [desk] on a stage of the given size in dp. */
-fun stage(desk: Desk, width: Int = 1180, height: Int = 760, act: Stage.() -> Unit) =
-    onStage(width, height, { s -> Shell(desk, s.keys, Grip(), WindowMoves({}, {}, {}, false), s.goals, onOpenCall = {}, intro = false) }, act)
+/** Puts [desk] on a stage of the given size in dp, drawn [scale] times as fine. */
+fun stage(desk: Desk, width: Int = 1180, height: Int = 760, scale: Float = 1f, act: Stage.() -> Unit) =
+    onStage((width * scale).toInt(), (height * scale).toInt(), { s -> CompositionLocalProvider(LocalDensity provides Density(scale)) { Shell(desk, s.keys, Grip(), WindowMoves({}, {}, {}, false), s.goals, onOpenCall = {}, intro = false) } }, act)
 
 /** The inside of one of the small windows, as [account] sees it. */
 fun stageOf(account: Account, width: Int, height: Int, content: @Composable Stage.() -> Unit, act: Stage.() -> Unit) =

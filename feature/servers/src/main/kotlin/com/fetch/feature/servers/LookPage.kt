@@ -70,6 +70,8 @@ internal fun LookEditor(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
     val c = Fetch.colors
     var accent by remember { mutableLongStateOf(s.accent) }
     var look by remember { mutableStateOf(s.look) }
+    // Colours on their way: only the preview shows them, not all the samples below.
+    var draft by remember { mutableStateOf<Pair<Long, LookW>?>(null) }
     val images = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val banner = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) vm.setPicture("banner", it) }
     val icon = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) vm.setPicture("icon", it) }
@@ -79,14 +81,14 @@ internal fun LookEditor(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
     Page("Look", v.name, onBack, bottom = {
         FetchButton("Save", { vm.run(ServerOp.EditServer(s.name, s.about, accent, look), "Everyone sees the new look") }, Modifier.fillMaxWidth(), enabled = accent != s.accent || look != s.look)
     }) {
-        Preview(v, s, accent, look)
+        (draft ?: (accent to look)).let { (a, l) -> Preview(v, s, a, l) }
         ListRow(if (v.icon == null) "Add a picture of the server" else "Change the server's picture", icon = FetchIcons.Camera, onClick = { icon.launch(images) })
         SectionLabel("colours", Modifier.padding(top = 14.dp))
         Column(Modifier.padding(horizontal = 16.dp)) {
-            ColourField("Main", accent, { accent = it; if (it == 0L) look = look.copy(accent2 = 0) }, none = true)
+            ColourField("Main", accent, { accent = it; if (it == 0L) look = look.copy(accent2 = 0); draft = null }, none = true, onDrag = { draft = it to look })
             if (accent != 0L) {
                 Spacer(Modifier.height(14.dp))
-                ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it) }, none = true)
+                ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it); draft = null }, none = true, onDrag = { draft = accent to look.copy(accent2 = it) })
             }
         }
         SectionLabel("banner", Modifier.padding(top = 18.dp))

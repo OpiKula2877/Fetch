@@ -401,11 +401,11 @@ fun KeyPattern(seed: String, modifier: Modifier = Modifier, tint: Color = Fetch.
 
 /** Banner that melts into whatever is behind the page. */
 @Composable
-fun BannerImage(seed: String, image: ByteArray?, a: Color, b: Color?, modifier: Modifier = Modifier, pattern: String = "", effect: ProfileEffect = ProfileEffect.NONE, own: Color? = a) {
+fun BannerImage(seed: String, image: ByteArray?, a: Color, b: Color?, modifier: Modifier = Modifier, pattern: String = "", effect: ProfileEffect = ProfileEffect.NONE, own: Color? = a, open: Boolean = false) {
     val c = Fetch.colors
     val bmp = remember(image?.contentHashCode()) { image?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() } }
     val scene = BannerScene.of(pattern)
-    Box(modifier.clipToBounds().melts(0.45f, 0.8f)) {
+    Box(modifier.clipToBounds().melts(0.45f, 0.8f, open)) {
         if (bmp != null) Image(bmp, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         else if (scene != null) {
             val now = rememberSlowTicker()
@@ -416,9 +416,10 @@ fun BannerImage(seed: String, image: ByteArray?, a: Color, b: Color?, modifier: 
 }
 
 /** Whole at the top, [half] gone a little below the middle, nothing left at the bottom: whatever is behind shows through. */
-internal fun Modifier.melts(from: Float, half: Float) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+internal fun Modifier.melts(from: Float, half: Float, open: Boolean = false) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
     drawRect(Brush.verticalGradient(0f to Color.Black, from to Color.Black.copy(alpha = half), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+    if (open) fadeSides()
 }
 
 /** Shape of a banner, and where the picture covers it. Parts of its width and height. */
@@ -443,15 +444,22 @@ fun PictureBadge(size: Dp, modifier: Modifier = Modifier, square: Boolean = fals
     }
 }
 
-/** What reaches out of the banner. The page's [SpillHost], if there is one, draws the part above the page. */
+/** What reaches out of the banner, on a page without a [SpillHost]. */
 @Composable
-private fun BoxWithConstraintsScope.Creature(scene: BannerScene, a: Color?, b: Color?, height: Dp) {
+private fun Creature(scene: BannerScene, a: Color?, b: Color?, height: Dp) {
     val c = Fetch.colors
     val now = rememberSlowTicker()
-    val spill = LocalSpill.current
+    Canvas(Modifier.fillMaxWidth().height(height).graphicsLayer()) { bannerScene(scene, size, a, b, c.bg, now.value, inside = false) }
+}
+
+/** The place of a banner that [spill] draws, with whatever reaches out of it. */
+@Composable
+private fun BoxWithConstraintsScope.Handed(spill: Spill, scene: BannerScene, image: ByteArray?, a: Color?, b: Color?, height: Dp, modifier: Modifier) {
+    val now = rememberSlowTicker()
+    val photo = remember(image?.contentHashCode()) { image?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() } }
     val px = with(LocalDensity.current) { Size(maxWidth.toPx(), height.toPx()) }
-    if (spill != null) DisposableEffect(spill, scene, a, b, px) { val mine = Reach(scene, a, b, now, px); spill.reach = mine; onDispose { if (spill.reach === mine) spill.reach = null } }
-    Canvas(Modifier.fillMaxWidth().height(height).then(if (spill != null) Modifier.onGloballyPositioned { spill.at = it.positionInRoot() } else Modifier).graphicsLayer()) { bannerScene(scene, size, a, b, c.bg, now.value, inside = false) }
+    DisposableEffect(spill, scene, a, b, px, photo) { val mine = Reach(scene, a, b, now, px, photo); spill.reach = mine; onDispose { if (spill.reach === mine) spill.reach = null } }
+    Box(modifier.fillMaxWidth().height(height).onGloballyPositioned { spill.at = it.positionInRoot() })
 }
 
 /** The top of a profile: banner with its effect, framed picture, name and lines below. */
@@ -475,13 +483,18 @@ fun ProfileHeader(
     val c = Fetch.colors
     val a = look.accent.tint(c.text)
     val b = look.accent2.tintOrNull()
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    // Scrolled out of sight, none of it moves.
+    InSight(modifier.fillMaxWidth()) { BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Always the same shape, so what was cut out in the editor is what everybody sees.
         val height = maxWidth / Banner.RATIO
-        BannerImage(id, banner, a, b, Modifier.fillMaxWidth().height(height).then(if (onBanner != null) Modifier.clickable(onClickLabel = "Change the banner", onClick = onBanner) else Modifier), pattern = look.banner, own = look.accent.tintOrNull())
+        val touch = if (onBanner != null) Modifier.clickable(onClickLabel = "Change the banner", onClick = onBanner) else Modifier
+        val scene = BannerScene.of(look.banner)
+        val spill = LocalSpill.current
+        if (scene != null && spill != null) Handed(spill, scene, banner, look.accent.tintOrNull(), b, height, touch)
+        else BannerImage(id, banner, a, b, Modifier.fillMaxWidth().height(height).then(touch), pattern = look.banner, own = look.accent.tintOrNull(), open = LocalOpenSides.current)
         // Larger than the banner, so that it runs out into the page instead of ending with an edge.
-        EffectLayer(look.effect, a, b ?: a, Modifier.fillMaxWidth().height(height * 1.55f).melts(0.5f, 0.75f))
-        BannerScene.of(look.banner)?.let { Creature(it, look.accent.tintOrNull(), b, height) }
+        EffectLayer(look.effect, a, b ?: a, Modifier.fillMaxWidth().height(height * 1.55f).melts(0.5f, 0.75f, LocalOpenSides.current).then(if (scene != null && spill != null) Modifier.dimsUnderTitle(spill) else Modifier))
+        if (scene != null && spill == null) Creature(scene, look.accent.tintOrNull(), b, height)
         Column(Modifier.fillMaxWidth().padding(top = height - 56.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.background(c.bg, CircleShape).padding(3.dp)) {
                 ProfilePicture(name, image, if (onPicture != null) Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "Change the picture", onClick = onPicture) else Modifier, motion, look, 88.dp, presence)
@@ -497,5 +510,5 @@ fun ProfileHeader(
             }
             below()
         }
-    }
+    } }
 }

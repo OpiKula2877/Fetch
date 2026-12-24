@@ -30,6 +30,7 @@ import com.fetch.core.protocol.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -39,7 +40,7 @@ import org.webrtc.VideoFrame
 import org.webrtc.VideoTrack
 import java.io.File
 
-/** Fills a throwaway phone with a made-up server for screenshots. Only runs when asked: -e demo seed | hold. */
+/** Fills a throwaway phone with a made-up server for screenshots. Only runs when asked: -e demo seed | hold | backup. */
 class DemoData {
     private val args = InstrumentationRegistry.getArguments()
     private val ctx = InstrumentationRegistry.getInstrumentation().targetContext
@@ -56,13 +57,13 @@ class DemoData {
         val id get() = identity.sign
     }
 
-    private val pink = 0xFFFF6A9A; private val violet = 0xFFA98BFF; private val gold = 0xFFFFC15E; private val teal = 0xFF5EDCD0; private val lime = 0xFFB6E36B
-    private val lars = Who("Lars", "a1.png", ProfileLook(0xFFB8C0CC, 0, PictureFrame.RING, ProfileEffect.STATIC), "Speaks once a week.")
-    private val tut = Who("TutanLagmun", "a2.png", ProfileLook(gold, 0xFFFF8A5C, PictureFrame.DIAL, ProfileEffect.DUST), "3,300 years online. Still no reply.")
-    private val kong = Who("Kong", "a3.png", ProfileLook(lime, teal, PictureFrame.PULSE, ProfileEffect.RAIN), "Reviews your code. Honestly.")
-    private val toast = Who("ToastMaster", "a4.png", ProfileLook(gold, pink, PictureFrame.GLITCH), "Crunchy.")
-    private val duck = Who("QuackOverflow", "a5.png", ProfileLook(teal, 0, PictureFrame.ORBIT))
-    private val cat = Who("Miso", "a6.png", ProfileLook(violet, pink, PictureFrame.RING))
+    private val pink = 0xFFFF6A9A; private val violet = 0xFFA98BFF; private val gold = 0xFFFFC15E; private val teal = 0xFF5EDCD0
+    private val lars = Who("Lars", "a1.png", ProfileLook(0xFFB8C0CC, 0, PictureFrame.RING, banner = "signal"), "Speaks once a week.")
+    private val tut = Who("TutanLagmun", "a2.png", ProfileLook(gold, 0, PictureFrame.DIAL, banner = "cat"), "3,300 years online. Still no reply.")
+    private val kong = Who("Kong", "a3.png", ProfileLook(banner = "devil"), "Reviews your code. Honestly.")
+    private val toast = Who("ToastMaster", "a4.png", ProfileLook(gold, pink, PictureFrame.GLITCH, banner = "dragon"), "Crunchy.")
+    private val duck = Who("QuackOverflow", "a5.png", ProfileLook(teal, 0, PictureFrame.ORBIT, banner = "kraken"))
+    private val cat = Who("Miso", "a6.png", ProfileLook(violet, pink, PictureFrame.RING, banner = "bat"))
     private val tv = Who("channel3", "a7.png")
     private val zuz = Who("Zuza", null)
     private val all = listOf(lars, tut, kong, toast, duck, cat, tv, zuz)
@@ -136,7 +137,7 @@ class DemoData {
         val row = db.servers().get(sid)!!
         val s0 = WireJson.decodeFromString(ServerStateW.serializer(), row.stateJson!!)
         val state = s0.copy(
-            version = 9, about = "Hosted on a phone in a kitchen drawer. Est. last Tuesday.", accent = pink, look = LookW(violet, "stars", "rings"), roles = roles, rooms = rooms,
+            version = 9, about = "Hosted on a phone in a kitchen drawer. Est. last Tuesday.", accent = pink, look = LookW(violet, "links", "rings"), roles = roles, rooms = rooms,
             members = listOf(me.copy(roles = listOf("memelord"))) + listOf(m(kong, "memelord", "inner"), m(tut, "inner", "toaster"), m(lars, "inner"), m(toast, "toaster"), m(duck, "inner"), m(cat, "memelord"), m(tv), m(zuz)),
             bots = listOf(herald, bouncer, door, clerk).map { BotW(it.id, it.name, it.color, me.id) },
         )
@@ -231,6 +232,14 @@ class DemoData {
         println("SERVER $sid"); InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply { putString("server", sid); putString("kong", kong.id) })
     }
 
+    /** The same account as a file for a computer: `-e password` opens it there. */
+    @Test fun backup() = runBlocking {
+        assumeTrue(args.getString("demo") == "backup")
+        val e = app.engine
+        val manager = com.fetch.core.data.BackupManager(ctx, app.identity.hidden("vault"), db, e, app.identity, app.settings, app.lock, app.files.hidden("media"), e.hidden("line"))
+        File(ctx.filesDir, "demo.fetchbackup").outputStream().use { manager.export(args.getString("password")!!, it) }
+    }
+
     // ───────────────────────── what only lives in memory ─────────────────────────
 
     private fun scene() = Runtime.getRuntime().exec(arrayOf("getprop", "debug.fetch.scene")).inputStream.bufferedReader().readText().trim()
@@ -278,14 +287,19 @@ class DemoData {
             return f.createVideoTrack("demo${feeds.size}", s)
         }
         fun engine() { if (rtc == null) rtc = app.calls.javaClass.getDeclaredMethod("rtc").also { it.isAccessible = true }.invoke(app.calls) as RtcEngine }
+        val relays = app.engine.hidden<Any>("pool").hidden<MutableStateFlow<List<com.fetch.core.model.RelayStatus>>>("_status")
         var last = ""
         val end = System.currentTimeMillis() + 15 * 60_000
         while (System.currentTimeMillis() < end) {
             val t = System.currentTimeMillis(); val far = t + 3_600_000
+            // The phone is in airplane mode, so nothing made up ever reaches a real relay.
+            app.engine.hidden<Any>("pool").hidden<MutableStateFlow<List<com.fetch.core.model.RelayStatus>>>("_status").let { r -> r.value = r.value.map { it.copy(state = com.fetch.core.model.RelayState.CONNECTED) } }
             online.value = mapOf(sid to listOf(lars, tut, kong, toast, duck, cat).associateWith { far })
             listOf(kong, tut, toast).forEach { db.contacts().setPresence(it, "ONLINE", t) }
             val lounge = "srv:$sid:lounge"
             ongoing.value = mapOf(lounge to Ongoing("lounge", false, listOf(kong, toast, duck, cat).associateWith { Ongoing.Seat("x", far) }))
+            // The phone is in airplane mode, so that nothing of this leaves it.
+            relays.update { all -> all.map { it.copy(state = com.fetch.core.model.RelayState.CONNECTED, latencyMs = 84, lastError = null) } }
             val s = scene()
             if (s == "stop") break
             if (s != last) {

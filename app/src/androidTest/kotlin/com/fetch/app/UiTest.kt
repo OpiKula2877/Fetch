@@ -123,6 +123,25 @@ class UiTest {
         assertEquals(0L, color)
     }
 
+    /** A drag is saved once, at its end. Until then only the preview hears of it, and no late answer moves the knob back. */
+    @Test fun aDragIsSavedOnce() {
+        val saved = mutableListOf<Long>(); var seen = 0
+        var value by mutableStateOf(0xFFFF0000L)
+        rule.setContent { FetchTheme { ColourField("Accent", value, { saved += it }, onDrag = { seen++ }) } }
+        val field = rule.onNodeWithContentDescription("Accent: hue")
+        field.performTouchInput { down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(width / 50f, 0f)) } }
+        rule.waitForIdle()
+        assertEquals("nothing is saved under the finger", 0, saved.size)
+        assertTrue("the preview follows", seen > 0)
+        value = 0xFF00FF00L
+        rule.waitForIdle()
+        assertEquals("a late answer leaves the knob alone", 252f, field.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current * 360f, 8f)
+        field.performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(1, saved.size)
+        assertEquals(252f, hsv(saved.single())[0], 8f)
+    }
+
     /** A page that is scrolled by a finger on the field must not change the colour. */
     @Test fun scrollingOverTheFieldLeavesTheColourAlone() {
         var changes = 0

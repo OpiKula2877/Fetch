@@ -22,6 +22,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
@@ -64,15 +65,16 @@ internal const val FACE_SIZE = 47f
 /**
  * Draws [scene] for a banner of [banner] pixels whose corner is at the origin: with [inside] only what fills the banner
  * itself, for when no photo does, otherwise the thing in it. That one isn't clipped, which is the point.
+ * [above] pixels over the banner the filling goes on as if the banner began there.
  */
-fun DrawScope.bannerScene(scene: BannerScene, banner: Size, own: Color?, second: Color?, bg: Color, ms: Long, inside: Boolean, faceUp: Float = FACE_UP * density, faceR: Float = FACE_SIZE * density) {
+fun DrawScope.bannerScene(scene: BannerScene, banner: Size, own: Color?, second: Color?, bg: Color, ms: Long, inside: Boolean, above: Float = 0f, faceUp: Float = FACE_UP * density, faceR: Float = FACE_SIZE * density) {
     // On something wide it stays in the middle, around the picture.
     val u = min(banner.width / WIDE, 1.25f * density)
     val a = own ?: scene.main
     val b = if (own == null) scene.other else second ?: lerp(own, Color.Black, 0.55f)
     val s = Sheet(banner.height / u, Offset(WIDE / 2, (banner.height - faceUp) / u), faceR / u, a, b, bg, ms / 1000f)
     withTransform({ translate((banner.width - WIDE * u) / 2, 0f); scale(u, u, Offset.Zero) }) {
-        if (inside) backdrop(scene, s, banner.width / u) else when (scene) {
+        if (inside) backdrop(scene, s, banner.width / u, above / u) else when (scene) {
             BannerScene.DEVIL -> devil(s)
             BannerScene.KRAKEN -> kraken(s)
             BannerScene.BAT -> bat(s)
@@ -146,15 +148,16 @@ private inline fun DrawScope.both(crossinline draw: DrawScope.(right: Boolean) -
 /** 0 open to 1 shut, now and then. */
 private fun blink(t: Float, seed: Int): Float { val every = 4.6f; val k = floor(t / every).toInt(); val at = noise(k, seed) * 3f + 0.6f; val u = (t - k * every - at) / 0.26f; return if (u in 0f..1f) sin(u * PI).toFloat() else 0f }
 
-/** Fills the banner itself. Drawn over its whole [over] width, not only the sheet. */
-private fun DrawScope.backdrop(scene: BannerScene, s: Sheet, over: Float) {
+/** Fills the banner itself, and [up] above it. Drawn over its whole [over] width, not only the sheet. */
+private fun DrawScope.backdrop(scene: BannerScene, s: Sheet, over: Float, up: Float) {
     val left = (WIDE - over) / 2
-    val all = Size(over, s.tall)
-    val corner = Offset(left, 0f)
+    val all = Size(over, s.tall + up)
+    val corner = Offset(left, -up)
     drawRect(s.deep, corner, all)
     fun stars(n: Int) = repeat(n) { i ->
         val z = noise(i, 61)
-        drawCircle(lerp(s.light, Color.White, 0.5f).copy(alpha = (0.15f + 0.6f * z * z) * (0.8f + 0.2f * wave(s.t * (1 + z) + i))), 0.35f + 0.7f * z * z, Offset(left + noise(i, 62) * over, noise(i, 63) * s.tall))
+        // The same sky once more above, another way round.
+        for (k in 0..ceil(up / s.tall).toInt()) drawCircle(lerp(s.light, Color.White, 0.5f).copy(alpha = (0.15f + 0.6f * z * z) * (0.8f + 0.2f * wave(s.t * (1 + z) + i))), 0.35f + 0.7f * z * z, Offset(left + noise(i, 62 + 10 * k) * over, (noise(i, 63) - k) * s.tall))
     }
     when (scene) {
         BannerScene.DEVIL -> {
@@ -167,7 +170,7 @@ private fun DrawScope.backdrop(scene: BannerScene, s: Sheet, over: Float) {
         BannerScene.KRAKEN -> {
             drawRect(Brush.verticalGradient(listOf(s.a.copy(alpha = 0.42f), s.b.copy(alpha = 0.3f), Color.Transparent), 0f, s.tall), corner, all)
             // Light through the surface.
-            repeat(6) { i -> val x = left + over * (i + 0.5f) / 6 + 9 * wave(s.t * 0.3f + i * 2); drawPath(Path().apply { moveTo(x - 7, 0f); lineTo(x + 9, 0f); lineTo(x + 46, s.tall); lineTo(x + 8, s.tall); close() }, Brush.verticalGradient(listOf(s.light.copy(alpha = 0.10f), Color.Transparent), 0f, s.tall)) }
+            repeat(6) { i -> val x = left + over * (i + 0.5f) / 6 + 9 * wave(s.t * 0.3f + i * 2); drawPath(Path().apply { moveTo(x - 7 - up * 0.12f, -up); lineTo(x + 9 - up * 0.3f, -up); lineTo(x + 46, s.tall); lineTo(x + 8, s.tall); close() }, Brush.verticalGradient(listOf(s.light.copy(alpha = 0.10f), Color.Transparent), 0f, s.tall)) }
             repeat(22) { i -> val u = fract(s.t * (0.05f + 0.07f * noise(i, 1)) + noise(i, 2)); drawCircle(s.light.copy(alpha = 0.4f * sin(u * PI).toFloat()), 0.8f + 1.8f * noise(i, 3), Offset(left + noise(i, 4) * over + 4 * wave(s.t * 1.4f + i), s.tall * (1.05f - u)), style = Stroke(0.6f)) }
         }
         BannerScene.BAT -> {
@@ -192,17 +195,17 @@ private fun DrawScope.backdrop(scene: BannerScene, s: Sheet, over: Float) {
         BannerScene.DRAGON -> {
             drawRect(Brush.linearGradient(listOf(s.a.copy(alpha = 0.32f), Color.Transparent, s.b.copy(alpha = 0.2f)), corner, Offset(left + over, s.tall)), corner, all)
             // Clouds as they are woven into silk: rows of arcs that cover each other.
-            for (r in 0..6) for (i in -1..(over / 34).toInt() + 1) {
-                val at = Offset(left + i * 34 + (if (r % 2 == 0) 0f else 17f) + fract(s.t * 0.02f) * 34, s.tall * 0.12f + r * 17)
-                for (k in 0..2) drawArc(lerp(s.a, s.b, r / 6f).copy(alpha = 0.10f + 0.03f * r), 180f, 180f, false, Offset(at.x - 17 + k * 5, at.y - 17 + k * 5), Size(34f - k * 10, 34f - k * 10), style = Stroke(0.8f))
+            for (r in -ceil(up / 17).toInt()..6) for (i in -1..(over / 34).toInt() + 1) {
+                val at = Offset(left + i * 34 + (if (r.mod(2) == 0) 0f else 17f) + fract(s.t * 0.02f) * 34, s.tall * 0.12f + r * 17)
+                for (k in 0..2) drawArc(lerp(s.a, s.b, (r / 6f).coerceAtLeast(0f)).copy(alpha = (0.10f + 0.03f * r).coerceAtLeast(0.05f)), 180f, 180f, false, Offset(at.x - 17 + k * 5, at.y - 17 + k * 5), Size(34f - k * 10, 34f - k * 10), style = Stroke(0.8f))
             }
         }
         BannerScene.STORM -> drawRect(Brush.verticalGradient(listOf(s.b.copy(alpha = 0.55f), s.b.copy(alpha = 0.12f)), 0f, s.tall), corner, all)
         BannerScene.SIGNAL -> {
             val step = (s.t * 9).toInt()
             val rows = (s.tall / 4).toInt() + 1; val bars = 9
-            for (r in 0 until rows) {
-                val torn = noise(r / 3, step / 3) > 0.72f
+            for (r in -ceil(up / 4).toInt() until rows) {
+                val torn = noise(r.floorDiv(3), step / 3) > 0.72f
                 val dx = if (torn) (noise(r, step) - 0.5f) * 90 else 0f
                 for (i in 0 until bars) {
                     val v = noise(i, 77); val x = left + over * i / bars + dx
@@ -249,8 +252,9 @@ private fun DrawScope.devil(s: Sheet) {
     }
     both { right -> half(right) }
     val tail = Limb(
-        Offset(s.face.x + s.faceR * 0.6f, s.face.y + 8), 14f, 250f, steps = 44,
-        bend = { u -> 205 * u.pow(2.1f) - 46 * sin(u * PI).toFloat() + 15 * u * wave(s.t * 1.5f - u * 4) }, width = { u -> 3.6f - 2f * u },
+        Offset(s.face.x + s.faceR * 0.6f, s.face.y + 8), 14f, 208f, steps = 44,
+        // It turns back before the edge of the page, or its tip would float there on its own.
+        bend = { u -> 222 * u.pow(1.9f) - 46 * sin(u * PI).toFloat() + 15 * u * wave(s.t * 1.5f - u * 4) }, width = { u -> 3.6f - 2f * u },
     )
     solid(s, tail, -1f)
     val e = tail.last
@@ -291,7 +295,7 @@ private fun DrawScope.bat(s: Sheet) {
     val c = s.face
     val flap = wave(s.t * 1.15f)
     both { right ->
-        withTransform({ rotate(-3f + 5 * flap, c); scale(0.96f + 0.04f * flap, 1f, c) }) {
+        withTransform({ rotate(-2f + 3 * flap, c); scale(0.89f + 0.03f * flap, 0.97f, c) }) {
             fun p(x: Float, y: Float) = Offset(c.x - x, c.y + y)
             val shoulder = p(24f, -26f); val elbow = p(78f, -78f); val wrist = p(112f, -158f)
             val tips = listOf(p(188f, -70f), p(172f, 12f), p(126f, 48f), p(74f, 44f)); val root = p(30f, 26f)
@@ -441,7 +445,7 @@ private fun DrawScope.alien(s: Sheet) {
 
 private fun DrawScope.cat(s: Sheet) {
     val h = s.tall
-    val tail = Limb(Offset(322f, h - 12), 62f, 176f, steps = 40, bend = { u -> 62 * u - 150 * u.pow(3) + 24 * u * wave(s.t * 1.2f - u * 3) }, width = { u -> 8.2f - 1.2f * u })
+    val tail = Limb(Offset(316f, h - 12), 64f, 156f, steps = 40, bend = { u -> 108 * u - 168 * u.pow(4) + 18 * u * wave(s.t * 1.2f - u * 3) }, width = { u -> 8.2f - 1.2f * u })
     drawPath(tail.body, s.deep); drawCircle(s.deep, tail.w[tail.last], Offset(tail.x[tail.last], tail.y[tail.last]))
     drawPath(tail.side(1f), s.a.copy(alpha = 0.25f), style = line(0.7f)); drawPath(tail.side(-1f), s.a.copy(alpha = 0.8f), style = line(1.1f))
     drawArc(s.a.copy(alpha = 0.7f), tail.turn[tail.last] - 90, 180f, false, Offset(tail.x[tail.last] - tail.w[tail.last], tail.y[tail.last] - tail.w[tail.last]), Size(2 * tail.w[tail.last], 2 * tail.w[tail.last]), style = line(1f))

@@ -10,7 +10,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.PaddingValues
 import com.fetch.core.designsystem.Pattern
-import com.fetch.core.designsystem.LocalSpill
+import com.fetch.core.designsystem.LocalOpenSides
+import com.fetch.core.designsystem.SpillHost
+import com.fetch.core.designsystem.spills
+import androidx.compose.foundation.layout.fillMaxSize
 import com.fetch.core.designsystem.BannerScene
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.DpSize
@@ -44,6 +47,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import com.fetch.core.designsystem.AccentScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -108,6 +115,8 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     var motion by remember { mutableStateOf(p.motion) }
     var banner by remember { mutableStateOf(p.banner) }
     var look by remember { mutableStateOf(p.look) }
+    // Colours on their way: only the header shows them, not the two dozen samples below.
+    var draft by remember { mutableStateOf<ProfileLook?>(null) }
     var cutting by remember { mutableStateOf<Bitmap?>(null) }
     val images = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -122,7 +131,7 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     }
     // Exactly what contacts will see, updated with every tap below.
     InSight(Modifier.wide().testTag("profile_preview")) {
-        ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, look, about = about, onPicture = { photo.launch(images) }, onBanner = { wide.launch(images) })
+        ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, draft ?: look, about = about, onPicture = { photo.launch(images) }, onBanner = { wide.launch(images) })
     }
     Spacer(Modifier.height(14.dp))
     Group {
@@ -142,8 +151,8 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     Spacer(Modifier.height(8.dp))
     Group("colours") {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            ColourField("Main", look.accent, { look = look.copy(accent = it, accent2 = if (it == 0L) 0 else look.accent2) }, none = true)
-            if (look.accent != 0L) ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it) }, Modifier.padding(top = 10.dp), none = true)
+            ColourField("Main", look.accent, { look = look.copy(accent = it, accent2 = if (it == 0L) 0 else look.accent2); draft = null }, none = true, onDrag = { draft = look.copy(accent = it) })
+            if (look.accent != 0L) ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it); draft = null }, Modifier.padding(top = 10.dp), none = true, onDrag = { draft = look.copy(accent2 = it) })
         }
     }
     Group("banner") {
@@ -179,13 +188,13 @@ private fun <T> Gallery(all: List<T>, label: (T) -> String, chosen: String, key:
     }
 }
 
-/** A whole banner, small, with what reaches out of it. */
+/** The top of a profile, small, as it will look: a scene fills it to the upper edge. */
 @Composable
 private fun BoxScope.BannerSample(id: String, name: String, picture: ByteArray?, photo: ByteArray?, look: ProfileLook) {
     val small = LocalDensity.current.let { Density(it.density * 0.42f, it.fontScale) }
-    CompositionLocalProvider(LocalDensity provides small, LocalSpill provides null) {
-        Box(Modifier.requiredSize(400.dp, 281.dp).padding(horizontal = 20.dp)) {
-            ProfileHeader(id, name.ifBlank { "?" }, picture, Modifier.padding(top = 100.dp), photo, look = look)
+    CompositionLocalProvider(LocalDensity provides small, LocalOpenSides provides false) {
+        SpillHost(Modifier.requiredSize(400.dp, 281.dp)) {
+            Box(Modifier.padding(top = if (BannerScene.of(look.banner) != null) 44.dp else 0.dp).fillMaxSize().spills()) { ProfileHeader(id, name.ifBlank { "?" }, picture, banner = photo, look = look) }
         }
     }
 }
@@ -193,13 +202,15 @@ private fun BoxScope.BannerSample(id: String, name: String, picture: ByteArray?,
 // ─────────────────────────── appearance ───────────────────────────
 
 @Composable
-internal fun AppearancePage(vm: SettingsViewModel) {
+internal fun AppearancePage(vm: SettingsViewModel, draft: MutableState<Pair<Long, Long>?>) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val c = Fetch.colors
     val edge = Modifier.padding(horizontal = 16.dp)
+    LaunchedEffect(s.accent, s.accent2) { if (draft.value == s.accent to s.accent2) draft.value = null }
     Column(Modifier.wide().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        ColourField("Accent", s.accent, { v -> vm.update { it.copy(accent = v) } })
-        ColourField("Fades into", s.accent2, { v -> vm.update { it.copy(accent2 = v) } }, Modifier.padding(top = 10.dp), none = true)
+        // On the way only the sample above changes colour. The whole app follows once, when the finger lets go.
+        ColourField("Accent", s.accent, { v -> draft.value = v to s.accent2; vm.update { it.copy(accent = v) } }, onDrag = { draft.value = it to s.accent2 })
+        ColourField("Fades into", s.accent2, { v -> draft.value = s.accent to v; vm.update { it.copy(accent2 = v) } }, Modifier.padding(top = 10.dp), none = true, onDrag = { draft.value = s.accent to it })
     }
     Group("backdrop") {
         Row(Modifier.horizontalScroll(rememberScrollState()).then(edge).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,7 +293,13 @@ private fun ShareLook(vm: SettingsViewModel, s: AppSettings) {
 
 /** A scrap of the app that shows every choice on the page as it is made: a row of the list, then a chat. */
 @Composable
-internal fun Sample(vm: SettingsViewModel) {
+internal fun Sample(vm: SettingsViewModel, draft: State<Pair<Long, Long>?>) {
+    val now = draft.value ?: return Sample(vm)
+    AccentScope(now.first, now.second) { Sample(vm) }
+}
+
+@Composable
+private fun Sample(vm: SettingsViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val c = Fetch.colors
     val minimal = s.bubbleStyle == BubbleStyle.MINIMAL

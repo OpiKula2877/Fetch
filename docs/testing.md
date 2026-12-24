@@ -131,7 +131,7 @@ The Windows program compiles the phone's own source files a second time and adds
 |---|---|---|
 | Unit tests, as above, with the messages between a phone and its computer | `./gradlew testDebugUnitTest :core:protocol:test :core:nostr:test :core:crypto:test :core:model:test :core:common:test` | 193 |
 | Windows: accounts, chats, servers, calls, pages, linking with a phone, updates, files that another program is reading, and a window that breaks. Whole accounts talk over a relay that runs inside the test | `windows/src/test` | 44 |
-| Emulator: the interface, every banner and every way the call button unfolds (`UiTest`, `MotionTest`) | `app/src/androidTest` | 14 |
+| Emulator: the interface, every banner and every way the call button unfolds (`UiTest`, `MotionTest`) | `app/src/androidTest` | 15 |
 | Emulator: `ServerCoreTest`, `TakePlaceTest` | `core/data/src/androidTest` | 17 |
 | Emulator: `RtcEngineTest`, `RtcPipesTest` | `core/call/src/androidTest` | 4 |
 
@@ -202,7 +202,26 @@ Not verified: a real phone and its battery, a slow phone, and a real camera and 
 2. Fill it, in airplane mode: `adb shell am instrument -w -e demo seed -e class com.fetch.app.DemoData#seed com.fetch.messenger.test/androidx.test.runner.AndroidJUnitRunner`
 3. Keep it alive for up to 15 minutes: the same with `-e demo hold` and `DemoData#hold`. `adb shell setprop debug.fetch.scene <incoming|voice|grid|video|none|stop>` picks the call to show.
 
+The pictures of the Windows version come from the same account:
+
+1. `adb shell am instrument -w -e demo backup -e password <any> -e class com.fetch.app.DemoData#backup …` writes `files/demo.fetchbackup` in the app's data. `adb exec-out run-as com.fetch.messenger cat files/demo.fetchbackup` copies it.
+2. `DemoShots <new folder> <backup> <password> <folder with the pictures>` in `windows/src/test` draws the pages into `windows/build/shots/demo`, without a window on the screen. With `sizes` at the end it draws them in three widths instead, to check that nothing breaks.
+
 Problems this found, now fixed: the name and time were hard to read on a bright video call; a notification from a forum room opened it as a plain chat; a camera without a 360p size sent 480p.
+
+## Version 1.2.1, the colour field and the banners (2026-12-24)
+
+Measured in the emulator with release builds, 1.2.0 against 1.2.1. `dumpsys gfxinfo` counts the frames of a three-second drag, or of four seconds of scrolling.
+
+| What | 1.2.0 | 1.2.1 |
+|---|---|---|
+| Dragging the accent, median and 90th percentile | 36 to 38 ms, 46 to 48 ms | 25 ms, 27 to 28 ms |
+| Dragging a profile colour | 42 ms, 46 ms | 29 ms, 32 ms |
+| Scrolling a profile with the Planet over a photo, late frames | 27 of 252 and 19 of 259 | 8 of 270 and 10 of 264 |
+
+**Update from 1.2.0**: the released 1.2.0 with an identity, a server, an accent and a banner, then the release build of 1.2.1 over it. All of them stayed and nothing crashed.
+
+A drag is saved once, when the finger lifts. A banner is one layer that scrolling only moves. A real phone has not been measured.
 
 ## Not verified yet
 

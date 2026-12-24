@@ -126,14 +126,15 @@ fun SettingsScreen(
         Column(Modifier.fillMaxSize().imePadding()) {
             FetchTopBar(if (page == SettingsPage.STORAGE && vm.linked) "Storage" else page.title, onBack = onBack)
             // What the choices do stays in sight while they are made.
-            if (page == SettingsPage.APPEARANCE) Sample(vm)
+            val draft = remember { mutableStateOf<Pair<Long, Long>?>(null) }
+            if (page == SettingsPage.APPEARANCE) Sample(vm, draft)
             val apart = page == SettingsPage.APPEARANCE || page == SettingsPage.COMPUTERS || page == SettingsPage.ABOUT
             Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState()).then(if (apart) Modifier else Modifier.tucked()).padding(horizontal = 16.dp).navigationBarsPadding()) {
                 if (apart) Spacer(Modifier.height(12.dp))
                 when (page) {
                     SettingsPage.ROOT -> Root(vm, onOpen)
                     SettingsPage.PROFILE -> ProfilePage(vm)
-                    SettingsPage.APPEARANCE -> AppearancePage(vm)
+                    SettingsPage.APPEARANCE -> AppearancePage(vm, draft)
                     SettingsPage.PRIVACY -> PrivacyPage(vm, onSecurity = { onOpen(SettingsPage.SECURITY) })
                     SettingsPage.SECURITY -> SecurityPage(vm)
                     SettingsPage.NOTIFICATIONS -> NotificationsPage(vm)

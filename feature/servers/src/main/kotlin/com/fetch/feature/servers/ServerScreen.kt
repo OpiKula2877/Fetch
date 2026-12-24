@@ -222,7 +222,7 @@ internal fun hostLine(v: ServerView): String = if (v.status != ServerStatus.ACTI
 /** The server's banner, or its pattern in its colours. */
 @Composable
 internal fun Banner(v: ServerView, look: LookW, accent: Color, modifier: Modifier) =
-    BannerImage(v.id, v.banner, accent, look.accent2.tintOrNull(), modifier, pattern = look.pattern)
+    BannerImage(v.id, v.banner, accent, look.accent2.tintOrNull(), modifier, pattern = look.pattern, open = com.fetch.core.designsystem.LocalOpenSides.current)
 
 @Composable
 private fun RoomRow(r: RoomItem, inside: Int, modifier: Modifier) {
