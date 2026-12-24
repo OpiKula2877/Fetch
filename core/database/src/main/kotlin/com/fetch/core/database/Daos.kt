@@ -210,6 +210,13 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND mine = 1 AND seq BETWEEN :from AND :to ORDER BY seq")
     suspend fun mineInRange(conversationId: String, from: Long, to: Long): List<MessageEntity>
 
+    /** Numbered messages of ours nobody has confirmed, up to [upTo]. */
+    @Query("SELECT id FROM messages WHERE conversationId = :conversationId AND mine = 1 AND state IN ('SENDING', 'SENT') AND seq BETWEEN 1 AND :upTo ORDER BY createdAt")
+    suspend fun unconfirmed(conversationId: String, upTo: Long): List<String>
+
+    @Query("UPDATE messages SET seq = :seq WHERE id = :id")
+    suspend fun renumber(id: String, seq: Long)
+
     @Query("SELECT id FROM messages WHERE conversationId = :conversationId AND mine = 1 AND state = 'SENDING' ORDER BY createdAt")
     suspend fun sendingIds(conversationId: String): List<String>
 
@@ -656,4 +663,67 @@ interface ScheduledDao {
 
     @Query("DELETE FROM scheduled WHERE id = :id")
     suspend fun drop(id: String): Int
+}
+
+@Dao
+interface LinkDao {
+    // phone
+    @Query("SELECT * FROM linked_computers WHERE removedAt IS NULL ORDER BY addedAt")
+    fun observeComputers(): Flow<List<LinkedComputerEntity>>
+
+    @Query("SELECT * FROM linked_computers")
+    suspend fun computers(): List<LinkedComputerEntity>
+
+    @Upsert
+    suspend fun put(c: LinkedComputerEntity)
+
+    @Query("UPDATE linked_computers SET lastSeen = :at, version = :version WHERE id = :id")
+    suspend fun seen(id: String, at: Long, version: String)
+
+    @Query("UPDATE linked_computers SET removedAt = :at WHERE id = :id AND removedAt IS NULL")
+    suspend fun remove(id: String, at: Long): Int
+
+    @Query("UPDATE linked_computers SET removedAt = :at WHERE removedAt IS NULL")
+    suspend fun removeAll(at: Long)
+
+    @Query("SELECT COALESCE(MAX(seq), 0) FROM link_changes")
+    fun observeLast(): Flow<Long>
+
+    /** The highest number ever given, also when its row is gone. */
+    @Query("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'link_changes'), 0)")
+    suspend fun last(): Long
+
+    @Query("SELECT * FROM link_changes WHERE seq > :after ORDER BY seq LIMIT :limit")
+    suspend fun changes(after: Long, limit: Int): List<LinkChangeEntity>
+
+    @Query("DELETE FROM link_changes")
+    suspend fun dropChanges()
+
+    @Query("SELECT * FROM link_done WHERE id = :id")
+    suspend fun done(id: String): LinkDoneEntity?
+
+    @Upsert
+    suspend fun putDone(d: LinkDoneEntity)
+
+    @Query("DELETE FROM link_done WHERE at < :before")
+    suspend fun pruneDone(before: Long)
+
+    // computer
+    @Insert
+    suspend fun wait(w: LinkWaitingEntity): Long
+
+    @Query("SELECT * FROM link_waiting ORDER BY n")
+    suspend fun waiting(): List<LinkWaitingEntity>
+
+    @Query("SELECT * FROM link_waiting ORDER BY n")
+    fun observeWaiting(): Flow<List<LinkWaitingEntity>>
+
+    @Query("DELETE FROM link_waiting WHERE id = :id")
+    suspend fun dropWaiting(id: String)
+
+    @Query("SELECT value FROM link_state WHERE name = :name")
+    suspend fun state(name: String): String?
+
+    @Query("INSERT OR REPLACE INTO link_state(name, value) VALUES(:name, :value)")
+    suspend fun setState(name: String, value: String)
 }

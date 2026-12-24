@@ -5,6 +5,7 @@ import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.data.engine.effect
 import com.fetch.core.data.engine.ServerCore
 import com.fetch.core.database.FetchDatabase
+import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.Games
 import com.fetch.core.protocol.Veil
@@ -18,7 +19,7 @@ import javax.inject.Singleton
 data class GameTable(val me: String, val steps: List<Games.Step>, val names: Map<String, String>)
 
 @Singleton
-class GameRepository @Inject constructor(@ApplicationContext context: Context, db: FetchDatabase, private val identity: IdentityRepository, private val engine: MessagingEngine) {
+class GameRepository @Inject constructor(@ApplicationContext context: Context, db: FetchDatabase, private val identity: IdentityRepository, private val engine: MessagingEngine, private val line: PhoneLine) {
     private val messages = db.messages()
     private val contacts = db.contacts()
     private val servers = db.servers()
@@ -40,6 +41,12 @@ class GameRepository @Inject constructor(@ApplicationContext context: Context, d
 
     suspend fun pick(conversationId: String, game: String, n: Int, choice: Char) {
         val (lock, key) = Games.commit(choice)
+        // The phone has to know as well: whichever is open shows the pick once both are made.
+        line.phone?.let { it.ask(Act.Pick(conversationId, game, n, lock, key)); picks.edit().putString(game, key).apply(); return }
+        pick(conversationId, game, n, lock, key)
+    }
+
+    suspend fun pick(conversationId: String, game: String, n: Int, lock: String, key: String) {
         picks.edit().putString(game, key).apply()
         move(conversationId, game, n, lock)
     }
@@ -48,6 +55,7 @@ class GameRepository @Inject constructor(@ApplicationContext context: Context, d
 
     /** Shows our pick once both are locked in. */
     suspend fun show(conversationId: String, game: String, n: Int) {
+        line.phone?.let { it.ask(Act.ShowPick(conversationId, game, n)); picks.edit().remove(game).apply(); return }
         val key = picks.getString(game, null) ?: return
         picks.edit().remove(game).apply()
         runCatching { move(conversationId, game, n, key) }.onFailure { picks.edit().putString(game, key).apply() }

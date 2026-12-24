@@ -2,7 +2,6 @@ package com.fetch.feature.home
 
 import com.fetch.core.call.CallManager
 import android.content.Context
-import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.ChatRepository
@@ -38,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class RelaySummary(val connected: Int, val total: Int)
@@ -58,7 +58,7 @@ class HomeViewModel @Inject constructor(
     private val identity: IdentityRepository,
     private val lock: LockRepository,
     private val settings: SettingsStore,
-    servers: ServerRepository,
+    private val serverList: ServerRepository,
     calls: CallManager,
     private val updates: UpdateRepository,
 ) : ViewModel() {
@@ -83,8 +83,8 @@ class HomeViewModel @Inject constructor(
     fun install(r: Release) { viewModelScope.launch { updates.install(r) } }
 
     /** Servers we're on, for the rail. */
-    val servers: StateFlow<List<ServerSummary>> = servers.servers().map { l -> l.filter { it.status == ServerStatus.ACTIVE } }.state(emptyList())
-    val serverAttention: StateFlow<Int> = servers.attention.state(0)
+    val servers: StateFlow<List<ServerSummary>> = serverList.servers().map { l -> l.filter { it.status == ServerStatus.ACTIVE } }.state(emptyList())
+    val serverAttention: StateFlow<Int> = serverList.attention.state(0)
     val missedCalls: StateFlow<Int> = calls.unseen.state(0)
 
     val relays: StateFlow<RelaySummary> = engine.relayStatus.map { s ->
@@ -98,13 +98,15 @@ class HomeViewModel @Inject constructor(
         .state(false)
 
     fun refreshBatteryHint() {
-        val pm = context.getSystemService(PowerManager::class.java)
-        _batteryHint.value = pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)
+        _batteryHint.value = putToSleep(context)
     }
 
     fun dismissBatteryHint() { _batteryHint.value = false }
 
     fun setPinned(id: String, pinned: Boolean) = viewModelScope.launch { chats.setPinned(id, pinned) }
+    fun removeServer(id: String, onProblem: (String) -> Unit, onDone: () -> Unit = {}) = viewModelScope.launch {
+        runCatching { withContext(Dispatchers.IO) { serverList.forget(id) } }.onSuccess { onDone() }.onFailure { onProblem(it.message ?: "Something went wrong") }
+    }
     fun setMuted(id: String, muted: Boolean) = viewModelScope.launch { chats.setMuted(id, muted) }
     fun delete(id: String) = viewModelScope.launch { chats.deleteConversation(id) }
 

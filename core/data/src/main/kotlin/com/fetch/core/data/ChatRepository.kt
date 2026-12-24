@@ -33,6 +33,7 @@ import com.fetch.core.database.FetchDatabase
 import com.fetch.core.database.PollVoteEntity
 import com.fetch.core.model.Poll
 import com.fetch.core.model.PollOption
+import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.Fx
@@ -70,6 +71,8 @@ class ChatRepository @Inject constructor(
     private val groups: GroupDao,
     private val identity: IdentityRepository,
     private val engine: MessagingEngine,
+    private val media: MediaRepository,
+    private val line: PhoneLine,
     db: FetchDatabase,
 ) {
     private val votes = db.servers()
@@ -102,7 +105,8 @@ class ChatRepository @Inject constructor(
             val peer = people.firstOrNull { it.id == c.peerId }
             ConversationDetail(
                 conversation = c.toModel(peer, typing[c.id].orEmpty()),
-                background = if (c.backgroundMode == SHARED || c.backgroundMode == null && c.background == null && c.sharedBackground != null) c.sharedBackground?.takeUnless { it.startsWith(MessagingEngine.REMOTE) } else c.background,
+                background = if (c.backgroundMode == SHARED || c.backgroundMode == null && c.background == null && c.sharedBackground != null) c.sharedBackground?.takeUnless { it.startsWith(MessagingEngine.REMOTE) || it.startsWith(LinkCopy.ON_PHONE) }
+                    else c.background?.takeUnless { it.startsWith(LinkCopy.ON_PHONE) },
                 shared = c.sharedBackground,
                 usesShared = c.sharedBackground != null && (c.backgroundMode == SHARED || c.backgroundMode == null && c.background == null),
                 draft = c.draft,
@@ -207,20 +211,23 @@ class ChatRepository @Inject constructor(
             }.sortedWith(compareBy({ it.role.ordinal }, { it.displayName.lowercase() }))
         }
 
-    suspend fun setMuted(id: String, muted: Boolean) = conversations.setMuted(id, muted)
-    suspend fun setPinned(id: String, pinned: Boolean) = conversations.setPinned(id, pinned)
+    suspend fun setMuted(id: String, muted: Boolean) { conversations.setMuted(id, muted); line.phone?.tell(Act.Mute(id, muted)) }
+    suspend fun setPinned(id: String, pinned: Boolean) { conversations.setPinned(id, pinned); line.phone?.tell(Act.Pin(id, pinned)) }
     suspend fun setBackground(id: String, background: String?) {
-        conversations.setBackground(id, background)
+        val picture = if (line.phone == null) null else background?.takeIf { it.startsWith(PICTURE) }?.let { media.keepBackground(it.removePrefix(PICTURE)) }
+        conversations.setBackground(id, picture?.let { PICTURE + it.first } ?: background)
         conversations.setBackgroundMode(id, OWN)
+        line.phone?.tell(Act.Background(id, if (picture == null) background else PICTURE, picture?.second))
     }
     /** Use the background everybody shares, or our own. */
-    suspend fun useShared(id: String, on: Boolean) = conversations.setBackgroundMode(id, if (on) SHARED else OWN)
-    suspend fun setNickname(contactId: String, name: String?) = contacts.setNickname(contactId, name?.trim()?.take(48)?.ifEmpty { null })
+    suspend fun useShared(id: String, on: Boolean) { conversations.setBackgroundMode(id, if (on) SHARED else OWN); line.phone?.tell(Act.UseShared(id, on)) }
+    suspend fun setNickname(contactId: String, name: String?) { contacts.setNickname(contactId, name?.trim()?.take(48)?.ifEmpty { null }); line.phone?.tell(Act.Nickname(contactId, name)) }
     suspend fun setDraft(id: String, draft: String?) = conversations.setDraft(id, draft?.ifBlank { null })
 
     suspend fun deleteConversation(id: String) {
         messages.clear(id)
         conversations.delete(id)
+        line.phone?.tell(Act.DeleteChat(id))
     }
 
     private fun ConversationEntity.toModel(peer: ContactEntity?, typing: List<String>) = Conversation(
@@ -285,6 +292,7 @@ class ChatRepository @Inject constructor(
 }
 
 private const val OWN = "OWN"
+private const val PICTURE = "image:"
 private const val SHARED = "SHARED"
 
 fun ContactEntity.toModel() = Contact(

@@ -1,17 +1,30 @@
 package com.fetch.core.designsystem
 
-import androidx.compose.animation.AnimatedVisibility
+import kotlin.math.abs
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,52 +85,121 @@ fun Tag(text: String, modifier: Modifier = Modifier) {
     Text(text, style = Fetch.type.meta, color = c.textSecondary, modifier = modifier.border(0.5.dp, c.strokeStrong, CircleShape).padding(horizontal = 6.dp, vertical = 1.dp))
 }
 
-private val RAINBOW = List(13) { Color.hsv(it * 30f % 360f, 0.55f, 1f) }
-
-/** Swatches plus a mixer for any other colour. [none] offers "no colour" as 0. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Any colour, straight away: a field of dots, hues from left to right and paler towards the bottom, and its code to
+ * type. [none] offers "no colour" as 0, which is also what an untouched field shows.
+ */
 @Composable
-fun ColourField(value: Long, palette: List<Long>, onChange: (Long) -> Unit, modifier: Modifier = Modifier, none: Boolean = false) {
+fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: Modifier = Modifier, none: Boolean = false) {
     val c = Fetch.colors
-    val known = value in palette || value == 0L && none
-    var mixing by remember { mutableStateOf(!known && hsv(value)[1] > 0f) }
-    // The slider's own place: near-greys can't tell their hue, and a saved colour comes back a moment later.
-    var hue by remember { mutableStateOf(hsv(value)[0]) }
+    val change by rememberUpdatedState(onChange)
+    // The knob's own place: greys can't tell their hue, and a saved colour comes back a moment later.
+    var mine by remember { mutableStateOf<Long?>(null) }
+    var hue by remember { mutableFloatStateOf(hsv(value)[0]) }
+    var strength by remember { mutableFloatStateOf(hsv(value)[1]) }
+    LaunchedEffect(value) { if (value != mine) { val v = hsv(value); if (v[1] > 0.02f) hue = v[0]; strength = v[1]; mine = null } }
+    var held by remember { mutableStateOf(false) }
+    val lens by animateFloatAsState(if (held) 1f else 0.55f, spring(dampingRatio = 0.6f, stiffness = 420f), label = "lens")
+    val empty = value == 0L && none
+    val awake by animateFloatAsState(if (empty) 0.5f else 1f, label = "awake")
+    fun pick(h: Float, st: Float) { hue = h.coerceIn(0f, 359.9f); strength = st.coerceIn(0f, 1f); argb(hue, strength).let { mine = it; change(it) } }
     Column(modifier) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (none) Swatch(null, "No colour", value == 0L) { mixing = false; onChange(0) }
-            palette.filter { it != 0L }.forEachIndexed { i, p -> Swatch(Brush.linearGradient(listOf(p.tint(c.text), p.tint(c.text))), "Colour ${i + 1}", p == value) { mixing = false; onChange(p) } }
-            Swatch(Brush.sweepGradient(RAINBOW), "Your own colour", mixing || !known) {
-                mixing = true
-                hue = if (known) 210f else hsv(value)[0]
-                if (known) onChange(argb(hue, 0.45f))
-            }
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = Fetch.type.body, color = c.text, modifier = Modifier.weight(1f))
+            if (none && !empty) Icon(FetchIcons.Close, "No colour", tint = c.textMuted, modifier = Modifier.clip(CircleShape).clickable { mine = 0; change(0) }.padding(10.dp).size(12.dp))
+            Box(Modifier.size(12.dp).background(if (empty) c.surfaceHighest else value.tint(c.text), CircleShape))
+            Spacer(Modifier.width(8.dp))
+            ColourCode(label, if (empty) null else value) { v -> val h = hsv(v); hue = h[0]; strength = h[1]; mine = v; change(v) }
         }
-        AnimatedVisibility(mixing) {
-            val strength = remember(value) { hsv(value)[1] }
-            Column(Modifier.padding(top = 14.dp)) {
-                Slide("Hue", hue / 360f, Brush.horizontalGradient(RAINBOW), Color.hsv(hue.coerceIn(0f, 360f) % 360f, 0.55f, 1f)) { hue = it * 360f; onChange(argb(hue, strength.coerceAtLeast(0.02f))) }
-                Spacer(Modifier.height(10.dp))
-                Slide("Strength", strength, Brush.horizontalGradient(listOf(Color.White, Color.hsv(hue % 360f, 1f, 1f))), value.tint(c.text)) { onChange(argb(hue, it.coerceAtLeast(0.02f))) }
+        Canvas(
+            Modifier.fillMaxWidth().height(104.dp)
+                .semantics {
+                    contentDescription = "$label: hue"
+                    stateDescription = if (empty) "No colour" else hex(value)
+                    progressBarRangeInfo = ProgressBarRangeInfo(hue / 360f, 0f..1f)
+                    setProgress { pick(it * 360f, strength.coerceAtLeast(0.45f)); true }
+                    customActions = listOf(
+                        CustomAccessibilityAction("Stronger") { pick(hue, strength + 0.15f); true },
+                        CustomAccessibilityAction("Paler") { pick(hue, strength - 0.15f); true },
+                    )
+                }
+                .pointerInput(Unit) {
+                    fun at(p: Offset) { val r = 8.dp.toPx(); pick((p.x - r) / (size.width - 2 * r) * 360f, 1 - (p.y - r) / (size.height - 2 * r)) }
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        // A finger that moves on up or down at once wants the page, not a colour.
+                        var ours = down.type == PointerType.Mouse
+                        while (!ours) {
+                            val e = withTimeoutOrNull(HOLD) { awaitPointerEvent() } ?: break
+                            val now = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            if (now.isConsumed) return@awaitEachGesture
+                            if (!now.pressed) { now.consume(); at(now.position); return@awaitEachGesture }
+                            val moved = now.position - down.position
+                            if (abs(moved.x) > viewConfiguration.touchSlop) ours = true
+                            else if (abs(moved.y) > viewConfiguration.touchSlop) return@awaitEachGesture
+                            if (now.uptimeMillis - down.uptimeMillis > HOLD) ours = true
+                        }
+                        held = true
+                        down.consume(); at(down.position)
+                        try { drag(down.id) { it.consume(); at(it.position) } } finally { held = false }
+                    }
+                },
+        ) {
+            val r = 8.dp.toPx()
+            val knob = Offset(r + hue / 360f * (size.width - 2 * r), r + (1 - strength) * (size.height - 2 * r))
+            val columns = ((size.width - 2 * r) / 9.dp.toPx()).toInt().coerceAtLeast(2)
+            val rows = 11
+            val reach = 46.dp.toPx()
+            for (y in 0 until rows) for (x in 0 until columns) {
+                val u = x / (columns - 1f); val v = y / (rows - 1f)
+                val at = Offset(r + u * (size.width - 2 * r), r + v * (size.height - 2 * r))
+                val near = if (empty) 0f else (1 - (at - knob).getDistance() / reach).coerceAtLeast(0f)
+                drawCircle(Color.hsv(u * 359.9f, 1 - v, 1f), (1.5f + 2.7f * near * near * lens * 1.4f) * density, at, alpha = (0.66f + 0.34f * near) * awake)
+            }
+            if (!empty) {
+                val big = (7f + 5f * lens) * density
+                drawCircle(c.bg, big + 2.5f * density, knob)
+                drawCircle(Color(argb(hue, strength)), big, knob)
             }
         }
     }
 }
 
+/** How long a finger rests before the field is sure it is meant. */
+private const val HOLD = 130L
+
+/** The colour as six characters. Taken over as soon as all six are there. */
+@Composable
+private fun ColourCode(label: String, value: Long?, onChange: (Long) -> Unit) {
+    val c = Fetch.colors
+    val now = value?.let(::hex).orEmpty()
+    var text by remember { mutableStateOf(now) }
+    var typing by remember { mutableStateOf(false) }
+    if (!typing && text != now) text = now
+    BasicTextField(
+        text,
+        { t ->
+            val clean = t.removePrefix("#").filter { it.isDigit() || it.lowercaseChar() in 'a'..'f' }.uppercase().take(6)
+            text = clean
+            if (clean.length == 6) onChange(0xFF000000L or clean.toLong(16))
+        },
+        Modifier.width(66.dp).onFocusChanged { typing = it.isFocused }.semantics { contentDescription = "$label: code" },
+        textStyle = Fetch.type.mono.copy(color = c.textSecondary), singleLine = true, cursorBrush = SolidColor(c.text),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        decorationBox = { field ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (typing || text.isNotEmpty()) Text("#", style = Fetch.type.mono, color = c.textMuted)
+                Box { if (text.isEmpty()) Text(if (typing) "" else "none", style = Fetch.type.mono, color = c.textMuted); field() }
+            }
+        },
+    )
+}
+
+private fun hex(value: Long) = "%06X".format(value and 0xFFFFFF)
+
 private fun hsv(value: Long) = FloatArray(3).also { android.graphics.Color.colorToHSV(value.toInt(), it) }
 
 private fun argb(hue: Float, saturation: Float): Long = Color.hsv(hue.coerceIn(0f, 360f) % 360f, saturation.coerceIn(0f, 1f), 1f).toArgb().toLong() and 0xFFFFFFFFL
-
-@Composable
-private fun Swatch(fill: Brush?, label: String, on: Boolean, onClick: () -> Unit) {
-    val c = Fetch.colors
-    Box(
-        Modifier.size(32.dp).clip(CircleShape).border(if (on) 1.5.dp else 0.5.dp, if (on) c.text else c.stroke, CircleShape)
-            .clickable(onClick = onClick).padding(4.dp).clip(CircleShape)
-            .then(if (fill != null) Modifier.background(fill) else Modifier.background(c.surfaceHigh)).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { if (fill == null) Icon(FetchIcons.Close, null, tint = c.textMuted, modifier = Modifier.size(12.dp)) }
-}
 
 /** A slim slider on a coloured track. [value] runs from 0 to 1. */
 @Composable

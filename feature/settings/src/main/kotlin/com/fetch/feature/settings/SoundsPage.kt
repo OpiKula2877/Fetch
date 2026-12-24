@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.LibraryRepository
 import com.fetch.core.database.ClipEntity
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -58,7 +59,7 @@ internal fun SoundsPage(vm: SettingsViewModel) {
     Group("when you walk in") {
         ListRow(
             entrance?.name ?: "No entrance sound", icon = FetchIcons.Volume,
-            subtitle = if (entrance != null) "Plays for everybody when you join a voice room or group call" else "Tap a sound below to choose one",
+            subtitle = if (entrance != null) "Plays for everybody when you join a voice room or group call" else "${Device.TAP} a sound below to choose one",
             onClick = entrance?.let { { hear(it) } },
         )
         if (entrance != null) ListRow("Come in quietly", icon = FetchIcons.Close, onClick = { vm.update { it.copy(entrance = "") } })
@@ -68,7 +69,7 @@ internal fun SoundsPage(vm: SettingsViewModel) {
         Column(Modifier.padding(14.dp)) {
             SoundPads(clips.map { SoundItem(it.id, it.name, it.durationMs) }, { i -> open = i.id; clips.firstOrNull { it.id == i.id }?.let(::hear) })
             Spacer(Modifier.height(12.dp))
-            FetchButton("Add from the phone", import, Modifier.fillMaxWidth(), secondary = true, icon = FetchIcons.Plus)
+            FetchButton("Add from the ${Device.NAME}", import, Modifier.fillMaxWidth(), secondary = true, icon = FetchIcons.Plus)
         }
     }
     Note("Up to 5 seconds each. They work on the board in calls and in any chat, and travel along in a backup.")

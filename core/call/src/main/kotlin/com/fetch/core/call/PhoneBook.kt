@@ -27,7 +27,7 @@ class PhoneBook @Inject constructor(
     override suspend fun place(conversationId: String): CallDirectory.Place? {
         if (conversationId.startsWith("srv:")) {
             val (s, room) = servers.room(conversationId) ?: return null
-            val me = servers.keysIn(conversationId).identity.sign
+            val me = servers.meIn(conversationId)
             if (room.kind != RoomKind.VOICE || !ServerRules.canView(s, me, room.id)) return null
             return CallDirectory.Place(room.name, null, ServerRules.canIn(s, me, room, Perm.SPEAK), me)
         }
@@ -44,7 +44,7 @@ class PhoneBook @Inject constructor(
     override suspend fun people(conversationId: String): List<Party> {
         if (conversationId.startsWith("srv:")) {
             val (s, room) = servers.room(conversationId) ?: return emptyList()
-            val me = servers.keysIn(conversationId).identity.sign
+            val me = servers.meIn(conversationId)
             val pictures = db.servers().observeAssets(s.identity.sign).first().associate { it.assetKey to it.data }
             return s.members.filter { it.id != me && ServerRules.canView(s, it.id, room.id) && !blocked(it.id) }
                 .map { Party(it.identity, it.name, pictures["avatar:${it.id}"], ServerRules.canIn(s, it.id, room, Perm.SPEAK), me, conversationId) }

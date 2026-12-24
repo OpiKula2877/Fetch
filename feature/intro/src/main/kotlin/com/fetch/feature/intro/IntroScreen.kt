@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.res.ResourcesCompat
 import com.fetch.core.model.IntroLength
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.R as DesignR
 
 /**
@@ -86,7 +87,7 @@ fun IntroScreen(
         modifier
             .fillMaxSize()
             .testTag("intro")
-            .semantics { contentDescription = "Fetch intro. Tap to skip." }
+            .semantics { contentDescription = "Fetch intro. ${Device.TAP} to skip." }
             .graphicsLayer {
                 alpha = if (skipAt >= 0) {
                     1f - ((elapsed - skipAt).toFloat() / SKIP_FADE).coerceIn(0f, 1f)

@@ -1,10 +1,24 @@
 package com.fetch.feature.settings
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.delay
+import com.fetch.core.model.Unfold
+import com.fetch.core.model.CallSide
+import com.fetch.core.designsystem.MenuItem
+import com.fetch.core.designsystem.BurstMenu
+import com.fetch.core.designsystem.spills
+import com.fetch.core.designsystem.SpillHost
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.layout.layout
+import com.fetch.core.designsystem.Hairline
+import com.fetch.core.designsystem.Choices
+import com.fetch.core.designsystem.scenery
 import com.fetch.core.model.ProfileLook
 import com.fetch.core.designsystem.ProfilePicture
 import com.fetch.core.model.CallQuality
-import android.content.Intent
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Contrast
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.model.UpdateState
 import com.fetch.core.designsystem.UpdateCard
@@ -87,6 +102,7 @@ enum class SettingsPage(val title: String) {
     NOTIFICATIONS("Notifications"),
     CALLS("Calls"),
     SOUNDS("Sounds"),
+    COMPUTERS("Linked computers"),
     NETWORK("Network"),
     STORAGE("Storage & backup"),
     INTRO("Intro"),
@@ -106,11 +122,14 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.toast.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) { vm.wiped.collect { onWiped() } }
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    SpillHost(Modifier.fillMaxSize().scenery(quiet = true)) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            FetchTopBar(page.title, onBack = onBack)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
-                Spacer(Modifier.height(12.dp))
+            FetchTopBar(if (page == SettingsPage.STORAGE && vm.linked) "Storage" else page.title, onBack = onBack)
+            // What the choices do stays in sight while they are made.
+            if (page == SettingsPage.APPEARANCE) Sample(vm)
+            val apart = page == SettingsPage.APPEARANCE || page == SettingsPage.COMPUTERS || page == SettingsPage.ABOUT
+            Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState()).then(if (apart) Modifier else Modifier.tucked()).padding(horizontal = 16.dp).navigationBarsPadding()) {
+                if (apart) Spacer(Modifier.height(12.dp))
                 when (page) {
                     SettingsPage.ROOT -> Root(vm, onOpen)
                     SettingsPage.PROFILE -> ProfilePage(vm)
@@ -120,6 +139,7 @@ fun SettingsScreen(
                     SettingsPage.NOTIFICATIONS -> NotificationsPage(vm)
                     SettingsPage.CALLS -> CallsPage(vm)
                     SettingsPage.SOUNDS -> SoundsPage(vm)
+                    SettingsPage.COMPUTERS -> ComputersPage()
                     SettingsPage.NETWORK -> NetworkPage(vm)
                     SettingsPage.STORAGE -> StoragePage(vm)
                     SettingsPage.INTRO -> IntroPage(vm, onPreviewIntro)
@@ -132,13 +152,23 @@ fun SettingsScreen(
     }
 }
 
+/** Things that belong together, on the page itself: a thin line, a name, and what is in it. No boxes. */
 @Composable
 internal fun Group(label: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    if (label != null) {
-        Text("// $label", style = Fetch.type.meta, color = Fetch.colors.textMuted, modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 8.dp))
+    Column(Modifier.wide()) {
+        Hairline()
+        if (label != null) Text(label.replaceFirstChar { it.uppercase() }, style = Fetch.type.label, color = Fetch.colors.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp).semantics { heading() })
+        else Spacer(Modifier.height(4.dp))
+        content()
+        Spacer(Modifier.height(10.dp))
     }
-    Panel(content = content)
-    Spacer(Modifier.height(12.dp))
+}
+
+/** Past the page's own margins, so that lines run from edge to edge. */
+internal fun Modifier.wide() = layout { m, limits ->
+    val by = 16.dp.roundToPx()
+    val p = m.measure(limits.offset(horizontal = 2 * by))
+    layout(p.width - 2 * by, p.height) { p.place(-by, 0) }
 }
 
 @Composable
@@ -158,7 +188,7 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
     val me by vm.me.collectAsStateWithLifecycle()
     val relays by vm.relays.collectAsStateWithLifecycle()
     val c = Fetch.colors
-    Panel {
+    Column(Modifier.wide()) {
         Row(Modifier.fillMaxWidth().clickable { onOpen(SettingsPage.PROFILE) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ProfilePicture(me?.profile?.displayName ?: "?", me?.profile?.avatar, motion = me?.profile?.motion, look = me?.profile?.look ?: ProfileLook(), size = 52.dp)
             Spacer(Modifier.width(18.dp))
@@ -169,10 +199,10 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
             Icon(FetchIcons.ChevronRight, null, tint = c.icon, modifier = Modifier.size(16.dp))
         }
     }
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(6.dp))
     val connected = relays.count { it.state == RelayState.CONNECTED }
     Group {
-        ListRow("Appearance", subtitle = "Colours, text size, bubbles, effects", icon = FetchIcons.Contrast, onClick = { onOpen(SettingsPage.APPEARANCE) })
+        ListRow("Appearance", subtitle = "Backdrop, colours, text size, bubbles", icon = FetchIcons.Contrast, onClick = { onOpen(SettingsPage.APPEARANCE) })
         ListRow("Privacy", subtitle = "Receipts, typing, presence, screenshots", icon = FetchIcons.Eye, onClick = { onOpen(SettingsPage.PRIVACY) })
         ListRow("Security", subtitle = "App lock, panic PIN", icon = FetchIcons.Lock, onClick = { onOpen(SettingsPage.SECURITY) })
         ListRow("Notifications", icon = FetchIcons.Bell, onClick = { onOpen(SettingsPage.NOTIFICATIONS) })
@@ -180,10 +210,11 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
     Group {
         ListRow("Calls", subtitle = "Video quality, address privacy", icon = FetchIcons.Phone, onClick = { onOpen(SettingsPage.CALLS) })
         ListRow("Sounds", subtitle = "Soundboard, entrance sound", icon = FetchIcons.Volume, onClick = { onOpen(SettingsPage.SOUNDS) })
-        ListRow("Network", subtitle = "Relays and background connection", icon = FetchIcons.Relay, onClick = { onOpen(SettingsPage.NETWORK) }, trailing = {
+        if (!Device.PC) ListRow("Linked computers", subtitle = "This account in Fetch on Windows", icon = FetchIcons.Computer, onClick = { onOpen(SettingsPage.COMPUTERS) })
+        ListRow("Network", subtitle = if (Device.PC) "Relays and the media server" else "Relays and background connection", icon = FetchIcons.Relay, onClick = { onOpen(SettingsPage.NETWORK) }, trailing = {
             Text("$connected/${relays.size}", style = Fetch.type.meta, color = if (connected > 0) c.text else c.danger)
         })
-        ListRow("Storage & backup", icon = FetchIcons.Storage, onClick = { onOpen(SettingsPage.STORAGE) })
+        ListRow(if (vm.linked) "Storage" else "Storage & backup", icon = FetchIcons.Storage, onClick = { onOpen(SettingsPage.STORAGE) })
         ListRow("Intro", subtitle = "Length and sound", icon = FetchIcons.Play, onClick = { onOpen(SettingsPage.INTRO) })
         ListRow("About", icon = FetchIcons.Info, onClick = { onOpen(SettingsPage.ABOUT) })
     }
@@ -195,7 +226,7 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
 private fun PrivacyPage(vm: SettingsViewModel, onSecurity: () -> Unit) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val lock by vm.lockInfo.collectAsStateWithLifecycle()
-    Group("this phone") {
+    Group("this ${Device.NAME}") {
         ListRow(
             "App lock & panic PIN",
             subtitle = if (lock.hasPin) "PIN on" + (if (lock.hasPanic) " · panic PIN set" else "") else "Off",
@@ -209,7 +240,10 @@ private fun PrivacyPage(vm: SettingsViewModel, onSecurity: () -> Unit) {
         Toggle("Online status", null, s.shareOnline, { v -> vm.setPrivacy { it.copy(shareOnline = v) } })
         Toggle("Last seen", null, s.shareLastSeen, { v -> vm.setPrivacy { it.copy(shareLastSeen = v) } })
     }
-    Group("screenshots") {
+    if (Device.PC) {
+        Note("Windows doesn't tell apps about screenshots, so nobody can be told either. While a burning message is open, Fetch keeps its windows out of screenshots and recordings.")
+        Spacer(Modifier.height(12.dp))
+    } else Group("screenshots") {
         Toggle(
             "Screenshot notices",
             "When anyone screenshots a chat, everyone in it is told. Android 14+ only.",
@@ -224,11 +258,7 @@ private fun PrivacyPage(vm: SettingsViewModel, onSecurity: () -> Unit) {
             color = Fetch.colors.text,
             modifier = Modifier.padding(start = 16.dp, top = 14.dp),
         )
-        FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppSettings.DISAPPEARING_OPTIONS.forEach { sec ->
-                Pill(Time.timer(sec), s.defaultDisappearingSeconds == sec, { vm.update { it.copy(defaultDisappearingSeconds = sec) } })
-            }
-        }
+        Choices(AppSettings.DISAPPEARING_OPTIONS, s.defaultDisappearingSeconds, { Time.timer(it) }, { sec -> vm.update { it.copy(defaultDisappearingSeconds = sec) } }, Modifier.padding(horizontal = 16.dp))
     }
 }
 
@@ -245,14 +275,11 @@ private fun SecurityPage(vm: SettingsViewModel) {
     Group("app lock") {
         Toggle("Lock with PIN", "Asked when Fetch opens", lock.hasPin, { on -> if (on) flow = PinFlow.NEW else confirmOff = true })
         if (lock.hasPin) {
-            Toggle("Unlock with biometrics", "Fingerprint or face, PIN as fallback", s.appLockBiometric, { v -> vm.update { it.copy(appLockBiometric = v) } })
+            if (!Device.PC) Toggle("Unlock with biometrics", "Fingerprint or face, PIN as fallback", s.appLockBiometric, { v -> vm.update { it.copy(appLockBiometric = v) } })
             ListRow("Change PIN", icon = FetchIcons.Key, onClick = { flow = PinFlow.NEW })
             Text("Lock after leaving the app", style = Fetch.type.body, color = Fetch.colors.text, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
-            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0L to "Now", 60L to "1 min", 300L to "5 min", 1800L to "30 min").forEach { (sec, label) ->
-                    Pill(label, s.appLockDelaySeconds == sec, { vm.update { it.copy(appLockDelaySeconds = sec) } })
-                }
-            }
+            val delays = mapOf(0L to "Now", 60L to "1 min", 300L to "5 min", 1800L to "30 min")
+            Choices(delays.keys.toList(), s.appLockDelaySeconds, { delays.getValue(it) }, { sec -> vm.update { it.copy(appLockDelaySeconds = sec) } }, Modifier.padding(horizontal = 16.dp))
         }
     }
     if (lock.hasPin) {
@@ -326,16 +353,11 @@ private fun PinSetupSheet(title: String, fixedLength: Int?, onDone: (String) -> 
 @Composable
 private fun NotificationsPage(vm: SettingsViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     Group {
         Toggle("Message notifications", null, s.notificationsEnabled, { v -> vm.update { it.copy(notificationsEnabled = v) } })
-        Toggle("Show message text", "Off: only \"New message\" appears on the lock screen", s.notificationPreview, { v -> vm.update { it.copy(notificationPreview = v) } }, enabled = s.notificationsEnabled)
+        Toggle("Show message text", "Off: only \"New message\" appears${if (Device.PC) "" else " on the lock screen"}", s.notificationPreview, { v -> vm.update { it.copy(notificationPreview = v) } }, enabled = s.notificationsEnabled)
     }
-    Group {
-        ListRow("Sounds and channels", subtitle = "Android notification settings", icon = FetchIcons.Sliders, onClick = {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-        })
-    }
+    SystemNotifications()
 }
 
 // ─────────────────────────── network ───────────────────────────
@@ -347,7 +369,8 @@ private fun NetworkPage(vm: SettingsViewModel) {
     val c = Fetch.colors
     var adding by remember { mutableStateOf("") }
     var blossom by rememberSaveable(s.blossomServer) { mutableStateOf(s.blossomServer) }
-    Group("background connection") {
+    // A computer has no battery to spare and no system that puts apps to sleep.
+    if (!Device.PC) Group("background connection") {
         ListRow("Always on", subtitle = "Messages arrive instantly. A small notification stays visible.", onClick = {
             vm.update { it.copy(connectionMode = ConnectionMode.ALWAYS_ON) }
         }, trailing = { Radio(s.connectionMode == ConnectionMode.ALWAYS_ON) })
@@ -374,7 +397,7 @@ private fun NetworkPage(vm: SettingsViewModel) {
                 com.fetch.core.designsystem.IconBtn(FetchIcons.Close, "Remove $url", { vm.removeRelay(url) }, size = 34.dp, iconSize = 14.dp)
             }
         }
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             FetchTextField(adding, { adding = it.trim() }, placeholder = "wss://relay.example", mono = true, modifier = Modifier.weight(1f), onDone = {
                 if (adding.isNotBlank()) { vm.addRelay(adding); adding = "" }
             })
@@ -386,16 +409,40 @@ private fun NetworkPage(vm: SettingsViewModel) {
     Note("Relays only pass sealed envelopes along. They can't read them, can't tell who sent them, and see a fresh throwaway key on every message.")
     Spacer(Modifier.height(12.dp))
     Group("media server") {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             FetchTextField(blossom, { blossom = it.trim() }, label = "Blossom server", mono = true)
             Spacer(Modifier.height(8.dp))
             FetchButton("Save", { vm.update { it.copy(blossomServer = blossom.trimEnd('/')) } }, enabled = blossom != s.blossomServer && blossom.startsWith("https://"), secondary = true)
         }
     }
-    Note("Photos and long voice notes are encrypted on this phone before upload; the server stores ciphertext it can't open.")
+    Note("Photos and long voice notes are encrypted on this ${Device.NAME} before upload; the server stores ciphertext it can't open.")
 }
 
 // ─────────────────────────── calls ───────────────────────────
+
+/** A page that begins with a group puts the group's line under the one of the title, so that they don't add up. */
+private fun Modifier.tucked() = layout { page, room ->
+    val p = page.measure(room); val line = 1.dp.roundToPx()
+    layout(p.width, (p.height - line).coerceAtLeast(0)) { p.place(0, -line) }
+}
+
+/** The button of a call to play with. A newly picked way of unfolding shows itself. */
+@Composable
+private fun ControlsSample(side: CallSide, style: Unfold) {
+    var open by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(true) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(side, style) {
+        if (first) { first = false; delay(700); open = true; return@LaunchedEffect }
+        open = false; delay(480); open = true
+    }
+    val items = listOf(
+        MenuItem(if (muted) FetchIcons.MicOff else FetchIcons.Mic, if (muted) "Unmute" else "Mute", on = muted) { muted = !muted },
+        MenuItem(FetchIcons.Video, "Camera") {}, MenuItem(FetchIcons.ScreenShare, "Share") {}, MenuItem(FetchIcons.Volume, "Speaker") {},
+        MenuItem(FetchIcons.Music, "Sounds") {}, MenuItem(FetchIcons.HangUp, "End", ends = true) { open = false },
+    )
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp).testTag("controls_sample")) { BurstMenu(items, open, { open = it }, side, style, muted = muted) }
+}
 
 @Composable
 private fun CallsPage(vm: SettingsViewModel) {
@@ -405,6 +452,15 @@ private fun CallsPage(vm: SettingsViewModel) {
     var user by rememberSaveable(s.turnUser) { mutableStateOf(s.turnUser) }
     var password by remember(savedPassword) { mutableStateOf(savedPassword) }
     var stun by rememberSaveable(s.stunServers) { mutableStateOf(s.stunServers.joinToString("\n")) }
+    CallDevices()
+    Group("controls") {
+        ControlsSample(s.callSide, s.callUnfold)
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Choices(Unfold.entries, s.callUnfold, { it.label }, { u -> vm.update { it.copy(callUnfold = u) } })
+            Choices(CallSide.entries, s.callSide, { it.label }, { p -> vm.update { it.copy(callSide = p) } })
+        }
+        Toggle("Start unfolded", "Off leaves one button until you tap it", s.callOpen ?: Device.PC, { on -> vm.update { it.copy(callOpen = on) } })
+    }
     Group("video quality") {
         CallQuality.entries.forEach { q ->
             ListRow(
@@ -419,7 +475,7 @@ private fun CallsPage(vm: SettingsViewModel) {
             )
         }
     }
-    Note("This is what you send, camera and screen. With more people in a call everyone gets a smaller picture, because your phone sends one to each of them.")
+    Note("This is what you send, camera and screen. With more people in a call everyone gets a smaller picture, because your ${Device.NAME} sends one to each of them.")
     Spacer(Modifier.height(12.dp))
     Group("your address") {
         Toggle(
@@ -427,15 +483,15 @@ private fun CallsPage(vm: SettingsViewModel) {
             s.hideAddress, { on -> vm.update { it.copy(hideAddress = on) } }, enabled = s.hideAddress || s.turnUrl.isNotBlank(),
         )
     }
-    Note("Calls go straight from phone to phone, so whoever you talk to can see your IP address, much like a website can. It is never sent before both of you are in the call. Files work the same way: whoever loads one from your phone can see your address too.")
+    Note("Calls go straight from device to device, so whoever you talk to can see your IP address, much like a website can. It is never sent before both of you are in the call. Files work the same way: whoever loads one from your ${Device.NAME} can see your address too.")
     Spacer(Modifier.height(12.dp))
-    Group("files") {
+    if (!Device.PC) Group("files") {
         Toggle("Pass files on only on Wi-Fi", "Off means mobile data too", s.shareOnWifi, { on -> vm.update { it.copy(shareOnWifi = on) } })
     }
-    Note("When somebody in a chat wants a file you already have, your phone gives it to them without bothering you. Files you sent yourself always go out. On servers where you use another name, only those do.")
+    Note("When somebody in a chat wants a file you already have, your ${Device.NAME} gives it to them without bothering you. Files you sent yourself always go out. On servers where you use another name, only those do.")
     Spacer(Modifier.height(12.dp))
     Group("turn server") {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             FetchTextField(url, { url = it.trim() }, label = "Address", placeholder = "turn:turn.example.org:3478", mono = true)
             Spacer(Modifier.height(8.dp))
             FetchTextField(user, { user = it }, label = "User name", mono = true)
@@ -448,10 +504,10 @@ private fun CallsPage(vm: SettingsViewModel) {
             }
         }
     }
-    Note("Some mobile networks don't let two phones reach each other. A TURN server passes the encrypted sound and picture along and can't open it. You can run your own, or use one you trust.")
+    Note("Some mobile networks don't let two devices reach each other. A TURN server passes the encrypted sound and picture along and can't open it. You can run your own, or use one you trust.")
     Spacer(Modifier.height(12.dp))
     Group("stun servers") {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             FetchTextField(stun, { stun = it }, label = "One per line", mono = true, singleLine = false)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -460,11 +516,11 @@ private fun CallsPage(vm: SettingsViewModel) {
             }
         }
     }
-    Note("They only tell your phone its own public address. They don't learn who you call.")
+    Note("They only tell your ${Device.NAME} its own public address. They don't learn who you call.")
 }
 
 @Composable
-private fun Radio(on: Boolean) {
+internal fun Radio(on: Boolean) {
     val c = Fetch.colors
     Box(Modifier.size(18.dp).clip(CircleShape).border(1.5.dp, if (on) c.text else c.strokeStrong, CircleShape), contentAlignment = Alignment.Center) {
         if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(c.text))
@@ -484,6 +540,12 @@ private fun StoragePage(vm: SettingsViewModel) {
         if (uri != null && pw != null) vm.exportBackup(uri, pw)
         password = null
     }
+    if (vm.linked) {
+        Group { ListRow("Unlink this computer", subtitle = "Deletes the copy of your chats here", icon = FetchIcons.Leave, destructive = true, onClick = { confirmWipe = true }) }
+        Note("This account lives on your phone. Backups are made there, under Storage & backup.")
+        if (confirmWipe) ConfirmDialog("Unlink this computer?", "The copy of your chats here is deleted. Your account and everything in it stay on your phone.", "Unlink", vm::wipeEverything, { confirmWipe = false }, destructive = true)
+        return
+    }
     Group("backup") {
         ListRow(
             "Export encrypted backup",
@@ -493,10 +555,10 @@ private fun StoragePage(vm: SettingsViewModel) {
             trailing = if (busy) ({ Text("working…", style = Fetch.type.meta, color = Fetch.colors.textMuted) }) else null,
         )
     }
-    Note("Restore it on a new phone from the first screen: Restore from backup. Without the password the file is useless, to anyone.")
+    Note("Restore it on a new phone or computer from the first screen: Restore from backup. Without the password the file is useless, to anyone.")
     Spacer(Modifier.height(12.dp))
     Group("danger zone") {
-        ListRow("Delete everything", subtitle = "Keys, contacts, messages and settings on this phone", icon = FetchIcons.Trash, destructive = true, onClick = { confirmWipe = true })
+        ListRow("Delete everything", subtitle = "Keys, contacts, messages and settings on this ${Device.NAME}", icon = FetchIcons.Trash, destructive = true, onClick = { confirmWipe = true })
     }
     if (askPassword) {
         var a by remember { mutableStateOf("") }
@@ -542,11 +604,11 @@ private fun IntroPage(vm: SettingsViewModel, onPreview: () -> Unit) {
         }
     }
     Group {
-        Toggle("Sound", "Only when the phone isn't on silent", s.introSound, { v -> vm.update { it.copy(introSound = v) } })
-        Toggle("Vibration", "A buzz each time the skull laughs", s.introVibration, { v -> vm.update { it.copy(introVibration = v) } })
+        Toggle("Sound", if (Device.PC) null else "Only when the phone isn't on silent", s.introSound, { v -> vm.update { it.copy(introSound = v) } })
+        if (!Device.PC) Toggle("Vibration", "A buzz each time the skull laughs", s.introVibration, { v -> vm.update { it.copy(introVibration = v) } })
         ListRow("Play it now", icon = FetchIcons.Play, onClick = onPreview)
     }
-    Note("With Android animations turned off in accessibility settings, the intro never plays.")
+    Note("With ${Device.SYSTEM} animations turned off in accessibility settings, the intro never plays.")
 }
 
 // ─────────────────────────── about ───────────────────────────
@@ -554,12 +616,10 @@ private fun IntroPage(vm: SettingsViewModel, onPreview: () -> Unit) {
 @Composable
 private fun AboutPage(vm: SettingsViewModel) {
     val c = Fetch.colors
-    val context = LocalContext.current
-    val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "dev" }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(16.dp))
         Text("FETCH", style = Fetch.type.wordmark.copy(fontSize = Fetch.type.title.fontSize), color = c.text)
-        Text("v$version", style = Fetch.type.meta, color = c.textMuted)
+        Text("v${vm.version}", style = Fetch.type.meta, color = c.textMuted)
         Spacer(Modifier.height(20.dp))
     }
     val update by vm.update.collectAsStateWithLifecycle()
@@ -576,8 +636,8 @@ private fun AboutPage(vm: SettingsViewModel) {
                 else -> "A newer version is out"
             },
             subtitle = when (val u = update) {
-                is UpdateState.Current -> if (u.checked == 0L) null else "Checked ${Time.short(u.checked)}. Tap to look again"
-                is UpdateState.Failed, is UpdateState.Ready -> "Tap to look again"
+                is UpdateState.Current -> if (u.checked == 0L) null else "Checked ${Time.short(u.checked)}. ${Device.TAP} to look again"
+                is UpdateState.Failed, is UpdateState.Ready -> "${Device.TAP} to look again"
                 else -> null
             },
             icon = FetchIcons.Download, onClick = { vm.lookForUpdate(byHand = true) },
@@ -585,12 +645,12 @@ private fun AboutPage(vm: SettingsViewModel) {
         Toggle("Look by itself", "When you open Fetch and every few hours. GitHub then sees your IP address, nothing else", s.checkUpdates, { v -> vm.update { it.copy(checkUpdates = v) } })
     }
     Group("how it works") {
-        Spec("identity", "Ed25519 + X25519 + secp256k1, generated on this phone")
+        Spec("identity", "Ed25519 + X25519 + secp256k1, generated on this ${Device.NAME}")
         Spec("handshake", "X3DH-style, code + Argon2id password proof")
         Spec("messages", "Double Ratchet, XChaCha20-Poly1305")
         Spec("groups", "Signed sender keys, peer to peer")
         Spec("transport", "Nostr relays, sealed sender, padded")
-        Spec("storage", "SQLCipher, key in Android Keystore")
+        Spec("storage", "SQLCipher, key in ${Device.KEYSTORE}")
     }
     Group("open source inside") {
         Spec("Geist, Geist Mono", "SIL Open Font License")
@@ -598,6 +658,12 @@ private fun AboutPage(vm: SettingsViewModel) {
         Spec("ZXing", "Apache 2.0")
         Spec("SQLCipher", "BSD-style licence")
         Spec("OkHttp, AndroidX", "Apache 2.0")
+        if (Device.PC) {
+            Spec("Compose, Skia", "Apache 2.0, BSD-style licence")
+            Spec("FFmpeg", "LGPL 2.1 or later")
+            Spec("webrtc-java", "Apache 2.0")
+            Spec("SQLite JDBC, JNA", "Apache 2.0")
+        }
     }
 }
 

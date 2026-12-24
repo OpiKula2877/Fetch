@@ -50,6 +50,7 @@ class FetchApp : Application() {
 
     @Inject lateinit var calls: CallManager
     @Inject lateinit var files: com.fetch.core.call.FileShare
+    @Inject lateinit var computers: com.fetch.core.link.LinkHost
     @Inject lateinit var later: ScheduleRepository
     @Inject lateinit var callPresenter: CallPresenter
     @Inject lateinit var events: EventRepository
@@ -65,6 +66,7 @@ class FetchApp : Application() {
         super.onCreate()
         notifier.createChannels()
         callPresenter.start()
+        computers.name = android.provider.Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
         scope.launch {
             // Start (or restart) the connection whenever an identity exists and the mode changes.
             kotlinx.coroutines.flow.combine(
@@ -75,6 +77,7 @@ class FetchApp : Application() {
                 if (has) {
                     engine.start()
                     files.start()
+                    computers.start()
                     applyConnectionMode(mode)
                 }
             }

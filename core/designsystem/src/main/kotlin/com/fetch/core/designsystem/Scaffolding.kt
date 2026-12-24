@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,23 +21,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/** Whether there is anything to go back to. On a computer the first screen in a column has nothing behind it. */
+val LocalBackShown = compositionLocalOf { true }
 
 /** Slim top bar: back, a title block, trailing actions. No elevation, a hairline below. */
 @Composable
@@ -53,12 +55,12 @@ fun FetchTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Fetch.colors
-    Column(modifier.fillMaxWidth().background(c.bg).statusBarsPadding()) {
+    Column(modifier.fillMaxWidth().then(if (LocalSpill.current?.on == true) Modifier else Modifier.background(c.veil)).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (onBack != null) IconBtn(FetchIcons.Back, "Back", onBack, tint = c.text) else Spacer(Modifier.width(12.dp))
+            if (onBack != null && LocalBackShown.current) IconBtn(FetchIcons.Back, "Back", onBack, tint = c.text) else Spacer(Modifier.width(12.dp))
             if (leading != null) {
                 leading()
                 Spacer(Modifier.width(10.dp))
@@ -75,26 +77,7 @@ fun FetchTopBar(
             }
             Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
-        Hairline()
-    }
-}
-
-@Composable
-fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val c = Fetch.colors
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.surface,
-        contentColor = c.text,
-        scrimColor = c.bg.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(32.dp, 3.dp).clip(CircleShape).background(c.strokeStrong))
-        },
-        contentWindowInsets = { WindowInsets(0) },
-    ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp), content = content)
+        if (LocalSpill.current?.on != true) Hairline()
     }
 }
 
@@ -122,6 +105,20 @@ fun ConfirmDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", style = Fetch.type.body, color = c.textSecondary) }
         },
+    )
+}
+
+/** Something that has happened, and nothing to decide about. */
+@Composable
+fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
+    val c = Fetch.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceHigh,
+        shape = RoundedCornerShape(16.dp),
+        title = { Text(title, style = Fetch.type.title, color = c.text) },
+        text = { Text(text, style = Fetch.type.small, color = c.textSecondary) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("OK", style = Fetch.type.bodyStrong, color = c.text) } },
     )
 }
 
@@ -172,6 +169,10 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 
 fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
     this.clickable(interactionSource = null, indication = null, onClick = onClick)
+
+/** The time, for what says how long ago something was: it goes on while the screen stays open. */
+@Composable
+fun nowish(): Long = produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }.value
 
 object Time {
     private fun cal(ts: Long) = Calendar.getInstance().apply { timeInMillis = ts }

@@ -12,7 +12,8 @@ enum class CallPhase { OUTGOING, INCOMING, CONNECTING, ACTIVE, ENDED }
 
 enum class LinkState { RINGING, CONNECTING, CONNECTED, RECONNECTING }
 
-enum class EndReason { HUNG_UP, LEFT, DECLINED, BUSY, NO_ANSWER, MISSED, LOST, FULL, REMOVED }
+/** [EndReason.ELSEWHERE]: another device of ours has it now. */
+enum class EndReason { HUNG_UP, LEFT, DECLINED, BUSY, NO_ANSWER, MISSED, LOST, FULL, REMOVED, ELSEWHERE }
 
 /** What somebody is sending. Told to the others over the call's own data channel. */
 @Serializable

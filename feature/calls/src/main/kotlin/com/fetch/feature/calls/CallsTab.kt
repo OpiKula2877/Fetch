@@ -45,10 +45,12 @@ import com.fetch.core.call.CallHistoryItem
 import com.fetch.core.call.CallManager
 import com.fetch.core.call.CallPhase
 import com.fetch.core.call.CallRecord.Outcome
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.EmptyState
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
@@ -71,7 +73,7 @@ fun CallsTab(onCall: (conversationId: String, video: Boolean) -> Unit, onOpenCon
     if (list.isEmpty() && ongoing.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             EmptyState(
-                "No calls yet", "Calls go straight from phone to phone, encrypted end to end. Voice, camera and screen, with one person or a whole group.",
+                "No calls yet", "Calls go straight from device to device, encrypted end to end. Voice, camera and screen, with one person or a whole group.",
                 action = { FetchButton("Call someone", onNewCall, icon = FetchIcons.Phone) },
             )
         }
@@ -104,7 +106,7 @@ fun CallsTab(onCall: (conversationId: String, video: Boolean) -> Unit, onOpenCon
         items(list, key = { it.id }) { h ->
             val missed = h.outcome == Outcome.MISSED
             Row(
-                Modifier.animateItem().fillMaxWidth().combinedClickable(onClick = { onOpenConversation(h.conversationId) }, onLongClick = { actions = h }).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.animateItem().fillMaxWidth().combinedClickable(onClick = { onOpenConversation(h.conversationId) }, onLongClick = { actions = h }).rightClick { actions = h }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Avatar(h.title, h.avatar, size = 40.dp, square = h.group)
@@ -133,7 +135,7 @@ fun CallsTab(onCall: (conversationId: String, video: Boolean) -> Unit, onOpenCon
         }
     }
     if (clearing) ConfirmDialog(
-        "Clear the call history?", "The list is only on this phone, and it's gone for good. Your chats stay.", "Clear",
+        "Clear the call history?", "The list is only on this ${Device.NAME}, and it's gone for good. Your chats stay.", "Clear",
         onConfirm = { vm.clear(); clearing = false }, onDismiss = { clearing = false }, destructive = true,
     )
 }

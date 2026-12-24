@@ -1,8 +1,8 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.scenery
 import com.fetch.core.designsystem.AccentScope
 import com.fetch.core.call.CallCore
-import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,7 +57,10 @@ import com.fetch.core.data.ServerStatus
 import com.fetch.core.data.ServerView
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.CountBadge
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.LocalBackShown
+import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.BannerImage
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -86,10 +89,12 @@ fun ServerScreen(
     onOpenPage: (ServerPage, item: String?) -> Unit,
     onJoin: () -> Unit,
     onVoice: (conversationId: String) -> Unit,
+    /** The room that is open next to the list, on a computer. */
+    open: String? = null,
     vm: ServerViewModel = hiltViewModel(),
 ) {
     val view by vm.view.collectAsStateWithLifecycle()
-    ServerColours(view, vm) { ServerHome(view, onBack, onOpenRoom, onOpenPage, onJoin, onVoice, vm) }
+    ServerColours(view, vm) { ServerHome(view, onBack, onOpenRoom, onOpenPage, onJoin, onVoice, open, vm) }
 }
 
 /** The server's colours on its own screens, unless they are switched off in Appearance. */
@@ -107,6 +112,7 @@ private fun ServerHome(
     onOpenPage: (ServerPage, item: String?) -> Unit,
     onJoin: () -> Unit,
     onVoice: (conversationId: String) -> Unit,
+    open: String?,
     vm: ServerViewModel,
 ) {
     val fresh by vm.freshCode.collectAsStateWithLifecycle()
@@ -119,8 +125,8 @@ private fun ServerHome(
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     // What the notifications say is on this screen now.
     LaunchedEffect(view?.requests?.size, view?.state?.backupInvited, view?.status) { delay(400); vm.seen() }
-    val v = view ?: return Box(Modifier.fillMaxSize().background(c.bg))
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    val v = view ?: return Box(Modifier.fillMaxSize().scenery())
+    Box(Modifier.fillMaxSize().scenery()) {
         LazyColumn(Modifier.fillMaxSize().testTag("server_rooms")) {
             item { Header(v, onBack, onSettings = { onOpenPage(ServerPage.ROOT, null) }) }
             if (v.status != ServerStatus.ACTIVE) {
@@ -149,10 +155,10 @@ private fun ServerHome(
                 items(rooms, key = { it.conversationId }) { r ->
                     val inside = voice[r.conversationId].orEmpty()
                     Column(Modifier.animateItem()) {
-                    RoomRow(r, inside.size, Modifier.combinedClickable(
+                    RoomRow(r, inside.size, (if (r.conversationId == open) Modifier.background(c.surfaceHigh) else Modifier).combinedClickable(
                         onClick = { if (r.room.kind == RoomKind.VOICE) onVoice(r.conversationId) else onOpenRoom(r.conversationId, r.room.kind == RoomKind.FORUM) },
                         onLongClick = { actions = r },
-                    ))
+                    ).rightClick { actions = r })
                     inside.forEach { Seated(v, it) }
                     }
                 }
@@ -178,8 +184,8 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
     val accent = (v.state?.accent ?: 0).toAccent(c.text)
     Box(Modifier.fillMaxWidth()) {
         Banner(v, v.state?.look ?: LookW(), accent, Modifier.fillMaxWidth().height(150.dp))
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            IconBtn(FetchIcons.Back, "Back", onBack, Modifier.clip(CircleShape).background(c.bg.copy(alpha = 0.55f)), tint = c.text)
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), horizontalArrangement = Arrangement.End) {
+            if (LocalBackShown.current) { IconBtn(FetchIcons.Back, "Back", onBack, Modifier.clip(CircleShape).background(c.bg.copy(alpha = 0.55f)), tint = c.text); Spacer(Modifier.weight(1f)) }
             if (v.status == ServerStatus.ACTIVE) IconBtn(FetchIcons.Sliders, "Server settings", onSettings, Modifier.clip(CircleShape).background(c.bg.copy(alpha = 0.55f)), tint = c.text)
         }
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 112.dp)) {
@@ -199,7 +205,7 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
             if (about.isNotBlank()) Text(about, style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(top = 10.dp))
             if (!v.hostOnline && v.status == ServerStatus.ACTIVE) {
                 Text(
-                    "The host's phone is offline. You can write; messages arrive when it's back" + if (v.state?.backup != null) " or the backup takes over." else ".",
+                    "The host's device is offline. You can write; messages arrive when it's back" + if (v.state?.backup != null) " or the backup takes over." else ".",
                     style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(top = 10.dp),
                 )
             }
@@ -208,7 +214,7 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
 }
 
 internal fun hostLine(v: ServerView): String = if (v.status != ServerStatus.ACTIVE) "no access" else when {
-    v.hosting -> "hosted on this phone"
+    v.hosting -> if (Device.PC) "hosted here" else "hosted on this phone"
     v.hostOnline -> "hosted by ${v.hostName ?: "its owner"}"
     else -> "host offline"
 } + " · ${v.online.count { id -> v.state?.member(id) != null }} online"
@@ -284,12 +290,12 @@ private fun BackupAsk(vm: ServerViewModel) {
             Text("Be the backup host?", style = Fetch.type.bodyStrong, color = c.text)
             Spacer(Modifier.height(4.dp))
             Text(
-                "When the owner's phone goes offline, yours keeps the server running. It stores every room, private ones too, and uses some battery and data.",
+                "When the owner's device goes offline, yours keeps the server running. It stores every room, private ones too, and uses some ${if (Device.PC) "disk space" else "battery"} and data.",
                 style = Fetch.type.small, color = c.textSecondary,
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FetchButton("Accept", { vm.run(ServerOp.AnswerBackup(true), "Thanks. Your phone steps in when needed.") })
+                FetchButton("Accept", { vm.run(ServerOp.AnswerBackup(true), "Thanks. Your ${Device.NAME} steps in when needed.") })
                 FetchButton("No thanks", { vm.run(ServerOp.AnswerBackup(false)) }, secondary = true)
             }
         }
@@ -357,9 +363,8 @@ internal fun CodeSheet(code: String, server: String, onDismiss: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FetchButton(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(code)); copied = true }, Modifier.weight(1f), icon = FetchIcons.Copy)
-                FetchButton("Share", {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Join $server on Fetch. Open Servers, Join, and paste:\n$code")
-                    context.startActivity(Intent.createChooser(send, "Share the invite"))
+                if (!Device.PC) FetchButton("Share", {
+                    Device.share(context, "Join $server on Fetch. Open Servers, Join, and paste:\n$code", "Share the invite")
                 }, Modifier.weight(1f), secondary = true, icon = FetchIcons.Share)
             }
         }

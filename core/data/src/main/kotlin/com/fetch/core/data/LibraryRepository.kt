@@ -12,6 +12,7 @@ import com.fetch.core.database.FetchDatabase
 import com.fetch.core.database.MessageDao
 import com.fetch.core.database.StickerEntity
 import com.fetch.core.data.engine.effect
+import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Fx
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ class LibraryRepository @Inject constructor(
     db: FetchDatabase,
     private val messages: MessageDao,
     private val media: MediaRepository,
+    private val line: PhoneLine,
 ) {
     private val dao = db.library()
 
@@ -45,6 +47,7 @@ class LibraryRepository @Inject constructor(
     /** False if the same sticker is here already. */
     suspend fun keepSticker(name: String, data: ByteArray, sheet: ByteArray?, source: String, origin: String? = null): Boolean {
         val id = sha256(if (sheet == null) data else data + sheet).toHex()
+        line.phone?.tell(Act.KeepSticker(name, data, sheet, source, origin))
         return dao.keepSticker(StickerEntity(id, name.trim().take(24).ifEmpty { "sticker" }, data, sheet, source, origin, addedAt = SystemClock.now())) != -1L
     }
 
@@ -56,19 +59,21 @@ class LibraryRepository @Inject constructor(
         return keepSticker(f.name, file.readBytes(), f.sheet, if (m.mine) MINE else OTHERS, from)
     }
 
-    suspend fun setFavourite(id: String, on: Boolean) = dao.setFavourite(id, on)
-    suspend fun dropSticker(id: String) = dao.dropSticker(id)
+    suspend fun setFavourite(id: String, on: Boolean) { dao.setFavourite(id, on); line.phone?.tell(Act.Favourite(id, on)) }
+    suspend fun dropSticker(id: String) { dao.dropSticker(id); line.phone?.tell(Act.DropSticker(id)) }
+    suspend fun usedSticker(id: String) { dao.used(id, SystemClock.now()); line.phone?.tell(Act.UsedSticker(id)) }
 
     suspend fun sendSticker(conversationId: String, s: StickerEntity, size: Int, width: Int, height: Int, replyTo: String?, threadRoot: String?) {
         media.sendSmall(
             conversationId, "image/webp", s.data, Fx.Sticker(s.name, size.coerceIn(Fx.MIN_STICKER, Fx.MAX_STICKER), s.sheet), width, height, replyTo = replyTo, threadRoot = threadRoot,
         )
-        dao.used(s.id, SystemClock.now())
+        usedSticker(s.id)
     }
 
     private val making = Mutex()
 
-    private suspend fun makeOwn() = making.withLock {
+    /** On a linked computer they come from the phone. */
+    suspend fun makeOwn(): Unit = if (line.phone != null) Unit else making.withLock {
         val have = dao.observeClips().first().filter { it.source == BUILT_IN }.map { it.name }.toSet()
         Synth.board.filterKeys { it !in have }.forEach { (name, make) -> keepSound(name, make(), Synth.RATE, BUILT_IN) }
     }
@@ -115,6 +120,7 @@ class LibraryRepository @Inject constructor(
     suspend fun keepClip(name: String, mime: String, data: ByteArray, durationMs: Long, source: String): ClipEntity {
         val c = ClipEntity(sha256(data).toHex(), name.trim().take(24).ifEmpty { "sound" }, mime, data, durationMs, source, addedAt = SystemClock.now())
         dao.keepClip(c)
+        line.phone?.tell(Act.KeepClip(name, mime, data, durationMs, source))
         return dao.clip(c.id) ?: c
     }
 
@@ -128,8 +134,8 @@ class LibraryRepository @Inject constructor(
         return keepClip(f.name, a?.mime ?: "audio/mp4", file.readBytes(), a?.durationMs ?: 0, if (m.mine) MINE else OTHERS)
     }
 
-    suspend fun renameClip(id: String, name: String) = dao.renameClip(id, name.trim().take(24))
-    suspend fun dropClip(id: String) = dao.dropClip(id)
+    suspend fun renameClip(id: String, name: String) { dao.renameClip(id, name.trim().take(24)); line.phone?.tell(Act.RenameClip(id, name)) }
+    suspend fun dropClip(id: String) { dao.dropClip(id); line.phone?.tell(Act.DropClip(id)) }
 
     suspend fun sendClip(conversationId: String, c: ClipEntity, replyTo: String? = null, threadRoot: String? = null) =
         media.sendSmall(conversationId, c.mime, c.data, Fx.Clip(c.name), durationMs = c.durationMs, replyTo = replyTo, threadRoot = threadRoot)

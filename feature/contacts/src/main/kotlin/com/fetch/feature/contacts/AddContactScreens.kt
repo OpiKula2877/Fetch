@@ -1,6 +1,6 @@
 package com.fetch.feature.contacts
 
-import android.content.Intent
+import com.fetch.core.designsystem.scenery
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.designsystem.ConfirmDialog
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -54,13 +55,13 @@ fun AddContactScreen(onBack: () -> Unit, onSent: () -> Unit, vm: AddContactViewM
         SentNotice(onDone = onSent)
         return
     }
-    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("Add contact", onBack = onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Enter code", !scanning, { scanning = false })
-                Pill("Scan QR", scanning, { scanning = true })
+                Pill(if (Device.PC) "QR picture" else "Scan QR", scanning, { scanning = true })
             }
             Spacer(Modifier.height(20.dp))
             AnimatedContent(scanning, label = "mode") { scan ->
@@ -123,7 +124,7 @@ fun AddContactScreen(onBack: () -> Unit, onSent: () -> Unit, vm: AddContactViewM
 private fun SentNotice(onDone: () -> Unit) {
     val c = Fetch.colors
     Column(
-        Modifier.fillMaxSize().background(c.bg).padding(24.dp).navigationBarsPadding(),
+        Modifier.fillMaxSize().scenery(quiet = true).padding(24.dp).navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -132,7 +133,7 @@ private fun SentNotice(onDone: () -> Unit) {
         Text("Waiting for them", style = Fetch.type.display, color = c.text)
         Spacer(Modifier.height(8.dp))
         Text(
-            "It reaches them next time their phone is online. You'll be notified when they accept.",
+            "It reaches them next time they're online. You'll be notified when they accept.",
             style = Fetch.type.small,
             color = c.textSecondary,
             modifier = Modifier.widthIn(max = 300.dp),
@@ -153,7 +154,7 @@ fun MyCodeScreen(onBack: () -> Unit, vm: MyCodeViewModel = hiltViewModel()) {
     var reveal by rememberSaveable { mutableStateOf(false) }
     val id = me ?: return
     val payload = "${id.contactCode}#${id.contactPassword}"
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true)) {
         FetchTopBar("Share code", onBack = onBack)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
@@ -188,17 +189,13 @@ fun MyCodeScreen(onBack: () -> Unit, vm: MyCodeViewModel = hiltViewModel()) {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FetchButton(
-                    "Share",
+                    if (Device.PC) "Copy both" else "Share",
                     {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "Add me on Fetch.\nCode: ${id.contactCode}\nPassword: ${id.contactPassword}")
-                        }
-                        context.startActivity(Intent.createChooser(send, "Share your Fetch code"))
+                        Device.share(context, "Add me on Fetch.\nCode: ${id.contactCode}\nPassword: ${id.contactPassword}", "Share your Fetch code")
                     },
                     Modifier.weight(1f),
                     secondary = true,
-                    icon = FetchIcons.Share,
+                    icon = if (Device.PC) FetchIcons.Copy else FetchIcons.Share,
                 )
                 FetchButton("New password", { confirmNew = true }, Modifier.weight(1f), secondary = true, icon = FetchIcons.Refresh)
             }

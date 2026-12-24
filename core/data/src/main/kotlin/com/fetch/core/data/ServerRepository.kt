@@ -55,6 +55,8 @@ data class ServerSummary(
     val unread: Int,
     val requests: Int,
     val members: Int,
+    /** Ours, wherever it is hosted right now. */
+    val own: Boolean = false,
 )
 
 data class RoomItem(val room: RoomW, val conversationId: String, val unread: Int, val muted: Boolean, val private: Boolean)
@@ -153,7 +155,7 @@ class ServerRepository @Inject constructor(
                     hosting = row.hosting, hostOnline = row.hostOnline(),
                     unread = if (row.notify == "NONE") 0 else byServer[row.id].orEmpty().filterNot { it.muted }.sumOf { it.unread },
                     requests = if (state != null && ServerRules.can(state, row.me(), Perm.APPROVE)) row.private().requests.size else 0,
-                    members = state?.members?.size ?: 0,
+                    members = state?.members?.size ?: 0, own = state != null && state.owner == row.me(),
                 )
             }
         }
@@ -225,6 +227,7 @@ class ServerRepository @Inject constructor(
     suspend fun invite(serverId: String, maxUses: Int, validMs: Long) = engine.invite(serverId, maxUses, validMs)
     suspend fun admin(serverId: String, op: ServerOp) = engine.admin(serverId, op)
     suspend fun setNotify(serverId: String, level: String) = engine.setNotify(serverId, level)
+    /** Off the list, whether its host is there or not. */
     suspend fun forget(serverId: String) = engine.forget(serverId)
     fun seen(serverId: String) = engine.seen(serverId)
     suspend fun refresh(serverId: String) = engine.refresh(serverId)

@@ -8,11 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
@@ -44,7 +40,10 @@ data class FetchColors(
     val accent2: Color? = null,
     val glitchA: Color = Color(0xFFFF2A6D),
     val glitchB: Color = Color(0xFF00F0FF),
-)
+) {
+    /** Under bars that stand still: dark enough to read on, thin enough to let what is behind through. */
+    val veil: Color get() = bg.copy(alpha = 0.55f)
+}
 
 /** Surfaces per tone. Text greys move along so contrast stays the same. */
 fun toneColors(tone: Tone): FetchColors = when (tone) {
@@ -70,21 +69,6 @@ fun FetchColors.accented(first: Color, second: Color?): FetchColors {
     val light = Color(0xFFF5F5F5)
     return copy(accent = a, accent2 = b, onAccent = if (Contrast.ratio(dark, a) >= Contrast.ratio(light, a)) dark else light)
 }
-
-@OptIn(ExperimentalTextApi::class)
-private fun variable(res: Int, weight: Int) =
-    Font(res, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
-
-val Geist = FontFamily(
-    variable(R.font.geist, 400),
-    variable(R.font.geist, 500),
-    variable(R.font.geist, 600),
-)
-
-val GeistMono = FontFamily(
-    variable(R.font.geist_mono, 400),
-    variable(R.font.geist_mono, 500),
-)
 
 /** Small, precise type. Sizes are deliberately below Material defaults. */
 @Immutable

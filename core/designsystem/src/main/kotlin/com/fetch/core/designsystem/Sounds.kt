@@ -77,7 +77,7 @@ fun SoundPads(items: List<SoundItem>, onTap: (SoundItem) -> Unit, modifier: Modi
                     val shape = RoundedCornerShape(14.dp)
                     Column(
                         Modifier.weight(1f).height(66.dp).clip(shape).background(if (lit > 0) c.surfaceHighest else c.surfaceHigh).border(if (lit > 0) 1.dp else 0.5.dp, if (lit > 0) c.text else c.stroke, shape)
-                            .combinedClickable(role = Role.Button, onLongClick = onHold?.let { { it(s) } }) { lit++; onTap(s) }.padding(10.dp),
+                            .combinedClickable(role = Role.Button, onLongClick = onHold?.let { { it(s) } }) { lit++; onTap(s) }.rightClick(onHold?.let { { it(s) } }).padding(10.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

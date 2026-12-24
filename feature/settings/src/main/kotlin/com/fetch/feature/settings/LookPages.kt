@@ -1,5 +1,24 @@
 package com.fetch.feature.settings
 
+import com.fetch.core.designsystem.InSight
+import com.fetch.core.model.ProfileLook
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.PaddingValues
+import com.fetch.core.designsystem.Pattern
+import com.fetch.core.designsystem.LocalSpill
+import com.fetch.core.designsystem.BannerScene
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.unit.DpSize
+import com.fetch.core.designsystem.scenery
+import com.fetch.core.designsystem.Tile
+import com.fetch.core.designsystem.Hairline
+import com.fetch.core.designsystem.Choices
+import com.fetch.core.designsystem.BackdropTile
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -45,7 +64,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import com.fetch.core.designsystem.AppIcon
 import com.fetch.core.model.LookCode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.IdentityRepository
@@ -67,14 +85,11 @@ import com.fetch.core.designsystem.tint
 import com.fetch.core.designsystem.tintOrNull
 import com.fetch.core.model.AppSettings
 import com.fetch.core.model.BubbleStyle
-import com.fetch.core.model.Density
+import com.fetch.core.model.Density as Spacing
 import com.fetch.core.model.PictureFrame
 import com.fetch.core.model.ProfileEffect
 import com.fetch.core.model.Tone
 import kotlinx.coroutines.launch
-
-/** Bone, Signal, Phosphor, Amber, Rose, Ice, Violet, Alarm. */
-private val COLOURS = listOf(0xFFEDEDEDL, 0xFF8AB4FFL, 0xFF5BE38AL, 0xFFFFB547L, 0xFFFF7AA8L, 0xFF5CE1E6L, 0xFFB69CFFL, 0xFFFF5C5CL)
 
 private fun Enum<*>.label() = name.lowercase().replaceFirstChar { it.uppercase() }
 
@@ -106,7 +121,7 @@ internal fun ProfilePage(vm: SettingsViewModel) {
         BannerEditor(src, avatar, name.ifBlank { "?" }, look, { part -> scope.launch { vm.cutBanner(src, part)?.let { banner = it }; cutting = null } }, { cutting = null })
     }
     // Exactly what contacts will see, updated with every tap below.
-    Box(Modifier.clip(RoundedCornerShape(16.dp)).border(0.5.dp, c.stroke, RoundedCornerShape(16.dp)).background(c.bg).testTag("profile_preview")) {
+    InSight(Modifier.wide().testTag("profile_preview")) {
         ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, look, about = about, onPicture = { photo.launch(images) }, onBanner = { wide.launch(images) })
     }
     Spacer(Modifier.height(14.dp))
@@ -126,46 +141,52 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     FetchTextField(about, { about = it.take(140) }, label = "About", placeholder = "A line about you", singleLine = false, maxLines = 3)
     Spacer(Modifier.height(8.dp))
     Group("colours") {
-        Column(Modifier.padding(16.dp)) {
-            ColourField(look.accent, COLOURS, { look = look.copy(accent = it, accent2 = if (it == 0L) 0 else look.accent2) }, none = true)
-            if (look.accent != 0L) {
-                Text("Fades into", style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
-                ColourField(look.accent2, COLOURS, { look = look.copy(accent2 = it) }, none = true)
-            }
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            ColourField("Main", look.accent, { look = look.copy(accent = it, accent2 = if (it == 0L) 0 else look.accent2) }, none = true)
+            if (look.accent != 0L) ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it) }, Modifier.padding(top = 10.dp), none = true)
+        }
+    }
+    Group("banner") {
+        Column {
+            Gallery(BannerScene.entries, { it.label }, look.banner, { it.key }, { look = look.copy(banner = it) }) { scene -> BannerSample(id, name, avatar, banner, look.copy(banner = scene.key, effect = ProfileEffect.NONE)) }
+            Gallery(Pattern.entries, { it.label }, look.banner, { if (it == Pattern.TILES) "" else it.key }, { look = look.copy(banner = it) }) { p -> BannerSample(id, name, avatar, null, look.copy(banner = p.key, effect = ProfileEffect.NONE)) }
+            Text(if (banner == null) "The first ones reach out of the banner, over the top of your profile." else "The first ones move over your own banner. A pattern shows once you remove it.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
     }
     Group("frame") {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PictureFrame.entries.forEach { f ->
-                Choice(if (f == PictureFrame.ESSENCE) "Blue essence" else f.label(), look.frame == f, "Frame", { look = look.copy(frame = f) }) {
+                Tile(if (f == PictureFrame.ESSENCE) "Blue essence" else f.label(), look.frame == f, { look = look.copy(frame = f) }, size = DpSize(76.dp, 76.dp), what = "Frame") {
                     ProfilePicture(name.ifBlank { "?" }, avatar, look = look.copy(frame = f), size = 40.dp)
                 }
             }
         }
     }
     Group("effect") {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProfileEffect.entries.forEach { e ->
-                Choice(e.label(), look.effect == e, "Effect", { look = look.copy(effect = e) }) {
-                    BannerImage(id, banner, look.accent.tint(c.text), look.accent2.tintOrNull(), Modifier.matchParentSize(), effect = e)
-                }
-            }
-        }
+        Gallery(ProfileEffect.entries, { it.label() }, look.effect.name, { it.name }, { n -> look = look.copy(effect = ProfileEffect.valueOf(n)) }) { e -> BannerSample(id, name, avatar, banner, look.copy(effect = e)) }
     }
     Note("Your profile goes to your contacts, end-to-end encrypted. Servers you're on get it too, except the banner.")
     Spacer(Modifier.height(16.dp))
     FetchButton("Save", { vm.saveProfile(name, about, IdentityRepository.Pictures(avatar, banner, motion), look) }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
 }
 
+/** Large moving samples in a row. Only those in sight are drawn. */
 @Composable
-private fun Choice(label: String, on: Boolean, what: String, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
-    val c = Fetch.colors
-    Column(Modifier.clickable(interactionSource = null, indication = null, onClick = onClick).semantics { contentDescription = "$what: $label" }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(c.bg).border(if (on) 1.5.dp else 0.5.dp, if (on) c.text else c.stroke, RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center, content = content,
-        )
-        Text(label, style = Fetch.type.meta, color = if (on) c.text else c.textMuted, modifier = Modifier.padding(top = 5.dp))
+private fun <T> Gallery(all: List<T>, label: (T) -> String, chosen: String, key: (T) -> String, onPick: (String) -> Unit, sample: @Composable BoxScope.(T) -> Unit) {
+    val at = rememberLazyListState(all.indexOfFirst { key(it) == chosen }.coerceAtLeast(0))
+    LazyRow(state = at, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+        items(all) { x -> Tile(label(x), key(x) == chosen, { onPick(key(x)) }, size = DpSize(168.dp, 118.dp), what = "Banner") { InSight(Modifier.matchParentSize(), pace = 66) { sample(x) } } }
+    }
+}
+
+/** A whole banner, small, with what reaches out of it. */
+@Composable
+private fun BoxScope.BannerSample(id: String, name: String, picture: ByteArray?, photo: ByteArray?, look: ProfileLook) {
+    val small = LocalDensity.current.let { Density(it.density * 0.42f, it.fontScale) }
+    CompositionLocalProvider(LocalDensity provides small, LocalSpill provides null) {
+        Box(Modifier.requiredSize(400.dp, 281.dp).padding(horizontal = 20.dp)) {
+            ProfileHeader(id, name.ifBlank { "?" }, picture, Modifier.padding(top = 100.dp), photo, look = look)
+        }
     }
 }
 
@@ -175,44 +196,42 @@ private fun Choice(label: String, on: Boolean, what: String, onClick: () -> Unit
 internal fun AppearancePage(vm: SettingsViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val c = Fetch.colors
-    Sample(s)
-    Spacer(Modifier.height(6.dp))
-    Group("accent") {
-        Column(Modifier.padding(16.dp)) {
-            ColourField(s.accent, COLOURS, { v -> vm.update { it.copy(accent = v) } })
-            Text("Your bubbles fade into", style = Fetch.type.label, color = c.textSecondary, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
-            ColourField(s.accent2, COLOURS, { v -> vm.update { it.copy(accent2 = v) } }, none = true)
-        }
+    val edge = Modifier.padding(horizontal = 16.dp)
+    Column(Modifier.wide().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        ColourField("Accent", s.accent, { v -> vm.update { it.copy(accent = v) } })
+        ColourField("Fades into", s.accent2, { v -> vm.update { it.copy(accent2 = v) } }, Modifier.padding(top = 10.dp), none = true)
     }
-    Group("tone") {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Tone.entries.forEach { t -> Pill(t.label(), s.tone == t, { vm.update { it.copy(tone = t) } }) } }
-    }
-    Group("text size") {
-        // Moves with the finger, applied in steps of five.
-        val range = AppSettings.TEXT_SCALES
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) {
-            Slide("${s.textScale} %", (s.textScale - range.first) / (range.last - range.first).toFloat(), Brush.linearGradient(listOf(c.surfaceHighest, c.strokeStrong)), c.text) { v ->
-                val next = ((range.first + v * (range.last - range.first)) / 5 + 0.5f).toInt() * 5
-                if (next != s.textScale) vm.update { it.copy(textScale = next) }
+    Group("backdrop") {
+        Row(Modifier.horizontalScroll(rememberScrollState()).then(edge).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            (Preset.entries.filter { it.alive } + Preset.NONE).forEach { p ->
+                val now = Preset.entries.firstOrNull { it.alive && it.key == s.scene } ?: Preset.NONE
+                BackdropTile(p, now == p, { vm.update { it.copy(scene = p.key) } }, tint = if (s.sceneTinted) c.accent else null)
             }
         }
+        if (s.scene != Preset.NONE.key) {
+            Percent("Strength", s.sceneStrength, AppSettings.SCENE_STRENGTHS, { "$it %" }) { v -> vm.update { it.copy(sceneStrength = v) } }
+            Percent("Speed", s.sceneSpeed, AppSettings.SCENE_SPEEDS, { if (it == 0) "still" else "$it %" }) { v -> vm.update { it.copy(sceneSpeed = v) } }
+            Choices(listOf(false, true), s.sceneTinted, { if (it) "In your accent" else "In its own colours" }, { v -> vm.update { it.copy(sceneTinted = v) } }, edge)
+        }
     }
+    Group("tone") { Choices(Tone.entries, s.tone, { it.label() }, { t -> vm.update { it.copy(tone = t) } }, edge) }
+    Group("text") { Percent("Size", s.textScale, AppSettings.TEXT_SCALES, { "$it %" }) { v -> vm.update { it.copy(textScale = v) } } }
     Group("bubbles") {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { BubbleStyle.entries.forEach { b -> Pill(b.label(), s.bubbleStyle == b, { vm.update { it.copy(bubbleStyle = b) } }) } }
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Density.entries.forEach { d -> Pill(d.label(), s.density == d, { vm.update { it.copy(density = d) } }) } }
+        Choices(BubbleStyle.entries, s.bubbleStyle, { it.label() }, { b -> vm.update { it.copy(bubbleStyle = b) } }, edge)
+        Choices(Spacing.entries, s.density, { it.label() }, { d -> vm.update { it.copy(density = d) } }, edge)
     }
-    Group("default chat background") {
-        FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Preset.entries.forEach { p ->
-                val v = if (p == Preset.NONE) null else "preset:${p.key}"
-                Pill(p.label, s.globalChatBackground == v, { vm.update { it.copy(globalChatBackground = v) } })
+    Group("behind chats") {
+        Row(Modifier.horizontalScroll(rememberScrollState()).then(edge).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            (listOf<Preset?>(null) + Preset.entries).forEach { p ->
+                val v = p?.let { "preset:${it.key}" }
+                BackdropTile(p, s.globalChatBackground == v, { vm.update { it.copy(globalChatBackground = v) } }, usual = "Backdrop")
             }
         }
-        Text("Each chat can override this from its own menu, including your own photo.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp))
+        Text("Each chat can have its own, also a photo of yours, from the chat's menu.", style = Fetch.type.small, color = c.textMuted, modifier = edge)
     }
     Group("effects") {
         Toggle("Server looks", "Rooms wear their server's colours and background", s.serverLooks, { v -> vm.update { it.copy(serverLooks = v) } })
-        Toggle("Moving profiles", "GIF pictures, frames and effects", s.motion, { v -> vm.update { it.copy(motion = v) } })
+        Toggle("Moving profiles", "GIF pictures, frames, banners and effects", s.motion, { v -> vm.update { it.copy(motion = v) } })
         Toggle("Nuke flash", "A white screen when a nuke goes off. Turn off if flashing light bothers you", s.nukeFlash, { v -> vm.update { it.copy(nukeFlash = v) } })
         Toggle("Film grain", "A faint texture over black", s.grain, { v -> vm.update { it.copy(grain = v) } })
         Toggle("CRT scanlines", "Subtle tube lines over the whole app", s.crtEffect, { v -> vm.update { it.copy(crtEffect = v) } })
@@ -221,30 +240,21 @@ internal fun AppearancePage(vm: SettingsViewModel) {
     ShareLook(vm, s)
 }
 
+/** A slider in steps of five. It moves with the finger and is only saved when the step changes. */
 @Composable
-private fun Icons() {
+internal fun Percent(label: String, value: Int, range: IntRange, say: (Int) -> String, onChange: (Int) -> Unit) {
     val c = Fetch.colors
-    val context = LocalContext.current
-    var now by remember { mutableStateOf(AppIcon.current(context)) }
-    Group("app icon") {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            AppIcon.entries.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { i ->
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { AppIcon.use(context, i); now = i }.padding(vertical = 4.dp).semantics { contentDescription = "Icon ${i.label}" + if (now == i) ", in use" else "" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.border(1.5.dp, if (now == i) c.text else Color.Transparent, RoundedCornerShape(21.dp)).padding(4.dp).size(58.dp).clip(RoundedCornerShape(17.dp)).border(0.5.dp, c.stroke, RoundedCornerShape(17.dp)), contentAlignment = Alignment.Center) {
-                                // Launchers show the middle two thirds of an icon.
-                                Image(painterResource(i.back), null, Modifier.requiredSize(87.dp))
-                                Image(painterResource(i.front), null, Modifier.requiredSize(87.dp))
-                            }
-                            Text(i.label, style = Fetch.type.label, color = if (now == i) c.text else c.textMuted, modifier = Modifier.padding(top = 5.dp))
-                        }
-                    }
-                }
+    val now by rememberUpdatedState(value)
+    val first = range.first; val wide = (range.last - range.first).toFloat()
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Slide(label, (value - first) / wide, Brush.linearGradient(listOf(c.surfaceHighest, c.strokeStrong)), c.text) { v ->
+                val next = ((first + v * wide) / 5 + 0.5f).toInt() * 5
+                if (next != now) onChange(next)
             }
         }
+        Text(say(value), style = Fetch.type.meta, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.width(48.dp))
     }
-    Note("Your launcher may need a moment, and may move the icon.")
 }
 
 @Composable
@@ -255,7 +265,7 @@ private fun ShareLook(vm: SettingsViewModel, s: AppSettings) {
     var pasted by rememberSaveable { mutableStateOf("") }
     val found = LookCode.read(pasted)
     Group("share your look") {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(mine, style = Fetch.type.meta, color = c.textSecondary, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
@@ -267,23 +277,39 @@ private fun ShareLook(vm: SettingsViewModel, s: AppSettings) {
             FetchButton(if (pasted.isNotBlank() && found == null) "That isn't a look" else "Put it on", { found?.let { l -> vm.update { l.on(it) }; pasted = "" } }, Modifier.fillMaxWidth(), secondary = true, enabled = found != null)
         }
     }
-    Note("Colours, tone, bubbles and drawn backgrounds. Photos are never part of it. In a chat, send it with plus, then My look.")
+    Note("Colours, tone, bubbles, the backdrop and drawn backgrounds. Photos are never part of it. In a chat, send it with plus, then My look.")
 }
 
-/** A scrap of a chat that shows every choice on the page as it is made. */
+/** A scrap of the app that shows every choice on the page as it is made: a row of the list, then a chat. */
 @Composable
-private fun Sample(s: AppSettings) {
+internal fun Sample(vm: SettingsViewModel) {
+    val s by vm.settings.collectAsStateWithLifecycle()
     val c = Fetch.colors
     val minimal = s.bubbleStyle == BubbleStyle.MINIMAL
     val r = when (s.bubbleStyle) { BubbleStyle.ROUNDED -> 18.dp; BubbleStyle.SHARP -> 4.dp; BubbleStyle.MINIMAL -> 10.dp }
-    Box(Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(16.dp)).background(c.bg).border(0.5.dp, c.stroke, RoundedCornerShape(16.dp)).testTag("look_sample")) {
-        ChatBackground(s.globalChatBackground)
-        Column(Modifier.fillMaxWidth().align(Alignment.Center).padding(14.dp), verticalArrangement = Arrangement.spacedBy(if (s.density == Density.COMPACT) 4.dp else 8.dp)) {
-            Text("Did you change something?", style = Fetch.type.body, color = c.text, modifier = Modifier.background(c.surfaceHigh, RoundedCornerShape(r)).border(0.5.dp, c.stroke, RoundedCornerShape(r)).padding(horizontal = 12.dp, vertical = 8.dp))
-            Text(
-                "Maybe. Do you like it?", style = Fetch.type.body, color = if (minimal) c.text else c.onAccent,
-                modifier = Modifier.align(Alignment.End).background(if (minimal) blend(c.surfaceHighest, null) else blend(c.accent, c.accent2), RoundedCornerShape(r)).padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+    Column(Modifier.fillMaxWidth().testTag("look_sample")) {
+        Box(Modifier.fillMaxWidth().scenery()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = if (s.density == Spacing.COMPACT) 7.dp else 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                ProfilePicture("Mia", null, size = 34.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Mia", style = Fetch.type.bodyStrong, color = c.text)
+                    Text("Did you change something?", style = Fetch.type.small, color = c.textSecondary)
+                }
+                Text("1", style = Fetch.type.meta, color = c.onAccent, modifier = Modifier.background(blend(c.accent, c.accent2), RoundedCornerShape(9.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+            }
         }
+        Hairline()
+        Box(Modifier.fillMaxWidth().height(104.dp)) {
+            ChatBackground(s.globalChatBackground)
+            Column(Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(if (s.density == Spacing.COMPACT) 4.dp else 8.dp)) {
+                Text("Did you change something?", style = Fetch.type.body, color = c.text, modifier = Modifier.background(c.surfaceHigh, RoundedCornerShape(r)).border(0.5.dp, c.stroke, RoundedCornerShape(r)).padding(horizontal = 12.dp, vertical = 7.dp))
+                Text(
+                    "Maybe. Do you like it?", style = Fetch.type.body, color = if (minimal) c.text else c.onAccent,
+                    modifier = Modifier.align(Alignment.End).background(if (minimal) blend(c.surfaceHighest, null) else blend(c.accent, c.accent2), RoundedCornerShape(r)).padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+        }
+        Hairline()
     }
 }

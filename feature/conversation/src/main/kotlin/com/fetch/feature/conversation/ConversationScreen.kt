@@ -1,5 +1,8 @@
 package com.fetch.feature.conversation
 
+import com.fetch.core.designsystem.Tile
+import com.fetch.core.designsystem.BackdropTile
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.QUICK_REACTIONS
 import com.fetch.core.designsystem.tintOrNull
 import com.fetch.core.designsystem.SHARED_PICTURE
@@ -16,8 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import com.fetch.core.model.ConversationType
 import com.fetch.core.protocol.Fx
 import kotlinx.coroutines.flow.first
-import android.app.Activity
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -92,6 +93,7 @@ import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.Pill
 import com.fetch.core.designsystem.SectionLabel
 import com.fetch.core.designsystem.Time
+import com.fetch.core.designsystem.nowish
 import com.fetch.core.model.AppSettings
 import com.fetch.core.model.ContactState
 import com.fetch.core.model.Message
@@ -246,12 +248,12 @@ private fun Conversation(
         vm.isRoom && d.conversation.typing.isNotEmpty() -> "${d.conversation.typing.joinToString(", ")} typing…"
         sealed && server?.hostOnline == true -> "encrypted with its own key"
         vm.isRoom -> server?.let { s -> s.name + if (s.hostOnline) " · ${s.online.count { id -> s.state?.member(id) != null }} online" else " · host offline" }
-        d.conversation.type == ConversationType.SELF -> "only on this phone"
+        d.conversation.type == ConversationType.SELF -> "only on this ${Device.NAME}"
         d.conversation.typing.isNotEmpty() -> if (d.isGroup) "${d.conversation.typing.joinToString(", ")} typing…" else "typing…"
         d.isGroup -> if (d.left) "you left" else "group · end-to-end"
         d.peer?.state != ContactState.ACCEPTED -> "not connected"
         d.peer?.presence == PresenceStatus.ONLINE -> "online"
-        else -> Time.lastSeen(d.peer?.lastSeen)
+        else -> Time.lastSeen(d.peer?.lastSeen, nowish())
     }?.let { s -> if ((d?.conversation?.disappearingSeconds ?: 0) > 0 && !isThread) "$s · ⏱ ${Time.timer(d!!.conversation.disappearingSeconds)}" else s }
 
     val callbacks = remember {
@@ -273,7 +275,7 @@ private fun Conversation(
                 when {
                     mime.startsWith("video") -> film = file to file.name
                     mime.startsWith("image") -> viewer = file
-                    !openElsewhere(context, file, mime) -> scope.launch { snackbar.showSnackbar("No app on this phone opens that. You can save a copy instead.") }
+                    !openElsewhere(context, file, mime) -> scope.launch { snackbar.showSnackbar("No app on this ${Device.NAME} opens that. You can save a copy instead.") }
                 }
             }
             override suspend fun load(m: Message): File? = vm.attachment(m)
@@ -281,7 +283,16 @@ private fun Conversation(
     }
 
     CompositionLocalProvider(LocalRoomLook provides look, LocalChat provides vm, LocalBursts provides bursts) {
-    Box(Modifier.fillMaxSize()) {
+    // From the clipboard or dragged in. Pictures can still be drawn on first, like those from the gallery.
+    val mayGive = d != null && !d.left && if (vm.isRoom) room?.can(Perm.SEND) == true && room?.can(Perm.ATTACH) == true else self || d.isGroup || d.peer?.state == ContactState.ACCEPTED
+    val give = { uri: android.net.Uri ->
+        when {
+            !mayGive -> scope.launch { snackbar.showSnackbar("You can't send files here") }.let {}
+            context.contentResolver.getType(uri)?.startsWith("image") == true && previewing == null -> previewing = uri
+            else -> vm.sendFile(uri).let {}
+        }
+    }
+    Box(Modifier.fillMaxSize().takesFiles(give)) {
         val shared = server?.state?.look?.backdrop?.takeIf { settings.serverLooks && it.isNotEmpty() }?.let { if (it == SHARED_PICTURE) it else "preset:$it" }
         val own = d?.background
         ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null)
@@ -398,6 +409,7 @@ private fun Conversation(
                 onWaiting = { showWaiting = true },
                 stickersOpen = panel,
                 onStickers = { panel = it },
+                onFile = give,
                 canAttach = !vm.isRoom || room?.can(Perm.ATTACH) == true,
                 hint = room?.room?.slowmode?.takeIf { it > 0 && !moderator }?.let { "Message · one every ${if (it < 60) "$it s" else if (it < 3600) "${it / 60} min" else "${it / 3600} h"}" } ?: "Message",
                 suggest = { suggest(it, look, room?.can(Perm.MENTION_ALL) == true) },
@@ -427,7 +439,7 @@ private fun Conversation(
     }
     if (plus) PlusSheet(buildList {
         if (!vm.isRoom || room?.can(Perm.ATTACH) == true) {
-            add(PlusItem("Gallery", FetchIcons.Image) { plus = false; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
+            add(PlusItem(if (Device.PC) "Photo or video" else "Gallery", FetchIcons.Image) { plus = false; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
             add(PlusItem("File", FetchIcons.File) { plus = false; anyFile.launch(arrayOf("*/*")) })
             add(PlusItem("Video note", FetchIcons.Record) { plus = false; filming = true })
             add(PlusItem("Voice", FetchIcons.Mic) { plus = false; speaking = true })
@@ -521,7 +533,7 @@ private fun Conversation(
         FetchSheet(onDismiss = { showTimer = false }) {
             Text("Disappearing messages", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Text(
-                "New messages vanish from both phones this long after they're read. Everyone in the chat sees the change.",
+                "New messages vanish on both sides this long after they're read. Everyone in the chat sees the change.",
                 style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             FlowRow(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -555,7 +567,7 @@ private fun EmptyConversation(title: String, thread: Boolean, server: String?, t
         Text(if (thread) "// no replies yet" else if (server != null) "// quiet in here" else "// sealed channel open", style = Fetch.type.meta, color = c.textMuted)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (thread) "Replies here stay out of the main chat." else if (server != null) topic?.ifBlank { null } ?: "Say something in $title. Everyone on $server who can see this room can read it." else "Messages to $title are end-to-end encrypted and stored only on your two phones.",
+            if (thread) "Replies here stay out of the main chat." else if (server != null) topic?.ifBlank { null } ?: "Say something in $title. Everyone on $server who can see this room can read it." else "Messages to $title are end-to-end encrypted and stored only on your two devices.",
             style = Fetch.type.small,
             color = c.textSecondary,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -653,12 +665,12 @@ private fun DeleteDialog(m: Message, inRoom: Boolean, onForMe: () -> Unit, onFor
         return
     }
     if (!m.mine || m.deleted) {
-        ConfirmDialog("Delete message?", "It will be removed from this phone only.", "Delete for me", onForMe, onDismiss, destructive = true)
+        ConfirmDialog("Delete message?", "It will be removed from this ${Device.NAME} only.", "Delete for me", onForMe, onDismiss, destructive = true)
         return
     }
     FetchSheet(onDismiss = onDismiss) {
         Text("Delete message", style = Fetch.type.title, color = Fetch.colors.text, modifier = Modifier.padding(16.dp))
-        ListRow("Delete for everyone", subtitle = "Their phones remove it as well", icon = FetchIcons.Trash, destructive = true, onClick = onForEveryone)
+        ListRow("Delete for everyone", subtitle = "Their devices remove it as well", icon = FetchIcons.Trash, destructive = true, onClick = onForEveryone)
         ListRow("Delete for me", icon = FetchIcons.Trash, onClick = onForMe)
     }
 }
@@ -694,28 +706,9 @@ private fun BackgroundSheet(
             // Null means "whatever is usual here": the server's background or the one from Appearance.
             (listOf<Preset?>(null) + Preset.entries).forEach { p ->
                 val value = p?.let { "preset:${it.key}" }
-                val selected = current == value
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(12.dp))
-                            .border(if (selected) 1.5.dp else 0.5.dp, if (selected) c.text else c.stroke, RoundedCornerShape(12.dp))
-                            .clickable { onPick(value, everyone) },
-                        contentAlignment = Alignment.Center,
-                    ) { if (p == null) Icon(FetchIcons.Refresh, null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) else ChatBackground(value) }
-                    Spacer(Modifier.height(4.dp))
-                    Text(p?.label ?: "Default", style = Fetch.type.meta, color = if (selected) c.text else c.textMuted)
-                }
+                BackdropTile(p, current == value, { onPick(value, everyone) })
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(12.dp)).background(c.surface)
-                        .border(0.5.dp, c.stroke, RoundedCornerShape(12.dp))
-                        .clickable { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(FetchIcons.Image, null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
-                Spacer(Modifier.height(4.dp))
-                Text("Photo", style = Fetch.type.meta, color = c.textMuted)
-            }
+            Tile("Photo", false, { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Icon(FetchIcons.Image, null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
         }
     }
 }
@@ -745,16 +738,3 @@ private fun ImageViewer(file: File, onDismiss: () -> Unit) {
         }
     }
 }
-
-/** Android 14+ tells apps when the user screenshots them; we tell the other side. */
-@Composable
-fun ScreenshotWatcher(enabled: Boolean, onScreenshot: () -> Unit) {
-    if (Build.VERSION.SDK_INT < 34 || !enabled) return
-    val activity = LocalContext.current as? Activity ?: return
-    DisposableEffect(activity) {
-        val cb = Activity.ScreenCaptureCallback { onScreenshot() }
-        runCatching { activity.registerScreenCaptureCallback(activity.mainExecutor, cb) }
-        onDispose { runCatching { activity.unregisterScreenCaptureCallback(cb) } }
-    }
-}
-

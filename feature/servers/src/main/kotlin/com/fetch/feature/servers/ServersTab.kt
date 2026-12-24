@@ -2,7 +2,7 @@ package com.fetch.feature.servers
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +38,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.ServerStatus
 import com.fetch.core.data.ServerSummary
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.CountBadge
 import com.fetch.core.designsystem.Fetch
@@ -47,7 +48,10 @@ import com.fetch.core.designsystem.FetchSheet
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.KeyPattern
 import com.fetch.core.designsystem.ListRow
+import com.fetch.core.designsystem.RemoveServerDialog
 import com.fetch.core.designsystem.SectionLabel
+import com.fetch.core.designsystem.ServerSheet
+import com.fetch.core.designsystem.rightClick
 
 @Composable
 fun ServersTab(
@@ -59,6 +63,8 @@ fun ServersTab(
 ) {
     val list by vm.list.collectAsStateWithLifecycle()
     var add by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf<ServerSummary?>(null) }
+    var leaving by remember { mutableStateOf<ServerSummary?>(null) }
     LaunchedEffect(Unit) { vm.messages.collect(onShowMessage) }
     val servers = list ?: return
     if (servers.isEmpty()) {
@@ -71,15 +77,19 @@ fun ServersTab(
         item {
             SectionLabel("servers") { IconBtn(FetchIcons.Plus, "Add a server", { add = true }, size = 28.dp, iconSize = 16.dp) }
         }
-        items(active, key = { it.id }) { s -> ServerRow(s, Modifier.animateItem().clickable { onOpen(s.id) }) }
+        items(active, key = { it.id }) { s -> 
+            ServerRow(s, Modifier.animateItem().combinedClickable(onLongClickLabel = "More", onLongClick = { held = s }, onClick = { onOpen(s.id) }).rightClick { held = s }, onRemove = { leaving = s }.takeIf { !s.own && !s.hosting && !s.hostOnline })
+        }
         if (other.isNotEmpty()) {
             item { SectionLabel("not inside") }
             items(other, key = { it.id }) { s -> WaitingRow(s, onForget = { vm.forget(s.id) }, onRetry = onJoin) }
         }
     }
+    held?.let { s -> ServerSheet(s.name, s.own, { onOpen(s.id) }, { vm.forget(s.id) }) { held = null } }
+    leaving?.let { s -> RemoveServerDialog(s.name, { vm.forget(s.id) }) { leaving = null } }
     if (add) {
         FetchSheet(onDismiss = { add = false }) {
-            ListRow("Create a server", subtitle = "It lives on this phone", icon = FetchIcons.Plus, onClick = { add = false; onCreate() })
+            ListRow("Create a server", subtitle = "It lives on this ${Device.NAME}", icon = FetchIcons.Plus, onClick = { add = false; onCreate() })
             ListRow("Join a server", subtitle = "With an invite code or QR", icon = FetchIcons.Key, onClick = { add = false; onJoin() })
         }
     }
@@ -94,7 +104,7 @@ private fun Welcome(onCreate: () -> Unit, onJoin: () -> Unit) {
         Text("A server of your own", style = Fetch.type.title, color = c.text)
         Spacer(Modifier.height(6.dp))
         Text(
-            "It runs on your phone. You decide who gets in, one by one, and you can take any key back.",
+            "It runs on your ${Device.NAME}. You decide who gets in, one by one, and you can take any key back.",
             style = Fetch.type.small, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Spacer(Modifier.height(18.dp))
@@ -106,9 +116,9 @@ private fun Welcome(onCreate: () -> Unit, onJoin: () -> Unit) {
 }
 
 @Composable
-private fun ServerRow(s: ServerSummary, modifier: Modifier) {
+private fun ServerRow(s: ServerSummary, modifier: Modifier, onRemove: (() -> Unit)?) {
     val c = Fetch.colors
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = if (onRemove != null) 8.dp else 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(s.name, s.icon, size = 44.dp, square = true)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -126,6 +136,7 @@ private fun ServerRow(s: ServerSummary, modifier: Modifier) {
             Spacer(Modifier.width(8.dp))
         }
         if (s.unread > 0) CountBadge(s.unread)
+        if (onRemove != null) IconBtn(FetchIcons.Close, "Remove ${s.name} from list", onRemove, size = 36.dp, iconSize = 16.dp)
     }
 }
 

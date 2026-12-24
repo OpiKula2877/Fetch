@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Banner
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
@@ -85,7 +85,7 @@ internal fun BannerEditor(picture: Bitmap, avatar: ByteArray?, name: String, loo
         return RectF((left / w).coerceIn(0f, 1f), (top / h).coerceIn(0f, 1f), ((left + 1) / w).coerceIn(0f, 1f), ((top + tall) / h).coerceIn(0f, 1f))
     }
 
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, Device.wholeScreen) {
         Column(Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().testTag("banner_editor")) {
             FetchTopBar("Banner", onBack = onDismiss)
             BoxWithConstraints(

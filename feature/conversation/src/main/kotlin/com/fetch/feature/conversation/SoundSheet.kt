@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.ServerView
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -63,7 +64,7 @@ fun SoundSheet(vm: ConversationViewModel, server: ServerView?, onProblem: (Strin
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Send a sound", style = Fetch.type.title, color = c.text, modifier = Modifier.weight(1f))
-                IconBtn(FetchIcons.Plus, "Add a sound from the phone", import, tint = c.text)
+                IconBtn(FetchIcons.Plus, "Add a sound from the ${Device.NAME}", import, tint = c.text)
             }
             if (theirs.isNotEmpty()) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Mine", !shared, { shared = false; chosen = null })
@@ -75,7 +76,7 @@ fun SoundSheet(vm: ConversationViewModel, server: ServerView?, onProblem: (Strin
             }
             Spacer(Modifier.height(14.dp))
             val s = chosen
-            FetchButton(if (s == null) "Tap a sound to hear it" else "Send ${s.name}", {
+            FetchButton(if (s == null) "${Device.TAP} a sound to hear it" else "Send ${s.name}", {
                 if (s != null) { if (shared) theirs[s.id]?.let { vm.sendServerSound(s.name, it) } else clips.firstOrNull { it.id == s.id }?.let(vm::sendClip); onDismiss() }
             }, Modifier.fillMaxWidth(), enabled = s != null, icon = if (s == null) null else FetchIcons.Send)
             Spacer(Modifier.height(10.dp))

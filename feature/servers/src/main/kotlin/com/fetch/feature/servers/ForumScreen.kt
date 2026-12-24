@@ -1,5 +1,6 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.scenery
 import com.fetch.core.protocol.ServerStateW
 import com.fetch.core.designsystem.ChatBackground
 import com.fetch.core.designsystem.AccentScope
@@ -80,7 +81,7 @@ private fun Forum(room: RoomView?, look: ServerStateW?, onBack: () -> Unit, onOp
         NewPost(room?.room?.name ?: "", onBack = { writing = false }) { title, text -> vm.post(title, text) { writing = false } }
         return
     }
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    Box(Modifier.fillMaxSize().scenery(quiet = true)) {
         ChatBackground(look?.look?.background(), picture = room?.server?.backdrop, tint = look?.accent?.tintOrNull())
         Column(Modifier.fillMaxSize()) {
             FetchTopBar(room?.room?.name ?: "", subtitle = room?.server?.name, onBack = onBack, onTitleClick = onOpenServer)
@@ -146,7 +147,7 @@ private fun NewPost(room: String, onBack: () -> Unit, onPost: (String, String) -
     var title by rememberSaveable { mutableStateOf("") }
     var text by rememberSaveable { mutableStateOf("") }
     androidx.activity.compose.BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("New post", subtitle = room, onBack = onBack)
         Column(Modifier.weight(1f).padding(16.dp)) {
             FetchTextField(title, { title = it.take(120) }, label = "Title", placeholder = "What is it about?", imeAction = androidx.compose.ui.text.input.ImeAction.Next)

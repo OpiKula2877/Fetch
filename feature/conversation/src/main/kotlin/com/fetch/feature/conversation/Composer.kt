@@ -56,6 +56,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -66,7 +68,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.IconBtn
@@ -96,6 +100,8 @@ fun Composer(
     onWaiting: () -> Unit = {},
     stickersOpen: Boolean = false,
     onStickers: (Boolean) -> Unit = {},
+    /** A picture or file that was pasted into the text. */
+    onFile: (android.net.Uri) -> Unit = {},
     canAttach: Boolean = true,
     hint: String = "Message",
     suggest: (String) -> List<Suggestion> = { emptyList() },
@@ -117,7 +123,7 @@ fun Composer(
         if (!ok) onError("Microphone access is needed for voice messages")
     }
 
-    Column(Modifier.fillMaxWidth().background(c.bg).then(if (stickersOpen) Modifier else Modifier.navigationBarsPadding().imePadding())) {
+    Column(Modifier.fillMaxWidth().background(c.veil).then(if (stickersOpen) Modifier else Modifier.navigationBarsPadding().imePadding())) {
         Hairline()
         if (waiting > 0) Row(Modifier.fillMaxWidth().clickable(onClick = onWaiting).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(FetchIcons.Clock, null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
@@ -149,11 +155,12 @@ fun Composer(
         val cursor = field.selection.end.coerceIn(0, field.text.length)
         val wordStart = field.text.lastIndexOfAny(charArrayOf(' ', '\n'), cursor - 1).let { if (cursor == 0) 0 else it + 1 }
         val suggestions = suggest(field.text.substring(wordStart, cursor))
-        if (suggestions.isNotEmpty()) SuggestionStrip(suggestions) { s ->
+        fun take(s: Suggestion) {
             val text = field.text.replaceRange(wordStart, cursor, s.insert)
             field = TextFieldValue(text, TextRange(wordStart + s.insert.length))
             onText(text)
         }
+        if (suggestions.isNotEmpty()) SuggestionStrip(suggestions, ::take)
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
             AnimatedContent(recording, transitionSpec = { fadeIn() togetherWith fadeOut() }, modifier = Modifier.weight(1f), label = "composer") { rec ->
                 if (rec) {
@@ -173,6 +180,7 @@ fun Composer(
                         ) {
                             Box(Modifier.weight(1f).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                             val focus = remember { FocusRequester() }
+                            if (Device.PC) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
                             LaunchedEffect(state.editing?.id) { if (state.editing != null) runCatching { focus.requestFocus() } }
                             if (field.text.isEmpty()) {
                                 Text(if (enabled) hint else "You can't write here", style = Fetch.type.body, color = c.textMuted)
@@ -185,7 +193,7 @@ fun Composer(
                                 cursorBrush = SolidColor(c.accent),
                                 maxLines = 6,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { if (it.isFocused) onStickers(false) }.testTag("composer_input"),
+                                modifier = Modifier.fillMaxWidth().deskKeys({ if (state.text.isNotBlank()) onSend() }, { suggestions.firstOrNull()?.let(::take) != null }, onFile).focusRequester(focus).onFocusChanged { if (it.isFocused) onStickers(false) }.testTag("composer_input"),
                             )
                             }
                             if (enabled && state.editing == null) {
@@ -207,7 +215,7 @@ fun Composer(
                         .combinedClickable(
                             enabled = state.text.isNotBlank(), onClickLabel = "Send", onLongClickLabel = "Send later",
                             onLongClick = { if (state.editing == null) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLater() } }, onClick = onSend,
-                        )
+                        ).rightClick(if (state.editing == null && state.text.isNotBlank()) onLater else null)
                         .semantics { contentDescription = "Send" }.testTag("send"),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -221,7 +229,7 @@ fun Composer(
                         .graphicsLayer { scaleX = scale; scaleY = scale }
                         .clip(CircleShape)
                         .background(if (recording) c.danger else c.surfaceHigh)
-                        .semantics { contentDescription = "Hold to record a voice message" }
+                        .semantics { contentDescription = if (Device.PC) "Record a voice message" else "Hold to record a voice message" }
                         .pointerInput(enabled) {
                             if (!enabled) return@pointerInput
                             awaitEachGesture {
@@ -238,12 +246,20 @@ fun Composer(
                                 recording = true
                                 cancelDrag = 0f
                                 var cancelled = false
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    cancelDrag = ((down.position.x - ch.position.x) / density).coerceAtLeast(0f)
-                                    if (cancelDrag > 120f) cancelled = true
-                                    if (!ch.pressed) break
+                                suspend fun AwaitPointerEventScope.untilUp(down: PointerInputChange) {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        cancelDrag = ((down.position.x - ch.position.x) / density).coerceAtLeast(0f)
+                                        if (cancelDrag > 120f) cancelled = true
+                                        if (!ch.pressed) break
+                                    }
+                                }
+                                val began = System.currentTimeMillis()
+                                untilUp(down)
+                                // With a mouse a short click is enough: it goes on by itself until the next one.
+                                if (Device.PC && !cancelled && System.currentTimeMillis() - began < 400) {
+                                    untilUp(awaitFirstDown())
                                 }
                                 recording = false
                                 if (cancelled) {
@@ -278,7 +294,7 @@ private fun RecordingBar(recorder: VoiceRecorder, cancelDrag: Float) {
         Box(Modifier.width((6 + 40 * level).dp).size(height = 3.dp, width = (6 + 40 * level).dp).clip(CircleShape).background(c.textSecondary))
         Spacer(Modifier.weight(1f))
         Text(
-            if (cancelDrag > 120f) "release to cancel" else "‹ slide to cancel",
+            if (cancelDrag > 120f) "release to cancel" else if (Device.PC) "click to send · drag left to cancel" else "‹ slide to cancel",
             style = Fetch.type.meta,
             color = if (cancelDrag > 120f) c.danger else c.textMuted,
             modifier = Modifier.graphicsLayer { translationX = -cancelDrag * density * 0.5f },

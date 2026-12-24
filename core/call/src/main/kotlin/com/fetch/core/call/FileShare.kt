@@ -33,6 +33,16 @@ data class FileState(val stage: Stage, val done: Long = 0, val path: String? = n
     enum class Stage { OFFERED, WAITING, LOADING, READY }
 }
 
+/** The other devices of the same person, where a file may be as well. A computer also reaches everybody else through them. */
+interface OwnDevices {
+    /** Those that are there right now. */
+    val here: List<Party>
+    /** Takes a signal on its way. False if [to] is somebody this device reaches by itself. */
+    suspend fun send(to: Party, signal: PeerSignal): Boolean
+    /** Something somebody else asked or answered that may concern another device of ours. */
+    suspend fun pass(from: IdentityW, signal: PeerSignal)
+}
+
 /** Gets files from other phones, and passes ours on. The queue is the table of files, so it survives a restart. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Singleton
@@ -52,6 +62,7 @@ class FileShare @Inject constructor(
     private val messages = db.messages()
     @Volatile private var pipes: RtcPipes? = null
     private var started = false
+    @Volatile var own: OwnDevices? = null
 
     private val shelf = object : Shelf {
         override suspend fun sources(hash: String): List<Shelf.Source> {
@@ -63,6 +74,7 @@ class FileShare @Inject constructor(
             val out = mutableListOf<Shelf.Source>()
             for (m in messages.withFile(hash)) {
                 val conv = m.conversationId
+                own?.here?.forEach { if (seen.add(it.id)) out += Shelf.Source(it, conv) }
                 val people = book.people(conv)
                 val asWe = if (conv.startsWith("dm:")) "" else conv
                 val there = if (conv.startsWith("srv:")) inRooms[conv.split(":").getOrNull(1)].orEmpty() else null
@@ -75,6 +87,7 @@ class FileShare @Inject constructor(
 
         override suspend fun give(from: IdentityW, hash: String, conversation: String): Shelf.Gift? {
             val file = files.get(hash)?.takeIf { it.state == READY }?.path?.let(::File)?.takeIf { it.exists() } ?: return null
+            own?.here?.firstOrNull { it.id == from.sign }?.let { return if (messages.withFile(hash).isEmpty()) null else { prepare(); Shelf.Gift(it, file) } }
             val conv = conversation.ifEmpty { "dm:${from.sign}" }
             val here = messages.withFile(hash).filter { it.conversationId == conv }
             if (here.isEmpty()) return null
@@ -84,7 +97,7 @@ class FileShare @Inject constructor(
             // What we sent ourselves always goes out. Helping others along can wait for Wi-Fi.
             if (here.none { it.mine } && s.shareOnWifi && metered()) return null
             // Under another name, an address given away unasked could tell who is behind it.
-            if (here.none { it.mine } && !s.hideAddress && to.room != null && servers.keysIn(conv).identity.sign != identity.keys().identity.sign) return null
+            if (here.none { it.mine } && !s.hideAddress && to.room != null && servers.meIn(conv) != identity.me.sign) return null
             prepare()
             return Shelf.Gift(to, file)
         }
@@ -96,7 +109,7 @@ class FileShare @Inject constructor(
 
     private val core = ShareCore(
         shelf,
-        { to, signal -> engine.sendPeer(to.identity, signal, to.room?.let { servers.keysIn(it) } ?: identity.keys()) },
+        { to, signal -> if (own?.send(to, signal) != true) engine.sendPeer(to.identity, signal, to.room?.let { servers.keysIn(it) } ?: identity.keys()) },
         { offerer, events -> pipes().open(offerer, events) },
         scope,
     )
@@ -122,7 +135,7 @@ class FileShare @Inject constructor(
         if (started) return
         started = true
         engine.peers = object : PeerLink {
-            override suspend fun onPeer(from: IdentityW, signal: PeerSignal) { scope.launch { runCatching { core.onSignal(from, signal) } } }
+            override suspend fun onPeer(from: IdentityW, signal: PeerSignal) = hear(from, signal)
         }
         scope.launch {
             media.tidyFiles()
@@ -144,6 +157,26 @@ class FileShare @Inject constructor(
         }
         scope.launch { while (true) { delay(600_000); media.tidyFiles() } }
     }
+
+    /** Somebody looks for a file, or has one. What this device can't help with goes on to the others. */
+    fun hear(from: IdentityW, signal: PeerSignal) {
+        scope.launch {
+            runCatching {
+                val away = own?.takeIf { o -> o.here.none { it.id == from.sign } }
+                val asked = signal is PeerSignal.Want || signal is PeerSignal.Sdp && signal.offer
+                val conversation = (signal as? PeerSignal.Want)?.conversation ?: (signal as? PeerSignal.Sdp)?.conversation.orEmpty()
+                if (away != null && asked && shelf.give(from, signal.hash, conversation) == null) return@runCatching away.pass(from, signal)
+                core.onSignal(from, signal)
+                if (away != null && !asked) away.pass(from, signal)
+            }
+        }
+    }
+
+    /** One of our own devices came, or has something new: whatever still waits is asked for again. */
+    fun again() { scope.launch { core.nudge() } }
+
+    /** A file one of our computers sent: a copy here, so people get it when that computer is off. Not over somebody's mobile data. */
+    suspend fun keepCopy(messageId: String) { if (!metered()) runCatching { media.wantFile(messageId) } }
 
     private var running: Set<String> = emptySet()
     private var online: Set<String> = emptySet()

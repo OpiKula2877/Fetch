@@ -16,6 +16,19 @@ class LookCodeTest {
 
     @Test fun `photos never leave the phone`() = assertEquals(null, LookCode.of(s.copy(globalChatBackground = "/data/me.jpg")).background)
 
+    @Test fun `what moves behind the app comes along`() {
+        val code = LookCode.of(s.copy(scene = "leaf")).write()
+        assertEquals("leaf", LookCode.read(code)!!.on(AppSettings()).scene)
+        // Exactly what 1.1 looks for: it finds its own part and never sees the rest.
+        val old = Regex("""fetch-look:([0-9a-f]{6})-(0|[0-9a-f]{6})-([0-9]{5})-([a-z]{2,12})""", RegexOption.IGNORE_CASE)
+        assertEquals("stars", old.find(code)!!.groupValues[4])
+    }
+
+    @Test fun `a code from an older version leaves our scene alone`() {
+        val worn = LookCode.read("fetch-look:8cc8ff-0-00010-stars")!!.on(AppSettings(scene = "moire"))
+        assertEquals("moire", worn.scene); assertEquals("preset:stars", worn.globalChatBackground)
+    }
+
     @Test fun `nonsense is not a look`() {
         assertNull(LookCode.read("fetch-look:zzzzzz-0-00000-none"))
         assertNull(LookCode.read("fetch-look:8cc8ff-0-99999-none"))

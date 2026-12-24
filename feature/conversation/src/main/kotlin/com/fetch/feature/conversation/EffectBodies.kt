@@ -1,7 +1,5 @@
 package com.fetch.feature.conversation
 
-import android.app.Activity
-import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -11,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,13 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -68,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.drawText
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.common.Synth
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.GeistMono
@@ -168,7 +164,7 @@ private fun SealedBody(m: Message, fx: Fx.Sealed, fg: Color, sub: Color, modifie
         return
     }
     Column(modifier.width(220.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = chat != null) { asking = true }) {
-        Label(FetchIcons.Lock, "Sealed", if (fx.hint.isBlank()) "Tap and enter the password" else "Hint: ${fx.hint}", fg, sub)
+        Label(FetchIcons.Lock, "Sealed", if (fx.hint.isBlank()) "${Device.TAP} and enter the password" else "Hint: ${fx.hint}", fg, sub)
         Spacer(Modifier.height(8.dp))
         // Blacked-out lines. Their number says nothing about the real length.
         listOf(1f, 0.82f, 0.55f).forEach { w -> Box(Modifier.padding(bottom = 4.dp).fillMaxWidth(w).height(9.dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = 0.85f))) }
@@ -231,18 +227,6 @@ private fun CapsuleBody(fx: Fx.Capsule, fg: Color, sub: Color, modifier: Modifie
 
 // ───────────────────────── burn ─────────────────────────
 
-/** Keeps screenshots and recordings out while something burns. */
-private object Secrecy { var open = 0 }
-
-@Composable
-private fun NoScreenshots() {
-    val window = (LocalContext.current as? Activity)?.window ?: return
-    DisposableEffect(window) {
-        if (Secrecy.open++ == 0) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { if (--Secrecy.open == 0) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-    }
-}
-
 @Composable
 private fun BurnBody(m: Message, fx: Fx.Burn, fg: Color, sub: Color, modifier: Modifier) {
     val chat = LocalChat.current
@@ -257,7 +241,7 @@ private fun BurnBody(m: Message, fx: Fx.Burn, fg: Color, sub: Color, modifier: M
             }
         }
         ends == null -> Column(modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = chat != null) { chat?.openBurning(m) }.padding(end = 6.dp)) {
-            Label(FetchIcons.Flame, "Burns after reading", "Tap to open. You get ${fx.seconds} s.", fg, sub)
+            Label(FetchIcons.Flame, "Burns after reading", "${Device.TAP} to open. You get ${fx.seconds} s.", fg, sub)
         }
         else -> {
             NoScreenshots()

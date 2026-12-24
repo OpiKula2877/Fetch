@@ -1,5 +1,6 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.ColourField
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,7 +86,7 @@ internal fun BotList(v: ServerView, s: ServerStateW, onOpen: (ServerPage, String
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text("Bots do small jobs by rules you set: say something at a given time, greet people, keep words out, hand out roles.", style = Fetch.type.body, color = Fetch.colors.textSecondary)
             Spacer(Modifier.height(6.dp))
-            Text("They run on the host's phone. No outside service sees anything.", style = Fetch.type.small, color = Fetch.colors.textMuted)
+            Text("They run on the host's device. No outside service sees anything.", style = Fetch.type.small, color = Fetch.colors.textMuted)
         }
     }
     if (v.bots.isNotEmpty()) SectionLabel("at work", Modifier.padding(top = 8.dp))
@@ -145,7 +146,7 @@ internal fun BotPage(v: ServerView, s: ServerStateW, id: String?, vm: ServerView
             Spacer(Modifier.width(16.dp))
             FetchTextField(name, { name = it.take(48) }, Modifier.weight(1f), label = "Name")
         }
-        Column(Modifier.padding(horizontal = 16.dp)) { ColourPicker(color) { color = it } }
+        Column(Modifier.padding(horizontal = 16.dp)) { ColourField("Colour", color, { color = it }, none = true) }
         SectionLabel("rules", Modifier.padding(top = 18.dp))
         if (item.rules.isEmpty()) Note("No rules yet, so this bot does nothing.")
         item.rules.forEachIndexed { i, r ->
@@ -279,7 +280,7 @@ internal fun RuleEditor(v: ServerView, s: ServerStateW, item: String?, vm: Serve
                 more.forEach { (label, a) -> Pill("+ $label", false, { set(rule.copy(actions = rule.actions + a)) }) }
             }
         }
-        if (rule.on.timed) SwitchRow("Send it late", rule.late, { set(rule.copy(late = it)) }, subtitle = "If the host's phone was off, send it up to a day later. Otherwise it's skipped after 15 minutes.", icon = FetchIcons.Clock)
+        if (rule.on.timed) SwitchRow("Send it late", rule.late, { set(rule.copy(late = it)) }, subtitle = "If the host's device was off, send it up to a day later. Otherwise it's skipped after 15 minutes.", icon = FetchIcons.Clock)
         else if (rule.actions.any { it is BotAction.Say }) Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text("Stay quiet afterwards", style = Fetch.type.label, color = c.textSecondary)
             Spacer(Modifier.height(8.dp))

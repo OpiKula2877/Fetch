@@ -1,5 +1,10 @@
 package com.fetch.feature.servers
 
+import androidx.compose.ui.unit.DpSize
+import com.fetch.core.designsystem.BannerImage
+import com.fetch.core.designsystem.Tile
+import com.fetch.core.designsystem.ColourField
+import com.fetch.core.designsystem.BackdropTile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,43 +83,34 @@ internal fun LookEditor(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
         ListRow(if (v.icon == null) "Add a picture of the server" else "Change the server's picture", icon = FetchIcons.Camera, onClick = { icon.launch(images) })
         SectionLabel("colours", Modifier.padding(top = 14.dp))
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text("Main", style = Fetch.type.label, color = c.textSecondary)
-            Spacer(Modifier.height(8.dp))
-            ColourPicker(accent) { accent = it; if (it == 0L) look = look.copy(accent2 = 0) }
+            ColourField("Main", accent, { accent = it; if (it == 0L) look = look.copy(accent2 = 0) }, none = true)
             if (accent != 0L) {
                 Spacer(Modifier.height(14.dp))
-                Text("Fades into", style = Fetch.type.label, color = c.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                ColourPicker(look.accent2) { look = look.copy(accent2 = it) }
+                ColourField("Fades into", look.accent2, { look = look.copy(accent2 = it) }, none = true)
             }
         }
         SectionLabel("banner", Modifier.padding(top = 18.dp))
-        if (v.banner == null) Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pattern.entries.forEach { p -> Pill(p.label, look.pattern == p.key || look.pattern.isEmpty() && p == Pattern.TILES, { look = look.copy(pattern = if (p == Pattern.TILES) "" else p.key) }) }
+        if (v.banner == null) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pattern.entries.forEach { p ->
+                val key = if (p == Pattern.TILES) "" else p.key
+                Tile(p.label, look.pattern == key, { look = look.copy(pattern = key) }, size = DpSize(132.dp, 64.dp), what = "Banner") { BannerImage(v.id, null, accent.toAccent(c.text), look.accent2.tintOrNull(), Modifier.matchParentSize(), pattern = p.key) }
+            }
         }
         ListRow(if (v.banner == null) "Use a picture" else "Change the picture", icon = FetchIcons.Image, onClick = { banner.launch(images) })
         if (v.banner != null) ListRow("Back to a pattern", icon = FetchIcons.Close, onClick = { vm.setPicture("banner", null) })
         SectionLabel("behind the messages", Modifier.padding(top = 14.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Preset.entries.forEach { p ->
-                val key = if (p == Preset.NONE) "" else p.key
-                Tile(p.label, look.backdrop == key, { look = look.copy(backdrop = key) }) { AccentScope(accent, look.accent2) { ChatBackground(if (key.isEmpty()) null else "preset:$key", tint = accent.tintOrNull()) } }
+            // Nothing chosen shows each member the background of their own app.
+            (listOf<Preset?>(null) + Preset.entries).forEach { p ->
+                val key = p?.key.orEmpty()
+                BackdropTile(p, look.backdrop == key, { look = look.copy(backdrop = key) }, usual = "Their own", tint = accent.tintOrNull())
             }
-            Tile("Picture", look.backdrop == SHARED_PICTURE, { if (v.backdrop == null || look.backdrop == SHARED_PICTURE) backdrop.launch(images) else look = look.copy(backdrop = SHARED_PICTURE) }) {
+            Tile("Picture", look.backdrop == SHARED_PICTURE, { if (v.backdrop == null || look.backdrop == SHARED_PICTURE) backdrop.launch(images) else look = look.copy(backdrop = SHARED_PICTURE) }, what = "Background") {
                 if (v.backdrop != null) ChatBackground(SHARED_PICTURE, picture = v.backdrop)
                 else androidx.compose.material3.Icon(FetchIcons.Image, null, tint = c.textMuted, modifier = Modifier.align(Alignment.Center).size(18.dp))
             }
         }
         Note("Colours are lightened when needed so text stays readable. Members can switch server looks off, or pick their own background for a room.")
-    }
-}
-
-@Composable
-private fun Tile(label: String, on: Boolean, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    val c = Fetch.colors
-    Column(Modifier.clickable(interactionSource = null, indication = null, onClick = onClick).semantics { contentDescription = "Background: $label" }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(64.dp, 92.dp).clip(RoundedCornerShape(12.dp)).background(c.bg).border(if (on) 1.5.dp else 0.5.dp, if (on) c.text else c.stroke, RoundedCornerShape(12.dp)), content = content)
-        Text(label, style = Fetch.type.meta, color = if (on) c.text else c.textMuted, modifier = Modifier.padding(top = 5.dp))
     }
 }
 

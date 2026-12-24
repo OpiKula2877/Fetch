@@ -1,8 +1,13 @@
 package com.fetch.feature.contacts
 
+import com.fetch.core.designsystem.spills
+import com.fetch.core.designsystem.SpillHost
+import com.fetch.core.designsystem.scenery
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.ProfileHeader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,10 +55,10 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
     var confirmBlock by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.opened.collect(onOpenConversation) }
     val p = contact
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    SpillHost(Modifier.fillMaxSize().scenery(quiet = true)) { Column(Modifier.fillMaxSize()) {
         FetchTopBar(p?.displayName ?: "", onBack = onBack)
         if (p == null) return@Column
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState())) {
             ProfileHeader(p.id, p.displayName, p.avatar, banner = p.banner, motion = p.motion, look = p.look, presence = p.presence, line = presenceLine(p), about = p.about) {
                 if (p.realName != p.displayName) {
                     Spacer(Modifier.height(6.dp))
@@ -76,7 +81,7 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
                 }
                 ContactState.INCOMING_REQUEST -> FetchButton("Accept request", vm::accept, Modifier.fillMaxWidth())
                 ContactState.OUTGOING_REQUEST -> Text(
-                    "Request sent ${Time.short(p.addedAt)}. It arrives when their phone comes online.",
+                    "Request sent ${Time.short(p.addedAt)}. It arrives when they come online.",
                     style = Fetch.type.small,
                     color = c.textSecondary,
                 )
@@ -108,7 +113,7 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
             Spacer(Modifier.height(32.dp))
             }
         }
-    }
+    } }
     if (naming && p != null) FetchSheet(onDismiss = { naming = false }) {
         var name by remember { mutableStateOf(if (p.realName != p.displayName) p.displayName else "") }
         Column(Modifier.imePadding().padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -122,7 +127,7 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
     if (confirmBlock && p != null) {
         ConfirmDialog(
             title = "Block ${p.displayName}?",
-            text = "Their messages and requests will be dropped. Your conversation history stays on this phone.",
+            text = "Their messages and requests will be dropped. Your conversation history stays on this ${Device.NAME}.",
             confirm = "Block",
             destructive = true,
             onConfirm = vm::block,
@@ -146,9 +151,14 @@ fun SafetyPanel(code: String, verified: Boolean, name: String, onToggle: () -> U
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                code.chunked(5).forEach { group ->
-                    Text(group, style = Fetch.type.title.copy(fontFamily = com.fetch.core.designsystem.GeistMono, letterSpacing = Fetch.type.wordmark.letterSpacing * 0.5f), color = c.text)
+            // Four groups next to each other, or two and two where there is little room.
+            BoxWithConstraints(Modifier.fillMaxWidth()) { val across = if (maxWidth < 250.dp) 2 else 4
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    code.chunked(5).chunked(across).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            row.forEach { group -> Text(group, style = Fetch.type.title.copy(fontFamily = com.fetch.core.designsystem.GeistMono, letterSpacing = Fetch.type.wordmark.letterSpacing * 0.5f), color = c.text) }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))

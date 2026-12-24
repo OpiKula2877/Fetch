@@ -36,6 +36,7 @@ import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.SectionLabel
 import com.fetch.core.designsystem.Time
+import com.fetch.core.designsystem.nowish
 import com.fetch.core.model.Contact
 import com.fetch.core.model.PresenceStatus
 
@@ -108,11 +109,12 @@ fun ContactsTab(
 /** "2cec·d440": enough of a key to tell two people with one name apart. */
 fun keyTag(id: String): String = id.take(4) + "·" + id.drop(4).take(4)
 
+@Composable
 fun presenceLine(contact: Contact): String = when (contact.presence) {
     PresenceStatus.ONLINE -> "online"
     PresenceStatus.IDLE -> "idle"
     PresenceStatus.DND -> "do not disturb"
-    else -> Time.lastSeen(contact.lastSeen)
+    else -> Time.lastSeen(contact.lastSeen, nowish())
 }
 
 @Composable

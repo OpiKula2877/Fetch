@@ -47,7 +47,7 @@ fun UpdateCard(state: UpdateState, onUpdate: (Release) -> Unit, modifier: Modifi
                     Text("Downloading, ${(state.done * 100).toInt()} %", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 7.dp))
                 }
                 is UpdateState.Installing -> {
-                    Text(if (state.asks) "Android wants to hear it from you." else "Downloaded and checked. Installing…", style = Fetch.type.small, color = c.textMuted)
+                    Text(if (state.asks) "Android wants to hear it from you." else if (Device.PC) "Downloaded and checked. Fetch closes, installs it and comes back." else "Downloaded and checked. Installing…", style = Fetch.type.small, color = c.textMuted)
                     if (state.asks) FetchButton("Continue", onAsk, Modifier.padding(top = 9.dp))
                 }
                 else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

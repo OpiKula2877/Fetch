@@ -41,6 +41,7 @@ fun ProfileLook.wire() = ProfileLookW(
     accent, accent2,
     frame = if (frame == PictureFrame.NONE) "" else frame.name.lowercase(),
     effect = if (effect == ProfileEffect.NONE) "" else effect.name.lowercase(),
+    banner = banner,
 )
 
 /** Colours come from other people: whatever they send is made opaque. */
@@ -50,6 +51,7 @@ fun ProfileLookW.model(): ProfileLook {
         solid(accent), solid(accent2),
         PictureFrame.entries.firstOrNull { it.name.equals(frame, ignoreCase = true) } ?: PictureFrame.NONE,
         ProfileEffect.entries.firstOrNull { it.name.equals(effect, ignoreCase = true) } ?: ProfileEffect.NONE,
+        banner.take(24),
     )
 }
 
@@ -66,7 +68,31 @@ class IdentityRepository @Inject constructor(private val vault: KeyVault) {
     @Volatile private var cachedKeys: LocalKeys? = null
     @Volatile private var cachedPasswordKey: ByteArray? = null
 
-    val hasIdentity: Boolean get() = vault.contains(SIGN)
+    val hasIdentity: Boolean get() = vault.contains(SIGN) || linked
+
+    /** The account lives on a phone. Its keys are there; here is only what everybody may know, and what its owner sees. */
+    val linked: Boolean get() = vault.contains(LINKED)
+
+    /** Who we are, also where the keys aren't. */
+    val me: IdentityW get() = linkedTo() ?: keys().identity
+
+    private fun linkedTo(): IdentityW? = vault.getString(LINKED)?.let { json.decodeFromString(IdentityW.serializer(), it) }
+
+    /** Shows the account of a phone from now on. */
+    fun link(account: IdentityW) {
+        check(!vault.contains(SIGN)) { "There is an account here already" }
+        vault.putString(LINKED, json.encodeToString(IdentityW.serializer(), account))
+        reload()
+    }
+
+    /** What the phone says our profile is. */
+    fun mirror(profile: ProfileW, status: String, banner: ByteArray?, motion: ByteArray?, password: String) {
+        check(linked) { "Not a linked account" }
+        saveProfile(StoredProfile(profile.name, profile.about, status, profile.look))
+        listOf(AVATAR to profile.avatar, BANNER to banner, MOTION to motion).forEach { (key, data) -> if (data != null) vault.put(key, data) else vault.remove(key) }
+        vault.putString(PASSWORD, password)
+        reload()
+    }
 
     fun create(displayName: String): LocalIdentity {
         require(displayName.isNotBlank()) { "Pick a name" }
@@ -83,6 +109,7 @@ class IdentityRepository @Inject constructor(private val vault: KeyVault) {
 
     fun keys(): LocalKeys {
         cachedKeys?.let { return it }
+        check(!linked) { "The keys of this account are on your phone" }
         val sign = vault.get(SIGN) ?: error("No identity")
         val dh = vault.get(DH) ?: error("No identity")
         val inbox = vault.get(INBOX) ?: error("No identity")
@@ -107,6 +134,12 @@ class IdentityRepository @Inject constructor(private val vault: KeyVault) {
         }
         reload()
     }
+
+    /** The data now here comes from a backup, so others have moved on since. */
+    fun markRestored() { vault.putString(RESTORED, "1"); vault.putString(RELINK, "1") }
+    /** Computers followed the phone this backup came from, or a later state of it. They have to be linked again. */
+    fun takeUnlinked(): Boolean = vault.contains(RELINK).also { if (it) vault.remove(RELINK) }
+    fun takeRestored(): Boolean = vault.contains(RESTORED).also { if (it) vault.remove(RESTORED) }
 
     fun setStatus(status: PresenceStatus) {
         saveProfile(readProfile().copy(status = status.name))
@@ -141,8 +174,8 @@ class IdentityRepository @Inject constructor(private val vault: KeyVault) {
     }
 
     private fun load(): LocalIdentity? {
-        if (!vault.contains(SIGN)) return null
-        val k = keys()
+        if (!hasIdentity) return null
+        val id = me
         val p = readProfile()
         val profile = Profile(
             displayName = p.name,
@@ -154,9 +187,9 @@ class IdentityRepository @Inject constructor(private val vault: KeyVault) {
             motion = vault.get(MOTION),
         )
         return LocalIdentity(
-            identity = PublicIdentity(k.identity.sign, k.identity.dh, k.identity.inbox),
+            identity = PublicIdentity(id.sign, id.dh, id.inbox),
             profile = profile,
-            contactCode = ContactCode.encode(k.identity),
+            contactCode = ContactCode.encode(id),
             contactPassword = vault.getString(PASSWORD).orEmpty(),
         )
     }
@@ -176,6 +209,9 @@ class IdentityRepository @Inject constructor(private val vault: KeyVault) {
         private const val BANNER = "banner"
         private const val MOTION = "motion"
         private const val PASSWORD = "contact_password"
+        private const val RESTORED = "restored"
+        private const val LINKED = "linked_to"
+        private const val RELINK = "relink"
 
         /** 4 groups of 4 from an unambiguous alphabet: easy to read aloud, ~80 bits. */
         fun generatePassword(): String {

@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
+import com.fetch.core.common.takePlaceOf
 import com.fetch.core.crypto.Rand
 import com.fetch.core.crypto.XChaCha20Poly1305
 import com.fetch.core.crypto.sha256
@@ -27,16 +28,16 @@ import com.fetch.core.protocol.Pieces
 import com.fetch.core.protocol.WireJson
 import com.fetch.core.protocol.wire
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Media: small blobs (voice notes) travel inline inside the encrypted message; larger ones
@@ -51,6 +52,7 @@ class MediaRepository @Inject constructor(
     private val conversations: ConversationDao,
     private val settings: SettingsStore,
     private val db: FetchDatabase,
+    private val line: PhoneLine,
 ) {
     private val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build()
     private val blossom = Blossom(http)
@@ -111,7 +113,7 @@ class MediaRepository @Inject constructor(
             } ?: throw FetchMediaException("Couldn't read that file")
             if (sum.size == 0L) throw FetchMediaException("That file is empty")
             val file = home(sum.root, name)
-            if (file.exists()) temp.delete() else { file.parentFile?.mkdirs(); if (!temp.renameTo(file)) throw FetchMediaException("Couldn't keep a copy of that file") }
+            if (file.exists()) temp.delete() else { file.parentFile?.mkdirs(); if (!temp.takePlaceOf(file)) throw FetchMediaException("Couldn't keep a copy of that file") }
             val look = look(file, mime)
             val row = FileEntity(sum.root, name, mime, sum.size, "READY", file.absolutePath, sum.size, "", conversationId, System.currentTimeMillis())
             db.files().upsert(row)
@@ -207,7 +209,7 @@ class MediaRepository @Inject constructor(
     suspend fun arrived(f: FileEntity) = withContext(Dispatchers.IO) {
         val file = home(f.hash, f.name)
         file.parentFile?.mkdirs()
-        if (!partOf(f.hash).renameTo(file)) throw IOException("Couldn't keep the file")
+        if (!partOf(f.hash).takePlaceOf(file)) throw IOException("Couldn't keep the file")
         db.files().upsert(f.copy(state = "READY", path = file.absolutePath, done = f.size, updatedAt = System.currentTimeMillis()))
         messages.withFile(f.hash).forEach { m ->
             AttachmentCodec.decode(m.attachmentJson)?.let { messages.setAttachment(m.id, it.copy(localPath = file.absolutePath).encode()) }
@@ -270,9 +272,10 @@ class MediaRepository @Inject constructor(
         val m = messages.get(messageId) ?: return@withContext null
         val a = AttachmentCodec.decode(m.attachmentJson) ?: return@withContext null
         a.localPath?.let { File(it) }?.takeIf { it.exists() }?.let { return@withContext it }
-        val url = a.remoteUrl ?: return@withContext null
-        val key = a.key?.unb64() ?: return@withContext null
-        val plain = download(url, key, a.sha256)
+        val url = a.remoteUrl
+        val key = a.key?.unb64()
+        if ((url == null || key == null) && line.phone == null) return@withContext null
+        val plain = (if (url != null && key != null) runCatching { download(url, key, a.sha256) }.getOrElse { if (line.phone == null) throw it else null } else null) ?: line.phone?.load(IN_MESSAGE, messageId)
         if (plain == null) {
             // The media server forgot it. Somebody in the chat may still have it.
             if (m.fxRef != null) runCatching { wantFile(messageId) }
@@ -283,6 +286,14 @@ class MediaRepository @Inject constructor(
         m.fxRef?.takeIf { it == Pieces.of(plain).root }?.let { db.files().upsert(FileEntity(it, file.name, a.mime, plain.size.toLong(), "READY", file.absolutePath, plain.size.toLong(), m.id, m.conversationId, System.currentTimeMillis())) }
         file
     }
+
+    // ───────────────────────── between a phone and a computer ─────────────────────────
+
+    /** Keeps a picture used as a background under a name made from what is in it, the same on both devices. */
+    fun keepBackground(path: String): Pair<String, ByteArray> = File(path.substringBefore('?')).readBytes().let { keepBackground(it) to it }
+    fun keepBackground(bytes: ByteArray): String = File(dir, "bg_${sha256(bytes).toHex().take(24)}.jpg").apply { if (!exists()) writeBytes(bytes) }.absolutePath
+    /** Where a file of the phone called [name] goes here. */
+    fun placeFor(name: String): File = File(dir, safeName(name))
 
     fun wipe() {
         dir.deleteRecursively()
@@ -341,6 +352,8 @@ class MediaRepository @Inject constructor(
         /** Base64 is applied three times on the way out; above this an event would pass the 64 KB many relays allow. */
         const val INLINE_LIMIT = 20 * 1024
         const val MAX_IMAGE = 1600
+        /** What a linked computer asks its phone for: the file of a message. */
+        const val IN_MESSAGE = "message"
         /** Bytes a file's little picture may take up in its message. */
         private const val PREVIEW = 7_000
         /** Free space left alone, so the phone doesn't choke. */

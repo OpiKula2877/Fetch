@@ -328,3 +328,42 @@ data class ScheduledEntity(
     val at: Long,
     val createdAt: Long,
 )
+
+// ───────────────────────── a phone and the computers linked to it ─────────────────────────
+
+/** On the phone: a computer that shows this account. Removed ones stay, so they can be told when they turn up again. */
+@Entity(tableName = "linked_computers")
+data class LinkedComputerEntity(
+    @PrimaryKey val id: String,
+    val dhKey: String,
+    val inboxKey: String,
+    val name: String,
+    val system: String,
+    val version: String = "",
+    val addedAt: Long,
+    val lastSeen: Long,
+    val removedAt: Long? = null,
+)
+
+/** On the phone: a row that changed since a computer was linked, written by triggers. See [LinkTables]. */
+@Entity(tableName = "link_changes", indices = [Index("part", "key", unique = true)])
+data class LinkChangeEntity(@PrimaryKey(autoGenerate = true) val seq: Long = 0, val part: String, val key: String)
+
+/** On the phone: something it did for a computer, so it isn't done a second time. */
+@Entity(tableName = "link_done", indices = [Index("at")])
+data class LinkDoneEntity(@PrimaryKey val id: String, val value: String, val error: String?, val at: Long)
+
+/** On a computer: something the phone still has to do. */
+@Entity(tableName = "link_waiting")
+data class LinkWaitingEntity(
+    @PrimaryKey(autoGenerate = true) val n: Long = 0,
+    val id: String,
+    val actJson: String,
+    /** The message it sends, if it sends one. */
+    val messageId: String? = null,
+    val createdAt: Long,
+)
+
+/** On a computer: how far its copy has got, and what else it knows of the phone. */
+@Entity(tableName = "link_state")
+data class LinkStateEntity(@PrimaryKey val name: String, val value: String)

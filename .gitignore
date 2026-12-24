@@ -14,3 +14,11 @@ captures/
 signing.properties
 *.jks
 *.keystore
+*.key
+
+# Finished installers
+/windows/dist/
+hs_err_pid*.log
+
+# Pictures to draw from, other people's work among them
+/svg/

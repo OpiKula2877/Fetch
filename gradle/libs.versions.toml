@@ -31,6 +31,16 @@ robolectric = "4.15.1"
 exifinterface = "1.4.1"
 camerax = "1.4.2"
 
+# Windows
+composeDesktop = "1.9.3"
+lifecycleDesktop = "2.9.6"
+navigationDesktop = "2.9.1"
+webrtcDesktop = "1.0.2"
+sqliteMc = "3.50.4.0"
+ffmpeg = "7.1.1-1.5.12"
+javacpp = "1.5.12"
+jna = "5.17.0"
+
 [libraries]
 stream-webrtc-android = { module = "io.getstream:stream-webrtc-android", version.ref = "webrtc" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -84,6 +94,20 @@ camerax-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", vers
 camerax-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
+# Windows
+lifecycle-desktop-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycleDesktop" }
+lifecycle-desktop-viewmodel = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycleDesktop" }
+navigation-desktop = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "navigationDesktop" }
+androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
+dagger = { module = "com.google.dagger:dagger", version.ref = "hilt" }
+dagger-compiler = { module = "com.google.dagger:dagger-compiler", version.ref = "hilt" }
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+sqlite-mc = { module = "io.github.willena:sqlite-jdbc", version.ref = "sqliteMc" }
+webrtc-desktop = { module = "dev.onvoid.webrtc:webrtc-java", version.ref = "webrtcDesktop" }
+ffmpeg = { module = "org.bytedeco:ffmpeg", version.ref = "ffmpeg" }
+javacpp = { module = "org.bytedeco:javacpp", version.ref = "javacpp" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+
 # build-logic
 android-gradle-plugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
 kotlin-gradle-plugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -97,6 +121,7 @@ kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+compose-desktop = { id = "org.jetbrains.compose", version.ref = "composeDesktop" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 room = { id = "androidx.room", version.ref = "room" }

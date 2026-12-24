@@ -58,6 +58,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import com.fetch.core.common.Markup
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.GeistMono
 import com.fetch.core.protocol.Fx
 import androidx.compose.ui.unit.dp
@@ -271,7 +272,7 @@ fun PinnedSheet(pinned: List<Message>, onJump: (Message) -> Unit, onDismiss: () 
     val c = Fetch.colors
     FetchSheet(onDismiss = onDismiss) {
         Text("Pinned messages", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        if (pinned.isEmpty()) Text("Nothing is pinned here. Hold a message to pin it.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(16.dp))
+        if (pinned.isEmpty()) Text("Nothing is pinned here. ${Device.HOLD} a message to pin it.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(16.dp))
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             pinned.forEach { m ->
                 Column(Modifier.fillMaxWidth().clickable { onJump(m) }.padding(horizontal = 16.dp, vertical = 9.dp)) {

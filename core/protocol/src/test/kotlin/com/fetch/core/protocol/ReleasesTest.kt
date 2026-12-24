@@ -34,6 +34,20 @@ class ReleasesTest {
         assertNull(Releases.newer(answer(digest = "sha256:short"), "1.1.0"))
     }
 
+    @Test fun `the installer for Windows needs its signature next to it`() {
+        val exe = "${Releases.HOME}v1.3.0/Fetch-1.3.0-setup.exe"
+        fun answer(vararg urls: String) = """{"tag_name":"v1.3.0","assets":[{"name":"Fetch.apk","size":10,"digest":"sha256:$sum","browser_download_url":"${Releases.HOME}v1.3.0/Fetch.apk"},""" +
+            urls.joinToString(",") { """{"name":"${it.substringAfterLast('/')}","size":20,"digest":"sha256:$sum","browser_download_url":"$it"}""" } + "]}"
+        val both = answer(exe, "$exe.sig")
+        val r = Releases.newerForWindows(both, "1.2.0")!!
+        assertEquals(exe, r.url); assertEquals("$exe.sig", r.proof); assertEquals(20, r.size)
+        assertNull(Releases.newerForWindows(answer(exe), "1.2.0"))
+        assertNull("a signature from somewhere else", Releases.newerForWindows(answer(exe, "https://example.com/Fetch-1.3.0-setup.exe.sig"), "1.2.0"))
+        assertNull(Releases.newerForWindows(both, "1.3.0"))
+        assertTrue("phones go on taking theirs", Releases.newer(both, "1.2.0")!!.url.endsWith("Fetch.apk"))
+        assertEquals("fetch-windows-v1|1.3.0|$sum", Releases.signed("1.3.0", sum).decodeToString())
+    }
+
     @Test fun `asks again only when the last answer is old`() {
         val now = 1_800_000_000_000
         assertTrue(Releases.due(0, now, Releases.IN_BACKGROUND))

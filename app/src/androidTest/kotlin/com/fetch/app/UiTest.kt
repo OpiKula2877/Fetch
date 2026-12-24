@@ -1,5 +1,22 @@
 package com.fetch.app
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.foundation.layout.Column
+import com.fetch.core.model.CallSide
+import com.fetch.core.model.Unfold
+import com.fetch.core.designsystem.FetchIcons
+import com.fetch.core.designsystem.MenuItem
+import com.fetch.core.designsystem.BurstMenu
+import com.fetch.core.designsystem.FetchTopBar
+import com.fetch.core.designsystem.spills
+import com.fetch.core.designsystem.SpillHost
+import com.fetch.core.designsystem.Pattern
+import com.fetch.core.designsystem.BannerScene
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.semantics.SemanticsProperties
 import com.fetch.core.designsystem.Preset
 import com.fetch.core.designsystem.ChatBackground
@@ -89,32 +106,40 @@ class UiTest {
         assertEquals("190", typed.toString())
     }
 
-    @Test fun ownColourIsMixedWithTheSliders() {
+    private fun hsv(v: Long) = FloatArray(3).also { android.graphics.Color.colorToHSV(v.toInt(), it) }
+
+    @Test fun anyColourIsOneTouchAway() {
         var color by mutableStateOf(0L)
-        rule.setContent { FetchTheme { ColourField(color, listOf(0xFFEDEDEDL), { color = it }, none = true) } }
-        rule.onNodeWithContentDescription("Colour 1").performClick()
-        assertEquals(0xFFEDEDEDL, color)
-        rule.onNodeWithContentDescription("Your own colour").performClick()
-        rule.onNodeWithContentDescription("Hue").performTouchInput { click(centerLeft) }
+        rule.setContent { FetchTheme { ColourField("Accent", color, { color = it }, none = true) } }
+        rule.onNodeWithContentDescription("Accent: hue").performTouchInput { click(topLeft) }
         rule.waitForIdle()
-        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color.toInt(), it) }
-        assertEquals("far left is red", 0f, hsv[0], 2f)
+        assertEquals("far left is red", 0f, hsv(color)[0], 2f)
+        assertEquals("the top is strongest", 1f, hsv(color)[1], 0.02f)
+        rule.onNodeWithContentDescription("Accent: hue").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(width / 4f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(0f, height / 4f)); up() }
+        rule.waitForIdle()
+        assertEquals("the knob follows the finger sideways", 270f, hsv(color)[0], 6f)
+        assertEquals("and down", 0.25f, hsv(color)[1], 0.08f)
         rule.onNodeWithContentDescription("No colour").performClick()
         assertEquals(0L, color)
     }
 
-    /** Settings save in the background, so the colour comes back a moment after the tap. */
-    @Test fun slidersStartOnTheColourTheyMix() {
+    /** A page that is scrolled by a finger on the field must not change the colour. */
+    @Test fun scrollingOverTheFieldLeavesTheColourAlone() {
+        var changes = 0
+        rule.setContent { FetchTheme { ColourField("Accent", 0xFF8AB4FFL, { changes++ }) } }
+        rule.onNodeWithContentDescription("Accent: hue").performTouchInput { swipe(center, bottomCenter, 60) }
+        rule.waitForIdle()
+        assertEquals(0, changes)
+    }
+
+    @Test fun aColourCanBeTyped() {
         var color by mutableStateOf(0xFFEDEDEDL)
-        var saved = color
-        rule.setContent { FetchTheme { ColourField(color, listOf(0xFFEDEDEDL), { saved = it }) } }
-        rule.onNodeWithContentDescription("Your own colour").performClick()
+        rule.setContent { FetchTheme { ColourField("Accent", color, { color = it }) } }
+        rule.onNodeWithContentDescription("Accent: code").performTextReplacement("#8cc8ff")
         rule.waitForIdle()
-        color = saved
-        rule.waitForIdle()
-        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(color.toInt(), it) }
-        val shown = rule.onNodeWithContentDescription("Hue").fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
-        assertEquals(hsv[0], shown * 360f, 2f)
+        assertEquals(0xFF8CC8FFL, color)
+        val shown = rule.onNodeWithContentDescription("Accent: hue").fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        assertEquals(hsv(color)[0], shown * 360f, 2f)
     }
 
     /** Every frame and effect draws, still and moving, with and without colours. */
@@ -124,6 +149,38 @@ class UiTest {
         rule.setContent { FetchTheme { ProfileHeader("ada", "Ada", null, look = look, about = "hello") } }
         PictureFrame.entries.forEach { f -> look = look.copy(frame = f, accent = 0xFF112233, accent2 = 0xFFFF0000); rule.mainClock.advanceTimeBy(600); rule.onNodeWithText("Ada").assertIsDisplayed() }
         ProfileEffect.entries.forEach { e -> look = look.copy(effect = e); rule.mainClock.advanceTimeBy(600); rule.onNodeWithText("hello").assertIsDisplayed() }
+    }
+
+    /** What reaches out of a banner covers neither the title nor the name, takes no taps, and a banner from the future is no trouble. */
+    @Test fun everyBannerDraws() {
+        var look by mutableStateOf(ProfileLook())
+        var back = 0; var photo = 0
+        rule.mainClock.autoAdvance = false
+        rule.setContent { FetchTheme { SpillHost { Column { FetchTopBar("Profile", onBack = { back++ }); Column(Modifier.spills()) { ProfileHeader("ada", "Ada", null, look = look, about = "hello", onPicture = { photo++ }) } } } } }
+        val all = BannerScene.entries.map { it.key } + Pattern.entries.map { it.key } + "something from 2030"
+        listOf(0L, 0xFF5CE1E6L).forEach { a -> all.forEach { b ->
+            look = ProfileLook(accent = a, banner = b); rule.mainClock.advanceTimeBy(400)
+            rule.onNodeWithText("Ada").assertIsDisplayed(); rule.onNodeWithText("Profile").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Back").performClick(); rule.onNode(SemanticsMatcher("picture") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Change the picture" }).performClick()
+        } }
+        assertEquals(all.size * 2, back); assertEquals(all.size * 2, photo)
+    }
+
+    /** On a phone the call shows one button first. Each way of unfolding ends with every control in reach. */
+    @Test fun theCallButtonUnfoldsInEveryWay() {
+        var style by mutableStateOf(Unfold.GLITCH); var side by mutableStateOf(CallSide.MIDDLE); var open by mutableStateOf(false)
+        val names = listOf("Mute", "Camera", "Share", "Speaker", "Sounds", "End"); val pressed = mutableListOf<String>()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { FetchTheme { BurstMenu(names.map { n -> MenuItem(FetchIcons.Mic, n, ends = n == "End") { pressed += n } }, open, { open = it }, side, style, muted = true) } }
+        Unfold.entries.forEach { u -> CallSide.entries.forEach { p ->
+            style = u; side = p; pressed.clear(); rule.mainClock.advanceTimeBy(200)
+            rule.onNodeWithContentDescription("End").assertDoesNotExist()
+            rule.onNodeWithContentDescription("Call controls").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Microphone off, Folded")).performClick()
+            rule.mainClock.advanceTimeBy(900)
+            names.forEach { rule.onNodeWithContentDescription(it).assertIsDisplayed().performClick(); rule.mainClock.advanceTimeBy(60) }
+            assertEquals("$u $p", names, pressed.toList())
+            rule.onNodeWithContentDescription("Call controls").performClick(); rule.mainClock.advanceTimeBy(700)
+        } }
     }
 
     @Test fun everyBackgroundDraws() {

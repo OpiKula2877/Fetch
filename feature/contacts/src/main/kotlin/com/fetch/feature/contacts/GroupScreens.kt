@@ -1,5 +1,6 @@
 package com.fetch.feature.contacts
 
+import com.fetch.core.designsystem.scenery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.EmptyState
@@ -66,7 +68,7 @@ fun PickContactsScreen(
         PickMode.GROUP -> "New group"
         PickMode.ADD_TO_GROUP -> "Add people"
     }
-    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar(title, subtitle = if (!mode.single) "${state.selected.size} selected" else null, onBack = onBack)
         if (mode == PickMode.GROUP) {
             FetchTextField(
@@ -142,7 +144,7 @@ fun GroupInfoScreen(
     LaunchedEffect(Unit) { vm.messages.collect(onShowMessage) }
     val d = detail ?: return
     val admin = d.myRole == GroupRole.OWNER || d.myRole == GroupRole.ADMIN
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true)) {
         FetchTopBar("Group info", onBack = onBack)
         LazyColumn(Modifier.weight(1f)) {
             item {
@@ -169,7 +171,7 @@ fun GroupInfoScreen(
                     GroupRole.MEMBER -> null
                 }
                 ListRow(
-                    title = if (m.id == vm.myId) "${m.displayName} (you)" else m.displayName,
+                    title = m.displayName,
                     subtitle = listOfNotNull(role, m.introducedBy?.let { "added by $it" }, if (m.verified) "verified" else null).joinToString(" · ").ifEmpty { null },
                     onClick = if (m.id == vm.myId) null else ({ if (admin) memberMenu = m.id else onOpenContact(m.id) }),
                 )
@@ -217,7 +219,7 @@ fun GroupInfoScreen(
     if (leaving) {
         ConfirmDialog(
             title = "Leave ${d.conversation.title}?",
-            text = "You'll stop receiving its messages. History stays on this phone.",
+            text = "You'll stop receiving its messages. History stays on this ${Device.NAME}.",
             confirm = "Leave",
             destructive = true,
             onConfirm = { vm.leave(); onLeft() },

@@ -1,5 +1,6 @@
 package com.fetch.feature.conversation
 
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.tintOrNull
 import com.fetch.core.designsystem.tint
 import com.fetch.core.designsystem.blend
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.soundLength
@@ -194,7 +196,7 @@ fun MessageItem(
             Bubble(m, pos, style, playing, progress, cb, Modifier.onGloballyPositioned { place = it.boundsInRoot() }.combinedClickable(
                 onClick = { if (m.state == DeliveryState.FAILED) cb.onRetry(m) },
                 onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); cb.onLongPress(m) },
-            ))
+            ).rightClick { cb.onLongPress(m) })
             // An event shows its answers itself.
             val loose = if (m.effect is Fx.Event) m.reactions.filter { it.emoji !in Rsvp.all } else m.reactions
             if (loose.isNotEmpty()) Reactions(m, loose, cb)
@@ -207,7 +209,7 @@ fun MessageItem(
                 )
             }
             if (m.state == DeliveryState.FAILED) {
-                Text("Not sent · tap to retry", style = Fetch.type.meta, color = c.danger, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
+                Text("Not sent · ${Device.TAP.lowercase()} to retry", style = Fetch.type.meta, color = c.danger, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
             }
         }
     }

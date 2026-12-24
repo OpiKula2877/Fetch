@@ -353,7 +353,7 @@ internal class ServerCore(
                     save(l) { copy(term = term + 1, hosting = true) }
                     beginServing(l)
                     val s = l.state
-                    if (s != null) notice(l, "${s.member(l.me)?.name ?: l.myName}'s phone is hosting now", "HOST")
+                    if (s != null) notice(l, "${s.member(l.me)?.name ?: l.myName}'s device is hosting now", "HOST")
                 }
                 // A sync nobody answered is asked for again as long as the host is around.
                 val lost = l.syncOpen && now - maxOf(l.lastSyncAsked, l.lastLogAt) >= timing.settle * 10 && now - l.row.lastBeat < timing.beat * 2
@@ -729,7 +729,7 @@ internal class ServerCore(
         }
         if (l.row.secretsJson == null) { l.secrets = null; if (l.row.hosting) { l.serving = false; save(l) { copy(hosting = false) } } }
         syncRooms(l, s)
-        if (s.backupInvited == l.me && old?.backupInvited != l.me) hooks.news(l.row, "${s.member(s.owner)?.name ?: "The owner"} asks your phone to be the backup host")
+        if (s.backupInvited == l.me && old?.backupInvited != l.me) hooks.news(l.row, "${s.member(s.owner)?.name ?: "The owner"} asks your device to be the backup host")
     }
 
     /** One conversation per room we can see. Rooms we lost disappear with their history. */
@@ -1203,7 +1203,13 @@ internal class ServerCore(
     suspend fun setNotify(serverId: String, level: String) = locked { save(server(serverId)) { copy(notify = level) } }
 
     /** Takes a server we're no longer on, or a request nobody answered, off this phone. */
-    suspend fun forget(serverId: String) { locked { load(); purge(serverId) }; updateSubscriptions() }
+    private suspend fun forget(serverId: String) { locked { load(); purge(serverId) }; updateSubscriptions() }
+
+    /** Takes any server but our own off the list. A host that is off hears that we left once it is back. */
+    suspend fun drop(serverId: String) {
+        val inside = mutex.withLock { live[serverId]?.let { it.state != null && it.row.status == ACTIVE } ?: false }
+        if (inside) admin(serverId, ServerOp.Leave) else forget(serverId)
+    }
 
     private suspend fun purge(id: String) {
         conversations.ofServer(id).forEach { messages.clear(it.id); conversations.delete(it.id) }
@@ -1513,7 +1519,7 @@ internal class ServerCore(
         var secrets = l.secrets ?: return
         var after = o.state
         if (after.backup != before.backup) {
-            val root = secrets.sign ?: throw Denied("Wait until the owner's phone hosts again")
+            val root = secrets.sign ?: throw Denied("Wait until the owner's device hosts again")
             if (before.backup != null) {
                 secrets = ServerCrypto.rotateInbox(secrets)
                 after = after.copy(identity = ServerCrypto.identityOf(l.id, secrets.current))

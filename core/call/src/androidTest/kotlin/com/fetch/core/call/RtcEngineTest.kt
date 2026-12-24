@@ -71,7 +71,7 @@ class RtcEngineTest {
         val ea = End(); val eb = End()
         val (la, lb) = connect(ea, eb)
         la.tell(MediaFlags(mic = false, screen = true))
-        until("flags") { eb.flags.lastOrNull() == MediaFlags(mic = false, screen = true) }
+        until("flags") { eb.flags.lastOrNull() == MediaFlags(mic = false, screen = true, sounds = true) }
         until("sound") { (b.measure()["a"]?.audioPackets ?: 0) > 20 }
         assertEquals(true, a.measure()["b"]!!.direct)
         // A new attempt over the same connection, as after a change of network.

@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
-enum class OnboardingStep { WELCOME, NAME, GENERATING, CARD, RESTORE }
+enum class OnboardingStep { WELCOME, NAME, GENERATING, CARD, RESTORE, LINK }
 
 data class OnboardingState(
     val step: OnboardingStep = OnboardingStep.WELCOME,

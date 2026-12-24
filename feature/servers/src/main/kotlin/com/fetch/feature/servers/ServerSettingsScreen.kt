@@ -1,5 +1,9 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.spills
+import com.fetch.core.designsystem.SpillHost
+import com.fetch.core.designsystem.ColourField
+import com.fetch.core.designsystem.scenery
 import androidx.compose.ui.graphics.Brush
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,6 +56,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.InviteItem
 import com.fetch.core.data.ServerView
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Fetch
@@ -106,7 +111,7 @@ private fun Settings(view: ServerView?, page: ServerPage, item: String?, onBack:
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val v = view
     val s = v?.state
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    Box(Modifier.fillMaxSize().scenery(quiet = true)) {
         if (v != null && s != null) when (page) {
             ServerPage.ROOT -> Page("Server settings", v.name, onBack) { Root(v, s, vm, onOpen, onGone) }
             ServerPage.OVERVIEW -> Overview(v, s, vm, onBack)
@@ -138,14 +143,14 @@ private fun Settings(view: ServerView?, page: ServerPage, item: String?, onBack:
 
 @Composable
 internal fun Page(title: String, subtitle: String, onBack: () -> Unit, action: (@Composable () -> Unit)? = null, bottom: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().imePadding()) {
+    SpillHost(Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize().imePadding()) {
         FetchTopBar(title, subtitle = subtitle, onBack = onBack, actions = { action?.invoke() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState())) {
             content()
             Spacer(Modifier.height(24.dp).then(if (bottom == null) Modifier.navigationBarsPadding() else Modifier))
         }
         if (bottom != null) Box(Modifier.padding(16.dp).navigationBarsPadding()) { bottom() }
-    }
+    } }
 }
 
 @Composable
@@ -181,7 +186,7 @@ private fun Root(v: ServerView, s: ServerStateW, vm: ServerViewModel, onOpen: (S
     ListRow("Members", icon = FetchIcons.Users, onClick = { onOpen(ServerPage.MEMBERS, null) }, trailing = { Chevron("${s.members.size}") })
     if (v.can(Perm.MANAGE_SERVER)) SwitchRow(
         "Only members", s.onlyMembers, { vm.run(ServerOp.OnlyMembers(it)) }, enabled = v.modern, icon = FetchIcons.Lock,
-        subtitle = if (v.modern) "Nobody can make invites, old codes stop working" else "The host's phone needs Fetch 1.1 for this",
+        subtitle = if (v.modern) "Nobody can make invites, old codes stop working" else "The host's device needs Fetch 1.1 for this",
     )
     ListRow("Levels", icon = FetchIcons.Crown, onClick = { onOpen(ServerPage.LEVELS, null) }, trailing = { Chevron(if (s.levels.off) "off" else v.level(v.me).takeIf { it > 0 }?.let { "you're $it" }) })
     if (v.can(Perm.MANAGE_ROLES)) ListRow("Badges", icon = FetchIcons.Star, onClick = { onOpen(ServerPage.BADGES, null) }, trailing = { Chevron("${s.badges.size}") })
@@ -189,15 +194,15 @@ private fun Root(v: ServerView, s: ServerStateW, vm: ServerViewModel, onOpen: (S
     ListRow("Emoji and stickers", icon = FetchIcons.Smile, onClick = { onOpen(ServerPage.EMOJI, null) }, trailing = { Chevron("${v.emoji.size + v.stickers.size}") })
     ListRow("Events", subtitle = "What is coming up", icon = FetchIcons.Calendar, onClick = { onOpen(ServerPage.EVENTS, null) }, trailing = { Chevron() })
     ListRow("Sounds", subtitle = "The board everybody shares", icon = FetchIcons.Volume, onClick = { onOpen(ServerPage.SOUNDS, null) }, trailing = { Chevron("${v.sounds.size}") })
-    if (v.isOwner) ListRow("Backup host", subtitle = "Keeps the server up while this phone is off", icon = FetchIcons.Storage, onClick = { onOpen(ServerPage.BACKUP, null) }, trailing = { Chevron(s.backup?.let { s.member(it)?.name }) })
+    if (v.isOwner) ListRow("Backup host", subtitle = "Keeps the server up while this ${Device.NAME} is off", icon = FetchIcons.Storage, onClick = { onOpen(ServerPage.BACKUP, null) }, trailing = { Chevron(s.backup?.let { s.member(it)?.name }) })
     if (v.can(Perm.BAN)) ListRow("Bans", icon = FetchIcons.Lock, onClick = { onOpen(ServerPage.BANS, null) }, trailing = { Chevron("${v.bans.size}") })
-    if (s.backup == v.me) ListRow("Stop being the backup host", icon = FetchIcons.Storage, onClick = { vm.run(ServerOp.AnswerBackup(false), "Your phone no longer backs up this server") })
+    if (s.backup == v.me) ListRow("Stop being the backup host", icon = FetchIcons.Storage, onClick = { vm.run(ServerOp.AnswerBackup(false), "Your ${Device.NAME} no longer backs up this server") })
     Spacer(Modifier.height(12.dp))
     Hairline()
     ListRow(if (v.isOwner) "Delete server" else "Leave server", icon = if (v.isOwner) FetchIcons.Trash else FetchIcons.Leave, destructive = true, onClick = { leaving = true })
     if (leaving) ConfirmDialog(
         title = if (v.isOwner) "Delete ${v.name}?" else "Leave ${v.name}?",
-        text = if (v.isOwner) "Every member loses access and the whole history is erased from this phone. This can't be undone." else "Its rooms and history go from this phone. To come back you need a new invite and approval.",
+        text = if (v.isOwner) "Every member loses access and the whole history is erased from this ${Device.NAME}. This can't be undone." else "Its rooms and history go from this ${Device.NAME}. To come back you need a new invite and approval.",
         confirm = if (v.isOwner) "Delete" else "Leave", destructive = true,
         onConfirm = { vm.leave(v.isOwner, onGone) }, onDismiss = { leaving = false },
     )
@@ -218,7 +223,7 @@ private fun Overview(v: ServerView, s: ServerStateW, vm: ServerViewModel, onBack
             Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable(onClickLabel = "Change the picture") { icon.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                 Avatar(name.ifBlank { "?" }, v.icon, size = 84.dp, square = true)
             }
-            Text("tap to change", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 8.dp))
+            Text("${Device.TAP.lowercase()} to change", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 8.dp))
         }
         Column(Modifier.padding(16.dp)) {
             FetchTextField(name, { name = it.take(48) }, label = "Name")
@@ -324,7 +329,7 @@ private fun RoomEditor(v: ServerView, s: ServerStateW, item: String?, vm: Server
             Spacer(Modifier.height(8.dp))
         }
     }
-    if (deleting) ConfirmDialog("Delete ${room.name}?", "The room and its messages disappear from every phone.", "Delete", { vm.run(ServerOp.DeleteRoom(room.id)); onBack() }, { deleting = false }, destructive = true)
+    if (deleting) ConfirmDialog("Delete ${room.name}?", "The room and its messages disappear from every device.", "Delete", { vm.run(ServerOp.DeleteRoom(room.id)); onBack() }, { deleting = false }, destructive = true)
 }
 
 private fun swap(vm: ServerViewModel, a: RoomW, b: RoomW) {
@@ -383,14 +388,10 @@ private fun RoleEditor(v: ServerView, s: ServerStateW, item: String?, vm: Server
         if (!everyone) Column(Modifier.padding(16.dp)) {
             FetchTextField(role.name, { role = role.copy(name = it.take(48)) }, label = "Name", placeholder = "Greeter")
             Spacer(Modifier.height(14.dp))
-            Text("Colour", style = Fetch.type.label, color = c.textSecondary)
-            Spacer(Modifier.height(8.dp))
-            ColourPicker(role.color) { role = role.copy(color = it, color2 = if (it == 0L) 0 else role.color2) }
+            ColourField("Colour", role.color, { role = role.copy(color = it, color2 = if (it == 0L) 0 else role.color2) }, none = true)
             if (role.color != 0L) {
                 Spacer(Modifier.height(14.dp))
-                Text("Fades into", style = Fetch.type.label, color = c.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                ColourPicker(role.color2) { role = role.copy(color2 = it) }
+                ColourField("Fades into", role.color2, { role = role.copy(color2 = it) }, none = true)
                 Spacer(Modifier.height(20.dp))
                 NameText(s.member(v.me)?.name.orEmpty(), Fetch.type.title, first = role.color.toAccent(c.text), second = role.color2.tintOrNull())
             }
@@ -591,8 +592,8 @@ internal fun Picture(bytes: ByteArray, name: String, modifier: Modifier) {
 private fun Backup(v: ServerView, s: ServerStateW, vm: ServerViewModel) {
     val c = Fetch.colors
     var asking by remember { mutableStateOf<MemberW?>(null) }
-    Note("Their phone needs Fetch 1.1 or newer. An older one would forget rights set for one person, and Only members, the moment it takes over.")
-    Note("A second phone that keeps a full copy. After 6 minutes without yours it starts hosting, and hands everything back once you return.")
+    Note("Their device needs Fetch 1.1 or newer. An older one would forget rights set for one person, and Only members, the moment it takes over.")
+    Note("A second device that keeps a full copy. After 6 minutes without yours it starts hosting, and hands everything back once you return.")
     val backup = s.backup?.let(s::member)
     val invited = s.backupInvited?.let(s::member)
     if (backup != null || invited != null) {
@@ -615,7 +616,7 @@ private fun Backup(v: ServerView, s: ServerStateW, vm: ServerViewModel) {
     asking?.let { m ->
         ConfirmDialog(
             "Make ${m.name} the backup host?",
-            "Their phone will hold everything on this server, private rooms included, and can approve or remove people while yours is offline. They have to accept first.",
+            "Their device will hold everything on this server, private rooms included, and can approve or remove people while yours is offline. They have to accept first.",
             "Ask them", { vm.run(ServerOp.SetBackup(m.id), "${m.name} was asked") }, { asking = null },
         )
     }

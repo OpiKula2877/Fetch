@@ -1,5 +1,9 @@
 package com.fetch.feature.calls
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.fetch.core.model.AppSettings
+import com.fetch.core.datastore.SettingsStore
+import com.fetch.core.designsystem.Device
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -53,7 +57,13 @@ fun Context.may(permission: String) = ContextCompat.checkSelfPermission(this, pe
 /** The call on the screen, and every button on it. */
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
-class CallViewModel @Inject constructor(val calls: CallManager, identity: IdentityRepository, private val library: LibraryRepository, servers: ServerRepository) : ViewModel() {
+class CallViewModel @Inject constructor(val calls: CallManager, identity: IdentityRepository, private val library: LibraryRepository, servers: ServerRepository, settings: SettingsStore) : ViewModel() {
+    val look: StateFlow<AppSettings?> = settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val wanted = MutableStateFlow<Boolean?>(null)
+    /** Whether the controls are unfolded. A new call starts the way the settings say. */
+    val open: StateFlow<Boolean> = combine(wanted, look) { w, s -> w ?: s?.callOpen ?: Device.PC }.stateIn(viewModelScope, SharingStarted.Eagerly, Device.PC)
+    fun setOpen(on: Boolean) { wanted.value = on }
+
     val clips: StateFlow<List<ClipEntity>> = library.clips.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** Name and sounds of the server whose voice room we are in. */
     val serverSounds: StateFlow<Pair<String, Map<String, ByteArray>>?> = calls.state.map { it?.takeIf { s -> s.kind == CallKind.ROOM }?.conversationId }.distinctUntilChanged()
@@ -116,7 +126,7 @@ fun rememberCaller(onStarted: () -> Unit, onProblem: (String) -> Unit): (convers
     var waiting by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.replies.collect(onProblem) }
     fun go(conversation: String, video: Boolean) {
-        if (!context.may(Manifest.permission.RECORD_AUDIO)) return onProblem("Fetch needs the microphone for calls. You can allow it in Android's settings.")
+        if (!context.may(Manifest.permission.RECORD_AUDIO)) return onProblem("Fetch needs the microphone for calls. You can allow it in ${Device.SYSTEM}'s settings.")
         vm.start(conversation, video && context.may(Manifest.permission.CAMERA), onStarted)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {

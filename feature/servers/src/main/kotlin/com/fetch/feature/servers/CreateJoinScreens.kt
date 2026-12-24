@@ -1,5 +1,6 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.scenery
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.ServerStatus
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ColourField
 import com.fetch.core.designsystem.Fetch
@@ -57,9 +59,6 @@ import com.fetch.core.designsystem.Pill
 import com.fetch.core.designsystem.tint
 import com.fetch.core.qr.QrScanner
 
-/** Muted tones that hold their own on black. 0 means "none". */
-internal val ACCENTS = listOf(0L, 0xFF8FA3BF, 0xFF9DB59A, 0xFFC9A87C, 0xFFC08A8A, 0xFFA893C4, 0xFF7FB3B0, 0xFFD6D0C4)
-
 internal fun Long.toAccent(fallback: Color): Color = tint(fallback)
 
 @Composable
@@ -68,7 +67,7 @@ fun CreateServerScreen(onBack: () -> Unit, onCreated: (String) -> Unit, vm: Crea
     val c = Fetch.colors
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(vm::setIcon) }
     LaunchedEffect(s.created) { s.created?.let(onCreated) }
-    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("Create a server", onBack = onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(28.dp))
@@ -85,24 +84,19 @@ fun CreateServerScreen(onBack: () -> Unit, onCreated: (String) -> Unit, vm: Crea
             FetchTextField(s.name, vm::setName, Modifier.fillMaxWidth(), label = "Server name", placeholder = "The Den", onDone = vm::create, error = s.error)
             Spacer(Modifier.height(18.dp))
             Column(Modifier.fillMaxWidth()) {
-                Text("Colour", style = Fetch.type.label, color = c.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                ColourPicker(s.accent, vm::setAccent)
+                ColourField("Colour", s.accent, vm::setAccent, none = true)
             }
             Spacer(Modifier.height(18.dp))
             MaskChoice(s.mask, vm::setMask, Modifier.fillMaxWidth())
             Spacer(Modifier.height(18.dp))
-            Fact(FetchIcons.Storage, "Runs on this phone", "Everything is stored here and stays encrypted on the way to members. While your phone is off, messages wait for it.")
+            Fact(FetchIcons.Storage, "Runs on this ${Device.NAME}", "Everything is stored here and stays encrypted on the way to members. While your ${Device.NAME} is off, messages wait for it.")
             Fact(FetchIcons.Shield, "You approve every guest", "An invite code only lets someone knock. You can take access back at any time.")
-            Fact(FetchIcons.Eye, "The host can read it all", "Like any server, the phone that runs this one sees every room on it.")
+            Fact(FetchIcons.Eye, "The host can read it all", "Like any server, the device that runs this one sees every room on it.")
             Spacer(Modifier.height(16.dp))
         }
         FetchButton("Create server", vm::create, Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), enabled = s.name.isNotBlank() && s.mask?.name?.isBlank() != true && !s.busy, loading = s.busy)
     }
 }
-
-@Composable
-internal fun ColourPicker(selected: Long, onPick: (Long) -> Unit) = ColourField(selected, ACCENTS, onPick, none = true)
 
 @Composable
 private fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String) {
@@ -131,7 +125,7 @@ fun JoinServerScreen(onBack: () -> Unit, onDone: () -> Unit, onOpen: (serverId: 
             ServerStatus.DENIED, ServerStatus.REMOVED -> Triple("not this time", "You weren't let in", answer?.note?.ifBlank { null } ?: "They turned your request down.")
             else -> Triple("you knocked", "Waiting to be let in", "The host sees your name and decides. You'll get a notification, even if you close Fetch.")
         }
-        Column(Modifier.fillMaxSize().background(c.bg).padding(24.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(Modifier.fillMaxSize().scenery(quiet = true).padding(24.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text("// $tag", style = Fetch.type.meta, color = c.textMuted)
             Spacer(Modifier.height(10.dp))
             Text(title, style = Fetch.type.display, color = c.text, textAlign = TextAlign.Center)
@@ -152,13 +146,13 @@ fun JoinServerScreen(onBack: () -> Unit, onDone: () -> Unit, onOpen: (serverId: 
         }
         return
     }
-    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).imePadding()) {
         FetchTopBar("Join a server", onBack = onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Enter code", !scanning, { scanning = false })
-                Pill("Scan QR", scanning, { scanning = true })
+                Pill(if (Device.PC) "QR picture" else "Scan QR", scanning, { scanning = true })
             }
             Spacer(Modifier.height(20.dp))
             if (scanning) {

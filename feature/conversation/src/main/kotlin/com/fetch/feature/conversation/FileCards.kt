@@ -1,17 +1,8 @@
 package com.fetch.feature.conversation
 
-import android.content.Context
-import android.content.Intent
-import android.graphics.SurfaceTexture
-import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
-import android.view.Surface
-import android.view.TextureView
-import android.webkit.MimeTypeMap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -35,13 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,13 +50,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.call.FileState
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.model.Message
@@ -125,7 +112,7 @@ internal fun FileBody(m: Message, fx: Fx.File, fg: Color, sub: Color, cb: Bubble
     if (picture != null) {
         val ratio = ((a.width ?: picture.width).toFloat() / (a.height ?: picture.height)).coerceIn(0.6f, 1.9f)
         Column(Modifier.padding(3.dp).width(240.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(15.dp)).combinedClickable(onClickLabel = label, onLongClick = { cb.onLongPress(m) }, onClick = press), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(15.dp)).combinedClickable(onClickLabel = label, onLongClick = { cb.onLongPress(m) }, onClick = press).rightClick { cb.onLongPress(m) }, contentAlignment = Alignment.Center) {
                 Image(picture, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (ready) 0.08f else 0.32f)))
                 if (!ready || video) FileKnob(action, label, if (busy) part else null, Color.White, Color.Black.copy(alpha = 0.55f), press, 46.dp)
@@ -166,76 +153,17 @@ private fun kindIcon(mime: String): ImageVector = when {
     else -> FetchIcons.File
 }
 
-/** Hands a file to another app, for reading only. False when no app can open it. */
-fun openElsewhere(context: Context, file: File, mime: String): Boolean = runCatching {
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-    val known = mime.takeIf { it != "application/octet-stream" } ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
-    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, known).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-}.isSuccess
-
 // ───────────────────────── playing videos ─────────────────────────
-
-/** What a [Film] is doing, and how to tell it to do something else. */
-class FilmState {
-    var playing by mutableStateOf(false)
-    /** From 0 to 1. */
-    var at by mutableFloatStateOf(0f)
-    var duration by mutableStateOf(0L)
-    var ratio by mutableFloatStateOf(0f)
-    var failed by mutableStateOf(false)
-    internal var player: MediaPlayer? = null
-
-    fun toggle() { val p = player ?: return; runCatching { if (p.isPlaying) p.pause() else p.start(); playing = p.isPlaying } }
-    fun seek(to: Float) { val p = player ?: return; runCatching { p.seekTo((to * p.duration).toLong(), MediaPlayer.SEEK_CLOSEST); at = to } }
-}
-
-@Composable
-fun Film(file: File, state: FilmState, modifier: Modifier = Modifier, loop: Boolean = false, onEnd: () -> Unit = {}) {
-    val end by rememberUpdatedState(onEnd)
-    LaunchedEffect(file) {
-        while (true) {
-            state.player?.let { p -> runCatching { if (p.isPlaying) state.at = p.currentPosition.toFloat() / p.duration.coerceAtLeast(1) } }
-            delay(40)
-        }
-    }
-    DisposableEffect(file) { onDispose { state.player?.release(); state.player = null; state.playing = false } }
-    AndroidView(
-        factory = { context ->
-            TextureView(context).apply {
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
-                        val p = MediaPlayer()
-                        state.player = p
-                        runCatching {
-                            p.setDataSource(file.absolutePath)
-                            p.setSurface(Surface(t))
-                            p.isLooping = loop
-                            p.setOnVideoSizeChangedListener { _, vw, vh -> if (vh > 0) state.ratio = vw.toFloat() / vh }
-                            p.setOnPreparedListener { state.duration = it.duration.toLong(); it.start(); state.playing = true }
-                            p.setOnCompletionListener { if (!loop) { state.playing = false; state.at = 1f; end() } }
-                            p.setOnErrorListener { _, _, _ -> state.failed = true; true }
-                            p.prepareAsync()
-                        }.onFailure { state.failed = true }
-                    }
-                    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = Unit
-                    override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { state.player?.release(); state.player = null; state.playing = false; return true }
-                    override fun onSurfaceTextureUpdated(t: SurfaceTexture) = Unit
-                }
-            }
-        },
-        modifier = modifier,
-    )
-}
 
 @Composable
 fun FilmViewer(file: File, name: String, onDismiss: () -> Unit) {
     val state = remember(file) { FilmState() }
     var controls by remember { mutableStateOf(true) }
     LaunchedEffect(controls, state.playing) { if (controls && state.playing) { delay(2_800); controls = false } }
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, Device.wholeScreen) {
         Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { controls = !controls } }, contentAlignment = Alignment.Center) {
             Film(file, state, if (state.ratio > 0) Modifier.aspectRatio(state.ratio) else Modifier.fillMaxWidth().aspectRatio(16 / 9f))
-            if (state.failed) Text("This phone can't play that video. Save a copy and try another app.", style = Fetch.type.small, color = Color.White, modifier = Modifier.padding(40.dp))
+            if (state.failed) Text("This ${Device.NAME} can't play that video. Save a copy and try another app.", style = Fetch.type.small, color = Color.White, modifier = Modifier.padding(40.dp))
             if (controls || !state.playing) {
                 Row(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.4f)).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White)
@@ -286,7 +214,7 @@ internal fun RoundBody(m: Message, cb: BubbleCallbacks) {
     Box(Modifier.padding(4.dp).size(side + 8.dp), contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(side).clip(CircleShape).background(c.surfaceHigh)
-                .combinedClickable(onClickLabel = "Play video message", onLongClick = { cb.onLongPress(m) }) { if (!on) on = file != null else film.toggle() },
+                .combinedClickable(onClickLabel = "Play video message", onLongClick = { cb.onLongPress(m) }) { if (!on) on = file != null else film.toggle() }.rightClick { cb.onLongPress(m) },
             contentAlignment = Alignment.Center,
         ) {
             still?.let { Image(it, "Video message", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
@@ -306,8 +234,3 @@ internal fun RoundBody(m: Message, cb: BubbleCallbacks) {
         )
     }
 }
-
-internal fun firstFrame(f: File): ImageBitmap? = runCatching {
-    val r = MediaMetadataRetriever()
-    try { r.setDataSource(f.absolutePath); r.getFrameAtTime(0)?.asImageBitmap() } finally { r.release() }
-}.getOrNull()

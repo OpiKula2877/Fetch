@@ -48,6 +48,7 @@ data class ProfileLookW(
     @SerialName("c2") val accent2: Long = 0,
     @SerialName("f") val frame: String = "",
     @SerialName("x") val effect: String = "",
+    @SerialName("b") val banner: String = "",
 )
 
 /**
@@ -72,6 +73,22 @@ sealed class Frame {
         val profile: ProfileW,
         @SerialName("ek") val ephemeral: String,
         @SerialName("rek") val requestEphemeral: String,
+        /** See [Renew.seen]. Only in answers to a [Renew]. */
+        @SerialName("sn") val seen: Map<String, Long> = emptyMap(),
+    ) : Frame()
+
+    /**
+     * Contacts whose session no longer opens each other's messages, for instance because one of them went back to
+     * a backup, agree on a new one. The envelope proves who asks, and only an accepted contact may; the answer is a
+     * [ContactAccept]. Since 1.2; older versions ignore it.
+     */
+    @Serializable
+    @SerialName("rnw")
+    data class Renew(
+        @SerialName("ek") val ephemeral: String,
+        @SerialName("ts") val timestamp: Long,
+        /** The highest number that arrived from the other side: by group, and under "" for the two of us. */
+        @SerialName("sn") val seen: Map<String, Long> = emptyMap(),
     ) : Frame()
 
     /** Session request that is authorized by a group admin's signed introduction instead of a password. */
@@ -92,6 +109,11 @@ sealed class Frame {
     @Serializable
     @SerialName("glv")
     data class GroupLeave(@SerialName("g") val groupId: String) : Frame()
+
+    /** Between a phone and a computer linked to it: a piece of a [LinkMsg]. Since 1.2; nobody else ever gets one. */
+    @Serializable
+    @SerialName("lnk")
+    data class Link(@SerialName("d") val data: Bytes) : Frame()
 
     /** Call signalling. Mostly sent as events that relays don't keep. */
     @Serializable

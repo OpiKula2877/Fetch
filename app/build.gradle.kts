@@ -17,8 +17,8 @@ android {
 
     defaultConfig {
         applicationId = "com.fetch.messenger"
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = providers.gradleProperty("fetch.versionCode").get().toInt()
+        versionName = providers.gradleProperty("fetch.version").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

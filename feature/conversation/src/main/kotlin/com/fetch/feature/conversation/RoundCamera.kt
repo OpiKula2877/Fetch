@@ -58,8 +58,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -216,7 +216,7 @@ fun RoundCameraScreen(newFile: () -> File, onSend: (File, Long) -> Unit, onProbl
         elapsed = 0
     }
     fun leave() { take?.first?.delete(); onDismiss() }
-    Dialog(::leave, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(::leave, Device.wholeScreen) {
         Column(Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.96f)).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(8.dp)) { IconBtn(FetchIcons.Close, "Close", ::leave, tint = c.text) }
             Spacer(Modifier.weight(1f))

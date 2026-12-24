@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.call.CallState
 import com.fetch.core.call.LinkState
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
@@ -44,7 +45,7 @@ internal fun BoardSheet(s: CallState, vm: CallViewModel, onDismiss: () -> Unit) 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Soundboard", style = Fetch.type.title, color = c.text, modifier = Modifier.weight(1f))
-                IconBtn(FetchIcons.Plus, "Add a sound from the phone", import, tint = c.text)
+                IconBtn(FetchIcons.Plus, "Add a sound from the ${Device.NAME}", import, tint = c.text)
             }
             val deaf = s.people.filter { it.link == LinkState.CONNECTED && !it.media.sounds }
             Text(

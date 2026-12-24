@@ -123,6 +123,77 @@ Problems this testing found, now fixed: a message sent later could be lost, beca
 
 Not tried: the check from economy mode, and the six-hour gap on a phone that really sleeps.
 
+## Version 1.2.0, Fetch for Windows (2026-12-23)
+
+The Windows program compiles the phone's own source files a second time and adds counterparts for the parts that belong to Android. So the tests below check the same engine on another system, not a copy of it.
+
+| Suite | Where | Count |
+|---|---|---|
+| Unit tests, as above, with the messages between a phone and its computer | `./gradlew testDebugUnitTest :core:protocol:test :core:nostr:test :core:crypto:test :core:model:test :core:common:test` | 193 |
+| Windows: accounts, chats, servers, calls, pages, linking with a phone, updates, files that another program is reading, and a window that breaks. Whole accounts talk over a relay that runs inside the test | `windows/src/test` | 44 |
+| Emulator: the interface, every banner and every way the call button unfolds (`UiTest`, `MotionTest`) | `app/src/androidTest` | 14 |
+| Emulator: `ServerCoreTest`, `TakePlaceTest` | `core/data/src/androidTest` | 17 |
+| Emulator: `RtcEngineTest`, `RtcPipesTest` | `core/call/src/androidTest` | 4 |
+
+The Windows tests use made-up sound and picture (`-Dfetch.fakeMedia=true`), never the computer's microphone or camera.
+
+Seen working between the Windows program and an emulator, over the real relays:
+
+- **Old and new together**: an account on the computer added a phone that still had 1.1.2, and they wrote to each other. Then the phone went from 1.1.2 to the release build of 1.2.0 and kept its account and chats (database 5 to 6).
+- **Video call** from the computer to the phone, with a picture both ways.
+- **Linking**: the phone found the computer 3 s after the code was typed in and copied its history over. A message written on the computer went out through the phone. With the phone stopped, a message waits with a clock and a line says that the phone is offline; it was delivered within 12 s after the phone came back. Removing the computer on the phone deletes the copy on the computer at once, and the computer says so.
+- **Backup** made on the phone, opened on the computer. A wrong password is refused.
+- **A server hosted on the computer**: invite, a phone asks to join, approval, messages both ways.
+- **Several accounts** in one window, with notifications that name the account.
+- **Window**: 100, 150 and 200 %, and narrow, where the columns hide by themselves.
+- **Around the window**: Start with Windows writes and removes its entry, closing leaves Fetch next to the clock, starting it again brings the window back to the front, and while something burns the window is marked to stay out of screenshots.
+- **Installer**: install, start, update from 1.2.0 to a trial 1.2.1 through a stand-in for GitHub with a signed installer, uninstall. The accounts stay after an uninstall.
+
+Problems this testing found, now fixed:
+
+- Somebody who accepted a request was seen offline for up to 4 minutes. The phone had this too.
+- An upright video was cropped to a strip in a wide window.
+- Somebody who left a voice room right after joining could stay in it for the others for about half a minute, because the goodbye overtook the greeting. The phone had this too. The voice room test failed 3 times out of 5 before and passed 18 times out of 18 since.
+- Linking could stay on "Getting your chats" for good: Windows doesn't let a file be replaced while an antivirus reads it, and saving the settings failed for that moment (3 of 60 tries). Settings, keys and received files now try again, and linking goes on without waiting for them. Deleting a removed account tries again as well.
+- Once the window stopped drawing while the rest of Fetch went on. **The cause wasn't found** and it couldn't be repeated, not even with Fetch on one slow processor. Fetch now notices a window that stopped drawing or broke, builds it again within about 30 s and notes the place in `errors.txt` in its data folder, without any text of messages. A stop made on purpose is repaired this way.
+
+The first start after an installation took 14 s on an idle computer and 17 to 49 s on a busy one, because the antivirus reads every library once. Later starts took 2 s, and up to 16 s on a busy computer. A small bubble with moving dots shows that Fetch is coming, but in the first start only shortly before the window.
+
+On a computer that is busy with something else, give the Windows tests more time with `-Dfetch.patience=4`.
+
+Not verified: a real microphone, camera and speakers, sharing a real screen, another computer, Windows 10, a real phone, calls over mobile networks, and what a call sounds like. The computer's own sound isn't sent with a shared screen.
+
+## Version 1.2.0, calls in one button, moving backdrops and banners (2026-12-24)
+
+The counts above include this part. Looked at on an emulator and on Windows: the six backdrops, the ten banners that reach out of their frame, nine patterns, five effects, the five ways the call button unfolds, the new Appearance page, a narrow window, text at 130 %, and a call with a made-up picture and a shared screen. The Moiré backdrop was only looked at on Windows; on the phone it is covered by the tests.
+
+**Update from 1.1.2**: the released 1.1.2 with an identity, a server and a message, then the release build of 1.2.0 over it. All three stayed and nothing crashed.
+
+**Smoothness**, on an emulator that draws with a real graphics card (`-gpu host`), release build:
+
+| What | Pictures a second | Half of them took at most | 95 % took at most |
+|---|---|---|---|
+| Home with Space | 31 (the limit is 30) | 17 ms | 18 ms |
+| Profile with the Devil banner | 62 | 24 ms | 27 ms |
+
+**Processor**, as a share of one core:
+
+| | Space | None |
+|---|---|---|
+| Emulator, release build | 9 % | under 1 % |
+| Windows, packaged program | 12 % | 2 % |
+
+These are short samples of 8 to 15 s and vary by a few percent. The scene stands still in battery saver and when nobody can see it: 4 pictures in 8 s and 0 in the background. An emulator without `-gpu host` draws on the processor and shows 12 to 25 pictures a second, which says nothing about a phone.
+
+Problems the measuring found, now fixed:
+
+- The leaves were worked out anew for each picture, which took 150 ms on the slow emulator. They are now drawn once and reused.
+- The samples in the banner gallery moved while they were out of sight.
+- The backdrop's clock went on with the plain background, 11 % of a core on Windows for nothing.
+- A backdrop and a banner asked for a picture each. They now share one.
+
+Not verified: a real phone and its battery, a slow phone, and a real camera and microphone.
+
 ## Screenshots for the README
 
 `DemoData.kt` in `app/src/androidTest` fills an **empty, throwaway** phone with a made-up server, chats and calls. Normal test runs skip it. It replaces the app's identity, so never run it on a phone that is in use.

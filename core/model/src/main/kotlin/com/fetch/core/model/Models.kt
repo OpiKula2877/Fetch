@@ -40,6 +40,8 @@ data class ProfileLook(
     val accent2: Long = 0,
     val frame: PictureFrame = PictureFrame.NONE,
     val effect: ProfileEffect = ProfileEffect.NONE,
+    /** Key of the pattern or creature in the banner. Empty is the pattern everybody starts with. */
+    val banner: String = "",
 ) {
     val plain: Boolean get() = this == ProfileLook()
 }

@@ -84,7 +84,7 @@ internal class IntroRenderer(typeface: Typeface, private val density: Float) {
             text.textSize = 10f * density
             text.letterSpacing = 0.14f
             text.color = 0x5CA1A1A1
-            val label = "tap to skip"
+            val label = "${com.fetch.core.designsystem.Device.TAP.lowercase()} to skip"
             c.drawText(label, (w - text.measureText(label)) / 2, h - 36f * density, text)
             text.letterSpacing = 0f
         }

@@ -1,5 +1,11 @@
 package com.fetch.feature.calls
 
+import androidx.compose.animation.core.animateDpAsState
+import com.fetch.core.model.Unfold
+import com.fetch.core.model.CallSide
+import com.fetch.core.designsystem.MenuItem
+import com.fetch.core.designsystem.BurstHeight
+import com.fetch.core.designsystem.BurstMenu
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +39,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +62,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -62,6 +71,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,6 +84,7 @@ import com.fetch.core.call.CallState
 import com.fetch.core.call.EndReason
 import com.fetch.core.call.LinkState
 import com.fetch.core.call.PeerVideo
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
@@ -115,7 +126,7 @@ private fun Incoming(s: CallState, vm: CallViewModel) {
     var camera by remember { mutableStateOf(true) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (context.may(Manifest.permission.RECORD_AUDIO)) vm.accept(camera && context.may(Manifest.permission.CAMERA))
-        else vm.say("Fetch needs the microphone for calls. You can allow it in Android's settings.")
+        else vm.say("Fetch needs the microphone for calls. You can allow it in ${Device.SYSTEM}'s settings.")
     }
     fun answer(withCamera: Boolean) {
         camera = withCamera
@@ -146,7 +157,7 @@ private fun Incoming(s: CallState, vm: CallViewModel) {
             )
             Spacer(Modifier.height(18.dp))
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 44.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 44.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             RoundButton(FetchIcons.HangUp, "Decline", { vm.decline() }, size = 68.dp, background = c.danger, tint = Color.White)
             RoundButton(if (s.video) FetchIcons.Video else FetchIcons.Phone, "Answer", { answer(true) }, size = 68.dp, background = c.accent, tint = c.onAccent)
         }
@@ -176,18 +187,37 @@ private fun InCall(s: CallState, vm: CallViewModel, small: Boolean, onMinimize: 
     val covered = shared != null || (single && picture)
     var chrome by remember { mutableStateOf(true) }
     var touched by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(covered, touched, chrome) {
-        if (!covered) chrome = true else if (chrome) { delay(5_000); chrome = false }
+    LaunchedEffect(picture, touched, chrome) {
+        if (!picture) chrome = true else if (chrome) { delay(5_000); chrome = false }
     }
-    val showChrome = !small && (chrome || s.phase != CallPhase.ACTIVE)
+    val showChrome = !small && (chrome || !covered || s.phase != CallPhase.ACTIVE)
+    val look by vm.look.collectAsStateWithLifecycle()
+    val open by vm.open.collectAsStateWithLifecycle()
+    val side = look?.callSide ?: CallSide.MIDDLE
+    // Unfolded controls get a strip of their own. Folded, all of it belongs to the picture.
+    val strip by animateDpAsState(if (open) BurstHeight + 24.dp else 12.dp, tween(320), label = "strip")
 
-    Box(Modifier.fillMaxSize().clickableNoRipple { if (covered) { chrome = !chrome; touched++ } }) {
+    // A mouse brings them back just by moving.
+    val awake = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); if (e.type == PointerEventType.Move && e.changes.none { it.pressed }) { chrome = true; touched = e.changes.first().uptimeMillis / 500 } }
+        }
+    }
+    Box(Modifier.fillMaxSize().then(awake).clickableNoRipple { if (picture) { chrome = !chrome; touched++ } }) {
         when {
             small -> Small(s, shared ?: others.firstOrNull { it.track != null } ?: others.maxByOrNull { it.speaking } ?: me, egl)
             shared != null -> Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp).navigationBarsPadding()) {
                 Video(shared.track, egl, Modifier.weight(1f).fillMaxWidth(), fill = false)
-                Row(Modifier.fillMaxWidth().padding(12.dp).padding(bottom = if (showChrome) 104.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                    (others + me).take(4).forEach { Face(it, egl, Modifier.weight(1f, fill = false).size(84.dp)) }
+                val faces = (others + me).take(4)
+                if (open) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp, bottom = strip), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    faces.forEach { Face(it, egl, Modifier.weight(1f, fill = false).size(84.dp)) }
+                } else Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    // On one line with the button, on both sides of it if it is in the middle.
+                    val before = when (side) { CallSide.LEFT -> 0; CallSide.MIDDLE -> (faces.size + 1) / 2; CallSide.RIGHT -> faces.size }
+                    faces.take(before).forEach { Face(it, egl, Modifier.size(48.dp)) }
+                    Spacer(Modifier.width(52.dp))
+                    faces.drop(before).forEach { Face(it, egl, Modifier.size(48.dp)) }
+                    if (side == CallSide.MIDDLE && faces.size % 2 == 1) Spacer(Modifier.width(48.dp))
                 }
             }
             single && others.firstOrNull()?.track != null -> {
@@ -196,15 +226,16 @@ private fun InCall(s: CallState, vm: CallViewModel, small: Boolean, onMinimize: 
                 AnimatedVisibility(showChrome, enter = fadeIn(tween(160)), exit = fadeOut(tween(220))) { Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to c.bg.copy(alpha = 0.8f), 0.1f to c.bg.copy(alpha = 0.6f), 0.24f to Color.Transparent, 0.72f to Color.Transparent, 1f to c.bg.copy(alpha = 0.75f)))) }
             }
             single -> Alone(s)
-            else -> Grid(others + me, egl, Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp).navigationBarsPadding().padding(bottom = 116.dp))
+            else -> Grid(others + me, egl, Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp).navigationBarsPadding().padding(bottom = if (!open && side == CallSide.LEFT) 72.dp else strip))
         }
-        if (single && !small && me.track != null) Floating(me, egl)
+        // Under a shared screen we have a square like everybody else.
+        if (single && !small && shared == null && me.track != null) Floating(me, egl)
         if (!small) {
             AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(160)), exit = fadeOut(tween(220))) {
-                Top(s, named = !single || picture, bright = single && picture, onMinimize, onDetails = { details = true }, onFlip = vm::flip.takeIf { s.me.camera })
+                Top(s, named = !single || picture, bright = single && picture, onMinimize, onDetails = { details = true }, onFlip = vm::flip.takeIf { s.me.camera && !Device.PC })
             }
-            AnimatedVisibility(showChrome && s.phase != CallPhase.ENDED, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(160)), exit = fadeOut(tween(220))) {
-                Dock(s, vm, onShareScreen)
+            AnimatedVisibility(s.phase != CallPhase.ENDED, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(160)), exit = fadeOut(tween(220))) {
+                Controls(s, vm, open, side, look?.callUnfold ?: Unfold.GLITCH, quiet = picture && !chrome && s.phase == CallPhase.ACTIVE, onShareScreen)
             }
         }
     }
@@ -270,9 +301,10 @@ private fun ending(r: EndReason, s: CallState) = when (r) {
     EndReason.BUSY -> "${s.title} is in another call"
     EndReason.NO_ANSWER -> "no answer"
     EndReason.MISSED -> "missed"
-    EndReason.LOST -> if (s.connectedAt == null) "the phones couldn't reach each other" else "connection lost"
+    EndReason.LOST -> if (s.connectedAt == null) "the two sides couldn't reach each other" else "connection lost"
     EndReason.FULL -> "the call is full"
     EndReason.REMOVED -> "you no longer have access"
+    EndReason.ELSEWHERE -> "answered on another device"
 }
 
 /** Two people, no picture: a face in the dark, with rings that move when it speaks. */
@@ -359,7 +391,8 @@ private fun Face(t: Tile, egl: EglBase.Context, modifier: Modifier) {
         val tight = maxHeight < 120.dp
         if (t.track != null) Video(t.track, egl, Modifier.fillMaxSize(), fill = !t.screen, mirror = t.mirror)
         else Avatar(t.initials, t.avatar, size = (minOf(maxWidth, maxHeight) * 0.42f).coerceIn(32.dp, 96.dp))
-        Row(
+        if (maxWidth < 60.dp) { if (t.muted) Icon(FetchIcons.MicOff, "${t.name}, muted", tint = c.text, modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp).clip(CircleShape).background(c.bg.copy(alpha = 0.72f)).padding(3.dp).size(9.dp)) }
+        else Row(
             Modifier.align(Alignment.BottomStart).padding(if (tight) 5.dp else 8.dp).clip(CircleShape).background(c.bg.copy(alpha = 0.72f)).padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -378,12 +411,14 @@ private fun Floating(me: Tile, egl: EglBase.Context) {
         val h = constraints.maxHeight
         var at by remember { mutableStateOf<Offset?>(null) }
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val (pw, ph) = with(density) { 104.dp.toPx() to 148.dp.toPx() }
+        // A phone is held upright, a computer's camera is wide.
+        val shape = if (Device.PC) DpSize(208.dp, 117.dp) else DpSize(104.dp, 148.dp)
+        val (pw, ph) = with(density) { shape.width.toPx() to shape.height.toPx() }
         val edge = with(density) { 12.dp.toPx() }
         val spot = at ?: Offset(w - pw - edge, with(density) { 68.dp.toPx() })
         Box(
             Modifier.offset { IntOffset(spot.x.roundToInt(), spot.y.roundToInt()) }
-                .size(104.dp, 148.dp)
+                .size(shape)
                 .pointerInput(w, h) {
                     detectDragGestures(
                         onDragEnd = { at = at?.let { Offset(if (it.x + pw / 2 < w / 2) edge else w - pw - edge, it.y) } },
@@ -413,7 +448,7 @@ private fun Small(s: CallState, t: Tile, egl: EglBase.Context) {
 // ─────────────────────────── controls ───────────────────────────
 
 @Composable
-private fun Dock(s: CallState, vm: CallViewModel, onShareScreen: () -> Unit) {
+private fun Controls(s: CallState, vm: CallViewModel, open: Boolean, side: CallSide, style: Unfold, quiet: Boolean, onShareScreen: () -> Unit) {
     val c = Fetch.colors
     val context = LocalContext.current
     val routes by vm.routes.collectAsStateWithLifecycle()
@@ -433,32 +468,28 @@ private fun Dock(s: CallState, vm: CallViewModel, onShareScreen: () -> Unit) {
                 Text("${last?.who} · ${last?.sound}", style = Fetch.type.small, color = c.text, maxLines = 1)
             }
         }
-        if (!s.maySpeak) {
+        if (!s.maySpeak && !quiet) {
             Text(
                 "You can listen here. Speaking needs a role that allows it.", style = Fetch.type.small, color = c.text, textAlign = TextAlign.Center,
                 modifier = Modifier.clip(CircleShape).background(c.bg.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 6.dp),
             )
             Spacer(Modifier.height(8.dp))
         }
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surface.copy(alpha = 0.94f)).border(0.5.dp, c.stroke, RoundedCornerShape(28.dp)).padding(horizontal = 6.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            val on = c.text; val onTint = c.bg
-            RoundButton(if (s.me.mic) FetchIcons.Mic else FetchIcons.MicOff, if (s.me.mic) "Mute" else "Unmute", { vm.setMic(!s.me.mic) }, enabled = s.maySpeak, size = 46.dp,
-                background = if (s.me.mic) c.surfaceHighest else on, tint = if (s.me.mic) c.text else onTint)
-            RoundButton(if (s.me.camera) FetchIcons.Video else FetchIcons.VideoOff, "Camera", {
+        val items = buildList {
+            add(MenuItem(if (s.me.mic) FetchIcons.Mic else FetchIcons.MicOff, if (s.me.mic) "Mute" else "Unmute", on = !s.me.mic, enabled = s.maySpeak, voice = s.me.mic && s.speaking, key = "M") { vm.setMic(!s.me.mic) })
+            add(MenuItem(if (s.me.camera) FetchIcons.Video else FetchIcons.VideoOff, "Camera", on = s.me.camera, enabled = s.maySpeak, key = "V") {
                 if (s.me.camera) vm.setCamera(false) else if (context.may(Manifest.permission.CAMERA)) vm.setCamera(true) else ask.launch(Manifest.permission.CAMERA)
-            }, enabled = s.maySpeak, size = 46.dp, background = if (s.me.camera) on else c.surfaceHighest, tint = if (s.me.camera) onTint else c.text)
-            RoundButton(FetchIcons.ScreenShare, if (s.me.screen) "Stop" else "Share", { if (s.me.screen) vm.stopScreen() else onShareScreen() }, enabled = s.maySpeak, size = 46.dp,
-                background = if (s.me.screen) on else c.surfaceHighest, tint = if (s.me.screen) onTint else c.text)
-            RoundButton(routes.current.icon(), routes.current.label(), {
+            })
+            add(MenuItem(FetchIcons.ScreenShare, if (s.me.screen) "Stop" else "Share", on = s.me.screen, enabled = s.maySpeak) { if (s.me.screen) vm.stopScreen() else onShareScreen() })
+            // On a computer Windows decides where the sound goes.
+            if (!Device.PC) add(MenuItem(routes.current.icon(), routes.current.label(), on = routes.current == AudioRoute.SPEAKER) {
                 if (routes.available.size > 2) choosing = true
                 else routes.available.firstOrNull { it != routes.current }?.let(vm.calls.audio::choose)
-            }, size = 46.dp, background = if (routes.current == AudioRoute.SPEAKER) on else c.surfaceHighest, tint = if (routes.current == AudioRoute.SPEAKER) onTint else c.text)
-            RoundButton(FetchIcons.Music, "Sounds", { board = true }, enabled = s.maySpeak && s.live, background = c.surfaceHighest, tint = c.text, size = 46.dp)
-            RoundButton(FetchIcons.HangUp, if (s.kind == CallKind.DIRECT) "End" else "Leave", { vm.hangUp() }, background = c.danger, tint = Color.White, size = 46.dp)
+            })
+            add(MenuItem(FetchIcons.Music, "Sounds", enabled = s.maySpeak && s.live) { board = true })
+            add(MenuItem(FetchIcons.HangUp, if (s.kind == CallKind.DIRECT) "End" else "Leave", ends = true) { vm.hangUp() })
         }
+        BurstMenu(items, open, vm::setOpen, side, style, Modifier.widthIn(max = 720.dp).testTag("call_controls"), quiet = quiet, muted = !s.me.mic, sharing = s.me.screen)
     }
     if (board) BoardSheet(s, vm) { board = false }
     if (choosing) FetchSheet(onDismiss = { choosing = false }) {
@@ -505,7 +536,7 @@ private fun Details(s: CallState, onDismiss: () -> Unit) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text("End-to-end encrypted", style = Fetch.type.title, color = c.text)
             Spacer(Modifier.height(4.dp))
-            Text("Sound and picture go from phone to phone, locked with keys only those phones have. Nobody in between can listen, the server's host included.", style = Fetch.type.small, color = c.textSecondary)
+            Text("Sound and picture go from device to device, locked with keys only those devices have. Nobody in between can listen, the server's host included.", style = Fetch.type.small, color = c.textSecondary)
         }
         s.people.forEach { p ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -518,7 +549,7 @@ private fun Details(s: CallState, onDismiss: () -> Unit) {
                             p.link == LinkState.RINGING -> "Ringing"
                             p.link == LinkState.CONNECTING -> "Connecting"
                             p.link == LinkState.RECONNECTING -> "Reconnecting"
-                            p.direct == true -> "Direct, phone to phone"
+                            p.direct == true -> "Direct, device to device"
                             p.direct == false -> "Through a TURN server"
                             else -> "Connected"
                         },

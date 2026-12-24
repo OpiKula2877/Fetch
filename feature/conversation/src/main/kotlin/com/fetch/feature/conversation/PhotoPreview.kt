@@ -54,8 +54,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.fetch.core.data.MediaRepository
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -103,7 +103,7 @@ fun PhotoPreview(uri: Uri, startCaption: String, onSend: (caption: String, drawn
             onDismiss()
         }
     }
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, Device.wholeScreen) {
         Column(Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding().testTag("photo_preview")) {
             FetchTopBar("Send photo", onBack = onDismiss, actions = {
                 if (drawing) IconBtn(FetchIcons.Undo, "Undo", { lines.removeLastOrNull() }, enabled = lines.isNotEmpty())

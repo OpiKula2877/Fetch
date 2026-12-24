@@ -59,6 +59,8 @@ class SettingsViewModel @Inject constructor(
     val settings: StateFlow<AppSettings> = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val me: StateFlow<LocalIdentity?> = identity.identity
     val relays: StateFlow<List<RelayStatus>> = engine.relayStatus
+    /** The account lives on a phone, and this is its copy on a computer. */
+    val linked: Boolean get() = identity.linked
 
     private val _lock = MutableStateFlow(readLock())
     val lockInfo: StateFlow<LockInfo> = _lock.asStateFlow()
@@ -84,6 +86,7 @@ class SettingsViewModel @Inject constructor(
     // ── updates ──
 
     val update: StateFlow<UpdateState> = updates.state
+    val version: String get() = updates.installed
     fun askAgain() = updates.ask()
     fun install(r: Release) = viewModelScope.launch { updates.install(r) }
     fun lookForUpdate(byHand: Boolean) = viewModelScope.launch {

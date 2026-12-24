@@ -1,11 +1,11 @@
 package com.fetch.core.call
 
 import android.content.Context
-import android.content.Intent
 import com.fetch.core.common.SystemClock
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.KeyVault
 import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.PhoneLine
 import com.fetch.core.data.engine.CallLink
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.data.engine.ServerEngine
@@ -14,8 +14,10 @@ import com.fetch.core.database.CallEntity
 import com.fetch.core.database.FetchDatabase
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.AppSettings
+import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.CallSignal
 import com.fetch.core.protocol.IdentityW
+import com.fetch.core.protocol.LinkMsg
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,16 @@ data class CallHistoryItem(
     override fun hashCode() = id.hashCode()
 }
 
+/** The other devices of the same person: a phone and the computers linked to it answer for each other. */
+interface OtherDevices {
+    /** Why no call can be taken or made here right now. */
+    fun busy(): String?
+    /** A signal from somebody. False if another device deals with that call. */
+    suspend fun onSignal(from: IdentityW, signal: CallSignal): Boolean
+    suspend fun onVoice(conversationId: String, who: IdentityW, tag: String, inside: Boolean)
+    suspend fun onProbe(serverId: String)
+}
+
 /** Everything the app needs for calling: joins the rules ([CallCore]) with media, audio, signals and history. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
@@ -70,6 +82,7 @@ class CallManager @Inject constructor(
     private val settings: SettingsStore,
     private val vault: KeyVault,
     private val book: PhoneBook,
+    private val line: PhoneLine,
     library: LibraryRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
@@ -84,12 +97,17 @@ class CallManager @Inject constructor(
 
     private val net = object : CallNet {
         override suspend fun send(to: Party, signal: CallSignal, stored: Boolean) {
+            line.phone?.let { return it.say(LinkMsg.CallOut(to.identity, to.room, signal, stored)) }
             engine.sendCall(to.identity, signal, stored, to.room?.let { servers.keysIn(it) } ?: identity.keys())
         }
         override suspend fun sayVoice(conversationId: String, tag: String, inside: Boolean) = servers.sayVoice(conversationId, tag, inside)
     }
 
-    private val core = CallCore(net, book, { peer, offerer, events -> rtc().open(peer, offerer, events) }, scope, SystemClock::now, onFinished = ::finished)
+    /** Whether another account on the same device is in a call. A phone has only one account. */
+    @Volatile var elsewhere: () -> Boolean = { false }
+    @Volatile var others: OtherDevices? = null
+
+    private val core = CallCore(net, book, { peer, offerer, events -> rtc().open(peer, offerer, events) }, scope, SystemClock::now, onFinished = ::finished, elsewhere = { elsewhere() || others?.busy() != null })
 
     val state: StateFlow<CallState?> = core.state
     /** Calls and voice rooms that are on right now, by conversation. */
@@ -115,11 +133,11 @@ class CallManager @Inject constructor(
 
     init {
         engine.calls = object : CallLink {
-            override suspend fun onSignal(from: IdentityW, signal: CallSignal) = core.onSignal(from, signal)
+            override suspend fun onSignal(from: IdentityW, signal: CallSignal) { if (others?.onSignal(from, signal) != false) core.onSignal(from, signal) }
         }
         servers.voice = object : VoiceLink {
-            override suspend fun onVoice(conversationId: String, who: IdentityW, tag: String, inside: Boolean) = core.onVoice(conversationId, who, tag, inside)
-            override suspend fun onProbe(serverId: String) = core.onProbe(serverId)
+            override suspend fun onVoice(conversationId: String, who: IdentityW, tag: String, inside: Boolean) { others?.onVoice(conversationId, who, tag, inside); core.onVoice(conversationId, who, tag, inside) }
+            override suspend fun onProbe(serverId: String) { others?.onProbe(serverId); core.onProbe(serverId) }
         }
         scope.launch { state.collect(::follow) }
         scope.launch { state.collect(board::follow) }
@@ -127,10 +145,24 @@ class CallManager @Inject constructor(
         scope.launch { settings.settings.collect { s -> _rtc.value?.quality = s.callQuality } }
     }
 
+    // ───────────────────────── between our own devices ─────────────────────────
+
+    /** On a linked computer: what the phone passes on. */
+    suspend fun hear(from: IdentityW, signal: CallSignal) = core.onSignal(from, signal)
+    suspend fun hearVoice(conversationId: String, who: IdentityW, tag: String, inside: Boolean) = core.onVoice(conversationId, who, tag, inside)
+    suspend fun hearProbe(serverId: String) = core.onProbe(serverId)
+    suspend fun taken(call: String) = core.taken(call)
+
+    private fun ready() {
+        if (elsewhere()) throw CallException("You're in a call on another account")
+        others?.busy()?.let { throw CallException(it) }
+    }
+
     // ───────────────────────── actions ─────────────────────────
 
     /** Calls, or joins what's already on. Needs the microphone permission, and the camera's for [video]. */
     suspend fun start(conversationId: String, video: Boolean) {
+        ready()
         prepare()
         // Walking from one voice room into another call doesn't need a goodbye first.
         state.value?.takeIf { it.live && it.kind == CallKind.ROOM && it.conversationId != conversationId }?.let { core.hangUp() }
@@ -138,6 +170,7 @@ class CallManager @Inject constructor(
     }
 
     suspend fun accept(camera: Boolean) {
+        ready()
         prepare()
         core.accept(camera)
     }
@@ -162,7 +195,7 @@ class CallManager @Inject constructor(
     val hasCamera: Boolean get() = rtc().hasCamera
 
     /** Call only once a foreground service of the media projection type is running. */
-    suspend fun startScreen(permission: Intent) {
+    suspend fun startScreen(permission: ScreenGrant) {
         val ok = rtc().startScreen(permission) { scope.launch { stopScreen() } }
         if (ok) core.setMedia { it.copy(screen = true) } else _problems.tryEmit("Couldn't share the screen")
     }
@@ -200,6 +233,9 @@ class CallManager @Inject constructor(
         audio.ringback(s.phase == CallPhase.OUTGOING && s.reached)
     }
 
+    /** How every connection does right now. */
+    suspend fun measured(): Map<String, Measured> = _rtc.value?.measure(adapt = false).orEmpty()
+
     /** Who is speaking, how the connections do, and how good a picture they can take. */
     private suspend fun watch() {
         val r = rtc()
@@ -225,16 +261,24 @@ class CallManager @Inject constructor(
         }
     }
     val unseen: Flow<Int> = calls.observeUnseen()
-    suspend fun markSeen() = calls.markSeen()
-    suspend fun forget(id: String) = calls.delete(id)
-    suspend fun clearHistory() = calls.clear()
+    suspend fun markSeen() { if (calls.observeUnseen().first() == 0) return; calls.markSeen(); line.phone?.tell(Act.CallsSeen) }
+    suspend fun forget(id: String) { calls.delete(id); line.phone?.tell(Act.ForgetCall(id)) }
+    suspend fun clearHistory() { calls.clear(); line.phone?.tell(Act.ClearCalls) }
 
     private suspend fun finished(r: CallRecord) {
         val missed = r.outcome == CallRecord.Outcome.MISSED
+        // The phone rang too, and keeps the list of what was missed.
+        if (missed && line.phone != null) { _missed.tryEmit(r); return }
         val row = CallEntity(r.call, r.conversationId, r.callerId, r.incoming, r.video, r.outcome.name, r.startedAt, r.durationMs, !missed)
         if (calls.insert(row) == -1L) return
+        line.phone?.let { return it.tell(Act.Called(r.call, r.conversationId, r.callerId, r.incoming, r.video, r.outcome.name, r.startedAt, r.durationMs, describe(r))) }
         engine.noteCall(r.conversationId, describe(r), missed)
         if (missed) _missed.tryEmit(r)
+    }
+
+    /** A call that was made on a linked computer. */
+    suspend fun note(c: Act.Called) {
+        if (calls.insert(CallEntity(c.call, c.conversation, c.caller, c.incoming, c.video, c.outcome, c.startedAt, c.duration, true)) != -1L) engine.noteCall(c.conversation, c.text, false)
     }
 
     companion object {

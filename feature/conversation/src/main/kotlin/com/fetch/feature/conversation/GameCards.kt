@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.GameTable
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -167,7 +168,7 @@ private fun BoardView(b: Games.Board, me: String, fg: Color, sub: Color, onPlay:
         if (aim >= 0) drawCircle(fg.copy(alpha = 0.6f), cell * 0.42f, at(aim), style = Stroke(1.5.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(7f, 6f))))
     }
     // The line stays even when empty, so the board doesn't jump with every turn.
-    if (!four && !b.over) Text(if (!mine) " " else if (aim < 0) "Tap a point" else "Tap it again to place it", style = Fetch.type.meta, color = sub, modifier = Modifier.padding(top = 6.dp))
+    if (!four && !b.over) Text(if (!mine) " " else if (aim < 0) "${Device.TAP} a point" else "${Device.TAP} it again to place it", style = Fetch.type.meta, color = sub, modifier = Modifier.padding(top = 6.dp))
 }
 
 private val PICKS = listOf('r' to "✊", 'p' to "✋", 's' to "✌️")

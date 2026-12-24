@@ -1,14 +1,12 @@
 package com.fetch.feature.home
 
+import com.fetch.core.designsystem.scenery
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import android.annotation.SuppressLint
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,11 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -69,11 +68,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.CountBadge
 import com.fetch.core.designsystem.EmptyState
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.rightClick
 import com.fetch.core.designsystem.UpdateCard
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -83,8 +84,8 @@ import com.fetch.core.designsystem.FetchTextField
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.ListRow
-import com.fetch.core.designsystem.Panel
 import com.fetch.core.designsystem.SectionLabel
+import com.fetch.core.designsystem.ServerSheet
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.rgbSplit
 import com.fetch.core.data.FoundMessage
@@ -115,6 +116,11 @@ fun HomeScreen(
     serversTab: @Composable ((String) -> Unit) -> Unit,
     callsTab: @Composable () -> Unit,
     contactsTab: @Composable (PaddingValues, (String) -> Unit) -> Unit,
+    /** One column of a computer's window: servers, the profile and the app's name have their place outside. */
+    wide: Boolean = false,
+    /** The chat that is open next to the list. */
+    open: String? = null,
+    searchField: FocusRequester = remember { FocusRequester() },
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -137,9 +143,9 @@ fun HomeScreen(
     val c = Fetch.colors
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshBatteryHint() }
 
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    Box(Modifier.fillMaxSize().scenery()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(
+            if (wide) WideBar(query, { query = it }, searchField, onTyping = { tab = HomeTab.MESSAGES }) else TopBar(
                 relays = relays,
                 searching = searching,
                 query = query,
@@ -149,10 +155,11 @@ fun HomeScreen(
                 avatar = { AvatarButton(me) { menu = true } },
                 onRelays = { onMenu(MenuTarget.RELAYS) },
             )
-            if (tab == HomeTab.MESSAGES && !searching) {
+            if (tab == HomeTab.MESSAGES && !searching && !wide) {
                 Rail(
                     servers = servers,
                     onOpenServer = onOpenServer,
+                    onRemoveServer = { id -> vm.removeServer(id, { scope.launch { snackbar.showSnackbar(it) } }) },
                     groups = state.conversations.filter { it.type == ConversationType.GROUP },
                     onOpen = onOpenConversation,
                     onNewGroup = onNewGroup,
@@ -176,6 +183,7 @@ fun HomeScreen(
                             onPin = vm::setPinned,
                             onMute = vm::setMuted,
                             onDelete = vm::delete,
+                            open = open,
                         )
                         HomeTab.SERVERS -> serversTab { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                         HomeTab.CALLS -> callsTab()
@@ -206,6 +214,14 @@ fun HomeScreen(
             ListRow("Add contact", icon = FetchIcons.UserPlus, onClick = { newSheet = false; onAddContact() })
         }
     }
+}
+
+@Composable
+private fun WideBar(query: String, onQuery: (String) -> Unit, field: FocusRequester, onTyping: () -> Unit) = Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+    FetchTextField(
+        query, { onQuery(it); if (it.isNotEmpty()) onTyping() }, Modifier.focusRequester(field).testTag("search"), placeholder = "Search chats and messages",
+        trailing = if (query.isEmpty()) null else ({ IconBtn(FetchIcons.Close, "Clear search", { onQuery("") }, size = 19.dp, iconSize = 13.dp) }),
+    )
 }
 
 @Composable
@@ -267,8 +283,10 @@ private fun RelayChip(relays: RelaySummary, onClick: () -> Unit) {
 
 /** Top rail: home, then servers and groups as squircles, then "+". */
 @Composable
-private fun Rail(servers: List<ServerSummary>, onOpenServer: (String) -> Unit, groups: List<Conversation>, onOpen: (String) -> Unit, onNewGroup: () -> Unit) {
+private fun Rail(servers: List<ServerSummary>, onOpenServer: (String) -> Unit, onRemoveServer: (String) -> Unit, groups: List<Conversation>, onOpen: (String) -> Unit, onNewGroup: () -> Unit) {
     val c = Fetch.colors
+    var held by remember { mutableStateOf<ServerSummary?>(null) }
+    held?.let { s -> ServerSheet(s.name, s.own, { onOpenServer(s.id) }, { onRemoveServer(s.id) }) { held = null } }
     Column {
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -282,7 +300,7 @@ private fun Rail(servers: List<ServerSummary>, onOpenServer: (String) -> Unit, g
                 }
             }
             items(servers, key = { "srv:${it.id}" }) { s ->
-                RailItem(selected = false, label = s.name, unread = s.unread > 0 || s.requests > 0, onClick = { onOpenServer(s.id) }) {
+                RailItem(selected = false, label = s.name, unread = s.unread > 0 || s.requests > 0, onClick = { onOpenServer(s.id) }, onHold = { held = s }) {
                     Avatar(s.name, s.icon, size = 40.dp, square = true)
                 }
             }
@@ -312,8 +330,9 @@ private fun Modifier.dashedSquircle(color: Color) = drawBehind {
     drawRoundRect(color, cornerRadius = CornerRadius(13.dp.toPx()), style = stroke)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unread: Boolean = false, content: @Composable () -> Unit) {
+private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unread: Boolean = false, onHold: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val c = Fetch.colors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -323,10 +342,11 @@ private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unre
                     role = Role.Button
                     if (selected) this.selected = true
                     onClick(label) { onClick(); true }
+                    if (onHold != null) onLongClick("More") { onHold(); true }
                 },
         ) {
             // Only the picture is cut to shape: the dot sits on its corner.
-            Box(Modifier.clip(RoundedCornerShape(13.dp)).clickable(role = Role.Button, onClickLabel = label, onClick = onClick)) { content() }
+            Box(Modifier.clip(RoundedCornerShape(13.dp)).combinedClickable(role = Role.Button, onClickLabel = label, onLongClick = onHold, onClick = onClick)) { content() }
             if (unread) Box(Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp).size(9.dp).clip(CircleShape).background(c.bg).padding(2.dp).clip(CircleShape).background(c.accent))
         }
         Spacer(Modifier.height(4.dp))
@@ -351,6 +371,7 @@ private fun MessagesTab(
     onPin: (String, Boolean) -> Unit,
     onMute: (String, Boolean) -> Unit,
     onDelete: (String) -> Unit,
+    open: String?,
 ) {
     val c = Fetch.colors
     var actions by remember { mutableStateOf<Conversation?>(null) }
@@ -394,7 +415,7 @@ private fun MessagesTab(
                 tag = if (conv.type == ConversationType.DIRECT && conv.title.trim().lowercase() in clashing) {
                     conv.id.removePrefix("dm:").let { it.take(4) + "·" + it.drop(4).take(4) }
                 } else null,
-                modifier = Modifier.animateItem().combinedClickable(onClick = { onOpen(conv.id) }, onLongClick = { actions = conv }),
+                modifier = Modifier.animateItem().then(if (conv.id == open) Modifier.background(c.surfaceHigh) else Modifier).combinedClickable(onClick = { onOpen(conv.id) }, onLongClick = { actions = conv }).rightClick { actions = conv },
             )
         }
         if (query.isNotBlank() && found.isNotEmpty()) {
@@ -413,7 +434,7 @@ private fun MessagesTab(
     confirmDelete?.let { conv ->
         ConfirmDialog(
             title = "Delete chat?",
-            text = "Removes the conversation with ${conv.title} from this phone only.",
+            text = "Removes the conversation with ${conv.title} from this ${Device.NAME} only.",
             confirm = "Delete",
             destructive = true,
             onConfirm = { onDelete(conv.id) },
@@ -485,37 +506,10 @@ fun TypingLine(conv: Conversation) {
     }
 }
 
-@SuppressLint("BatteryLife")
-@Composable
-private fun BatteryCard(onDismiss: () -> Unit) {
-    val c = Fetch.colors
-    val context = LocalContext.current
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(14.dp)) {
-            Text("Stay reachable", style = Fetch.type.bodyStrong, color = c.text)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Android may pause Fetch to save battery, and messages would wait until you open the app. Let it run in the background.",
-                style = Fetch.type.small,
-                color = c.textSecondary,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FetchButton("Allow", {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
-                    }
-                })
-                FetchButton("Not now", onDismiss, secondary = true)
-            }
-        }
-    }
-}
-
 @Composable
 private fun BottomNav(selected: HomeTab, state: HomeState, servers: Int, missed: Int, onSelect: (HomeTab) -> Unit) {
     val c = Fetch.colors
-    Column(Modifier.fillMaxWidth().background(c.bg)) {
+    Column(Modifier.fillMaxWidth().background(c.veil)) {
         Hairline()
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
             HomeTab.entries.forEach { t ->

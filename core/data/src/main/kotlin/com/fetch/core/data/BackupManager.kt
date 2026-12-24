@@ -8,10 +8,13 @@ import com.fetch.core.crypto.b64
 import com.fetch.core.crypto.unb64
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.database.FetchDatabase
+import com.fetch.core.database.empty
+import com.fetch.core.database.settle
 import com.fetch.core.datastore.SettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -39,12 +42,14 @@ class BackupManager @Inject constructor(
     private val settings: SettingsStore,
     private val lock: LockRepository,
     private val media: MediaRepository,
+    private val line: PhoneLine,
 ) {
     private val mapSer = MapSerializer(String.serializer(), String.serializer())
 
     suspend fun export(password: String, out: OutputStream) = withContext(Dispatchers.IO) {
+        if (identity.linked) throw BackupException("This account lives on your phone. Make the backup there.")
         if (password.length < 8) throw BackupException("Use at least 8 characters")
-        db.query("PRAGMA wal_checkpoint(FULL)", emptyArray()).use { it.moveToFirst() }
+        db.settle()
         val dbBytes = context.getDatabasePath(FetchDatabase.NAME).readBytes()
         val vaultJson = Json.encodeToString(mapSer, vault.exportAll().mapValues { it.value.b64() })
         val payload = ByteArrayOutputStream().also { bos ->
@@ -79,13 +84,16 @@ class BackupManager @Inject constructor(
         val path = context.getDatabasePath(FetchDatabase.NAME)
         listOf(path, java.io.File(path.path + "-wal"), java.io.File(path.path + "-shm")).forEach { it.delete() }
         path.writeBytes(dbBytes)
+        identity.markRestored()
         identity.reload()
     }
 
     /** Panic wipe: everything goes, the app restarts as a fresh install. */
     suspend fun wipeEverything() = withContext(Dispatchers.IO) {
+        // Linked devices are told to let go of their copies. Without a connection that must not hold up anything.
+        withTimeoutOrNull(3_000) { runCatching { line.farewell?.invoke() } }
         engine.stop()
-        runCatching { db.clearAllTables() }
+        runCatching { db.empty() }
         db.close()
         context.deleteDatabase(FetchDatabase.NAME)
         media.wipe()

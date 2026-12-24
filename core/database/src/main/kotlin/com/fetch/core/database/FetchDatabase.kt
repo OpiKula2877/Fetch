@@ -21,9 +21,10 @@ import javax.inject.Singleton
         ServerEntity::class, ServerKeyEntity::class, ServerLogEntity::class, ServerAssetEntity::class,
         InviteCodeEntity::class, PollVoteEntity::class, CallEntity::class,
         StickerEntity::class, ClipEntity::class, FileEntity::class, ScheduledEntity::class,
+        LinkedComputerEntity::class, LinkChangeEntity::class, LinkDoneEntity::class, LinkWaitingEntity::class, LinkStateEntity::class,
     ],
-    version = 5,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
+    version = 6,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
     exportSchema = true,
 )
 abstract class FetchDatabase : RoomDatabase() {
@@ -41,11 +42,17 @@ abstract class FetchDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
     abstract fun files(): FileDao
     abstract fun scheduled(): ScheduledDao
+    abstract fun link(): LinkDao
 
     companion object {
         const val NAME = "fetch.db"
     }
 }
+
+/** Brings everything written so far into the one file a backup copies. */
+fun FetchDatabase.settle() { query("PRAGMA wal_checkpoint(FULL)", emptyArray()).use { it.moveToFirst() } }
+
+fun FetchDatabase.empty() = clearAllTables()
 
 /** Supplies the SQLCipher passphrase; implemented with Android Keystore in :core:data. */
 fun interface DatabaseKeyProvider {
@@ -63,6 +70,7 @@ object DatabaseModule {
             .openHelperFactory(SupportOpenHelperFactory(keys.databaseKey()))
             // Upgrades must migrate: a messenger may never drop somebody's history.
             .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+            .addCallback(LinkTables.installer)
             .build()
     }
 
@@ -80,4 +88,5 @@ object DatabaseModule {
     @Provides fun library(db: FetchDatabase) = db.library()
     @Provides fun files(db: FetchDatabase) = db.files()
     @Provides fun scheduled(db: FetchDatabase) = db.scheduled()
+    @Provides fun link(db: FetchDatabase) = db.link()
 }

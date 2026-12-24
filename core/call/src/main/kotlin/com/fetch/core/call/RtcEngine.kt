@@ -77,6 +77,9 @@ data class IceSetup(
     }
 }
 
+/** Android's answer to its own "share your screen?" question. */
+typealias ScreenGrant = Intent
+
 data class PeerVideo(val camera: VideoTrack, val screen: VideoTrack)
 
 /** One measurement of a connection. */
@@ -193,7 +196,7 @@ class RtcEngine(
 
     /** [permission] is the answer to Android's own "share your screen?" question. */
     @Synchronized
-    fun startScreen(permission: Intent, onStopped: () -> Unit): Boolean {
+    fun startScreen(permission: ScreenGrant, onStopped: () -> Unit): Boolean {
         if (screen != null) return true
         val capturer = ScreenCapturerAndroid(permission, object : MediaProjection.Callback() {
             override fun onStop() = onStopped()

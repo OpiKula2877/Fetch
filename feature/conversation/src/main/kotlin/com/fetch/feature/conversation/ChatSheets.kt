@@ -1,5 +1,6 @@
 package com.fetch.feature.conversation
 
+import com.fetch.core.designsystem.scenery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fetch.core.data.FoundMessage
 import com.fetch.core.database.ScheduledEntity
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
@@ -66,7 +68,7 @@ import kotlinx.coroutines.launch
 enum class EffectKind(val label: String, val about: String, val icon: ImageVector) {
     SEALED("Sealed", "Blacked out. Only a password opens it.", FetchIcons.Lock),
     BOMB("Bomb", "Ticks in the chat and blows up with the message.", FetchIcons.Bomb),
-    INK("Invisible ink", "They rub it clear with a finger.", FetchIcons.Ink),
+    INK("Invisible ink", "They have to rub it clear.", FetchIcons.Ink),
     CAPSULE("Time capsule", "Stays shut until the day you pick.", FetchIcons.Hourglass),
     BURN("Burns after reading", "Ten seconds, then flames.", FetchIcons.Flame),
     QUAKE("Earthquake", "Shakes the whole chat when it lands.", FetchIcons.Quake),
@@ -121,7 +123,7 @@ fun EffectsSheet(start: EffectKind?, offered: List<EffectKind>, onArm: (Armed) -
                     FusePicker("Set the bomb", { onArm(Armed.Bomb(it)) })
                 }
                 EffectKind.CAPSULE -> {
-                    Text("Fetch keeps it shut until then, on your phone as well.", style = Fetch.type.small, color = c.textSecondary)
+                    Text("Fetch keeps it shut until then, on your ${Device.NAME} as well.", style = Fetch.type.small, color = c.textSecondary)
                     Spacer(Modifier.height(14.dp))
                     MomentPicker("Lock the capsule", { onArm(Armed.Capsule(it)) })
                 }
@@ -225,7 +227,7 @@ fun ScheduleSheet(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
     FetchSheet(onDismiss = onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text("Send later", style = Fetch.type.title, color = c.text)
-            Text("It waits on this phone, so the phone has to be on and online then.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+            Text("It waits on this ${Device.NAME}, so the ${Device.NAME} has to be on and online then.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
             MomentPicker("Schedule", onPick)
         }
     }
@@ -263,7 +265,7 @@ fun SearchOverlay(search: suspend (String) -> List<FoundMessage>, onOpen: (Found
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     LaunchedEffect(query) { delay(180); found = if (query.trim().length < 2) null else search(query) }
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().imePadding().testTag("search_overlay")) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).statusBarsPadding().imePadding().testTag("search_overlay")) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(FetchIcons.Back, "Close search", onClose, tint = c.text)
             FetchTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), placeholder = "Search this chat")

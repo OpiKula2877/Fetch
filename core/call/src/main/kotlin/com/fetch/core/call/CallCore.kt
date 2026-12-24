@@ -76,6 +76,8 @@ data class CallTiming(
     val heartbeat: Long = 30_000,
     val seat: Long = 80_000,
     val farewell: Long = 1_800,
+    /** Signals of a stay that ended may still arrive this long. Shorter than [heartbeat], so whoever only lost us gets back in. */
+    val stale: Long = 10_000,
 )
 
 /**
@@ -95,6 +97,8 @@ class CallCore(
     private val clock: () -> Long,
     private val timing: CallTiming = CallTiming(),
     private val onFinished: suspend (CallRecord) -> Unit = {},
+    /** Whether whoever sits here is in a call this account knows nothing about. */
+    private val elsewhere: () -> Boolean = { false },
 ) {
     private inner class Peer(var party: Party) {
         /** Their stay in the call; null while we only know that we rang them. */
@@ -156,6 +160,8 @@ class CallCore(
     private var speaking = false
     /** Calls that are over for us; late signals must not bring them back. */
     private val over = LinkedHashSet<String>()
+    /** Who left which stay, and when. A greeting can arrive after its goodbye and must not bring them back. */
+    private val left = LinkedHashMap<Pair<String, String>, Long>()
     private var farewell: Job? = null
 
     init {
@@ -236,6 +242,19 @@ class CallCore(
         finish(s, EndReason.DECLINED)
     }
 
+    /** Another device of ours deals with this call: no more ringing here, and nobody is told, because we are still in it. */
+    suspend fun taken(call: String) = run {
+        val s = session?.takeIf { it.call == call }
+        if (s == null) { if (!call.startsWith("srv:")) note(over, call); return@run }
+        val last = snapshot(s)
+        drop(s)
+        speaking = false
+        farewell?.cancel()
+        if (!s.joined) { _state.value = null; return@run }
+        _state.value = last.copy(phase = CallPhase.ENDED, ended = EndReason.ELSEWHERE, speaking = false)
+        farewell = scope.launch { delay(timing.farewell); if (session == null) _state.value = null }
+    }
+
     suspend fun hangUp() = run {
         val s = session ?: return@run
         if (!s.joined) return@run
@@ -251,7 +270,8 @@ class CallCore(
             CallKind.DIRECT -> s.peers.values.forEach { send(it.party, bye, stored) }
             CallKind.GROUP -> directory.people(s.conv).forEach { send(it, bye, stored && it.id in s.peers) }
             CallKind.ROOM -> {
-                s.peers.values.filter { it.link != null }.forEach { send(it.party, bye, false) }
+                // Also those we only greeted so far: they already wait for us to connect.
+                s.peers.values.filter { it.link != null || it.tend != null }.forEach { send(it.party, bye, false) }
                 scope.launch { runCatching { net.sayVoice(s.conv, s.tag, false) } }
             }
         }
@@ -307,6 +327,11 @@ class CallCore(
             return
         }
         if (kind == CallKind.GROUP) seat(conv, r.call, r.video, from.id, r.tag, clock() + timing.seat)
+        if (s == null && elsewhere()) {
+            send(from, CallSignal.Gone(r.call, null, CallSignal.Reason.BUSY), stored = true)
+            missed(r, conv, kind, from)
+            return
+        }
         if (s != null) {
             if (s.conv != conv) {
                 send(from, CallSignal.Gone(r.call, null, CallSignal.Reason.BUSY), stored = true)
@@ -396,6 +421,7 @@ class CallCore(
     }
 
     private suspend fun onHere(from: Party, conv: String, call: String, tag: String, video: Boolean, direct: Boolean) {
+        if (hasLeft(from.id, tag)) return
         if (kindOf(conv) != CallKind.DIRECT) seat(conv, call, video, from.id, tag, clock() + timing.seat)
         val s = session
         if (s == null) {
@@ -445,7 +471,13 @@ class CallCore(
         }
     }
 
+    private fun hasLeft(id: String, tag: String) = left[id to tag]?.let { clock() - it < timing.stale } == true
+
     private suspend fun onGone(from: Party, conv: String, g: CallSignal.Gone) {
+        if (g.reason == CallSignal.Reason.LEFT) g.tag?.let {
+            left[from.id to it] = clock()
+            while (left.size > 200) left.remove(left.keys.first())
+        }
         if (g.reason == CallSignal.Reason.LEFT) unseat(conv, g.call, from.id, g.tag)
         val s = session?.takeIf { it.call == g.call }
         if (s == null) {
@@ -564,6 +596,7 @@ class CallCore(
             useEarly(p)
             return
         }
+        if (hasLeft(from.id, d.tag)) return
         val p = s.peers.getOrPut(from.id) { Peer(from) }
         if (p.weOffer) return
         if (p.tag != d.tag) {

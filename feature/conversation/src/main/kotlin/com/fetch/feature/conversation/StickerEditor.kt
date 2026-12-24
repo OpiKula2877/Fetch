@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -132,7 +132,7 @@ fun StickerEditor(uri: Uri, onSave: (name: String, data: ByteArray, sheet: ByteA
             if (data == null) onProblem("There's nothing left to save") else { onSave(label, data, null); onDismiss() }
         }
     }
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, Device.wholeScreen) {
         Column(Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding().testTag("sticker_editor")) {
             FetchTopBar("New sticker", subtitle = if (moving != null) "moving" else null, onBack = onDismiss, actions = {
                 val cut = cutting

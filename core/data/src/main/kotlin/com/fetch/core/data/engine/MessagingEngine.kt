@@ -11,6 +11,8 @@ import com.fetch.core.crypto.toHex
 import com.fetch.core.crypto.unb64
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.Notifier
+import com.fetch.core.data.Phone
+import com.fetch.core.data.PhoneLine
 import com.fetch.core.database.ContactDao
 import com.fetch.core.database.ContactEntity
 import com.fetch.core.database.ConversationDao
@@ -42,6 +44,7 @@ import com.fetch.core.model.SystemEvent
 import com.fetch.core.nostr.Filter
 import com.fetch.core.nostr.NostrEvent
 import com.fetch.core.nostr.RelayPool
+import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.ContactCode
@@ -56,6 +59,7 @@ import com.fetch.core.protocol.GroupMemberW
 import com.fetch.core.protocol.GroupSigning
 import com.fetch.core.protocol.GroupW
 import com.fetch.core.protocol.IdentityW
+import com.fetch.core.protocol.LinkMsg
 import com.fetch.core.protocol.LocalKeys
 import com.fetch.core.protocol.PeerSignal
 import com.fetch.core.protocol.ProfileW
@@ -82,6 +86,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -121,6 +126,11 @@ interface PeerLink {
     suspend fun onPeer(from: IdentityW, signal: PeerSignal)
 }
 
+/** Between a phone and the computers linked to it. Pieces come from anybody; it is up to the other side whom it listens to. */
+interface ComputerLink {
+    fun onPiece(from: IdentityW, data: ByteArray)
+}
+
 /**
  * The heart of Fetch. Every state-changing protocol step runs under one mutex so ratchet
  * and chain states are never read and written concurrently; network publishing happens
@@ -141,6 +151,7 @@ class MessagingEngine @Inject constructor(
     private val identity: IdentityRepository,
     private val settings: SettingsStore,
     private val notifier: Notifier,
+    private val line: PhoneLine,
 ) {
     private val clock: Clock = SystemClock
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -149,6 +160,9 @@ class MessagingEngine @Inject constructor(
     @Volatile internal var rooms: RoomLink? = null
     @Volatile var calls: CallLink? = null
     @Volatile var peers: PeerLink? = null
+    @Volatile var computers: ComputerLink? = null
+    /** Set when the account lives on a phone and this computer only shows it. */
+    private val phone: Phone? get() = line.phone
     private val mutex = Mutex()
     private var jobs = emptyList<Job>()
     @Volatile private var started = false
@@ -168,7 +182,7 @@ class MessagingEngine @Inject constructor(
     @Volatile var activeConversation: String? = null
 
     private val pendingReceipts = mutableMapOf<String, MutableMap<String, MutableSet<String>>>()
-    private val me: String get() = identity.keys().identity.sign
+    private val me: String get() = identity.me.sign
     private suspend fun meIn(conv: ConversationEntity): String = (if (conv.type == ConversationType.ROOM.name) rooms?.myId(conv.id) else null) ?: me
 
     // ───────────────────────── lifecycle ─────────────────────────
@@ -176,6 +190,7 @@ class MessagingEngine @Inject constructor(
     fun start() {
         if (started || !identity.hasIdentity) return
         started = true
+        if (identity.linked) return startLinked()
         scope.launch {
             val s = settings.current()
             pool.start(s.relays)
@@ -186,7 +201,7 @@ class MessagingEngine @Inject constructor(
             jobs = listOf(
                 scope.launch { pool.events.collect { runCatching { handleEvent(it.event) } } },
                 scope.launch { pool.eose.collect { (_, sub) -> if (sub == INBOX_SUB) settings.setLastSync(subscribedAt) } },
-                scope.launch { settings.settings.map { it.relays }.distinctUntilChanged().collect { pool.setRelays(it) } },
+                scope.launch { combine(settings.settings.map { it.relays }, extraRelays) { own, extra -> (own + extra).distinct() }.distinctUntilChanged().collect { pool.setRelays(it) } },
                 scope.launch {
                     pool.status.map { st -> st.any { it.state == com.fetch.core.model.RelayState.CONNECTED } }
                         .distinctUntilChanged().collect { up ->
@@ -198,11 +213,26 @@ class MessagingEngine @Inject constructor(
                 scope.launch { loop(1_500) { flushReceipts() } },
                 scope.launch { loop(2_000) { expireTyping(); sweepExpired() } },
                 scope.launch { loop(60_000) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
-                scope.launch { loop(PRESENCE_HEARTBEAT) { if (inForeground) broadcastPresence(true) } },
+                scope.launch { loop(PRESENCE_HEARTBEAT) { if (inForeground || elsewhere) broadcastPresence(inForeground) } },
                 scope.launch { loop(6 * 3_600_000L) { events.prune(clock.now() - 30L * 86_400_000) } },
             )
             rooms?.onStart()
+            if (identity.takeRestored()) renewAll()
         }
+    }
+
+    private val extraRelays = MutableStateFlow<List<String>>(emptyList())
+
+    /** Relays used besides the ones in the settings, to stay in touch with a computer that doesn't know those yet. */
+    fun alsoThrough(relays: List<String>) { extraRelays.value = relays }
+
+    /** The phone does the work; here are only the things that happen by themselves as time goes by. */
+    private fun startLinked() {
+        jobs = listOf(
+            scope.launch { pool.status.map { st -> st.any { it.state == com.fetch.core.model.RelayState.CONNECTED } }.distinctUntilChanged().collect { _connected.value = it } },
+            scope.launch { loop(2_000) { expireTyping(); sweepExpired() } },
+            scope.launch { loop(60_000) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
+        )
     }
 
     fun stop() {
@@ -237,6 +267,12 @@ class MessagingEngine @Inject constructor(
         return transport.publish(event, null, tracked = false)
     }
 
+    /** A piece of something for a computer linked to this phone. Relays pass it on and forget it, unless it is [stored]. */
+    suspend fun sendPiece(to: IdentityW, data: ByteArray, stored: Boolean = false, keys: LocalKeys = identity.keys()): Boolean {
+        val event = transport.wrap(keys, to.target(), Frame.Link(data), null, track = false, fleeting = !stored)
+        return transport.publish(event, null, tracked = false)
+    }
+
     /** Leaves a line about a finished call in the chat it belongs to. */
     suspend fun noteCall(conversationId: String, text: String, missed: Boolean) {
         if (conversations.get(conversationId) == null) return
@@ -268,8 +304,9 @@ class MessagingEngine @Inject constructor(
         val them = ContactCode.decode(codeText)
         val pw = password.ifBlank { ContactCode.passwordFrom(codeText) ?: "" }
         if (pw.isBlank()) throw FetchException("Enter their password")
+        if (them.sign == me) throw FetchException("That's your own code")
+        phone?.let { it.ask(Act.AddContact(codeText, pw)); return }
         val keys = identity.keys()
-        if (them.sign == keys.identity.sign) throw FetchException("That's your own code")
         locked {
             val existing = contacts.get(them.sign)
             if (existing != null && existing.state == ContactState.ACCEPTED.name && sessions.get(them.sign) != null) {
@@ -292,27 +329,28 @@ class MessagingEngine @Inject constructor(
         }
     }
 
-    suspend fun acceptContact(contactId: String) = locked {
+    suspend fun acceptContact(contactId: String): Unit = phone?.let { it.ask(Act.Accept(contactId)); Unit } ?: locked {
         val c = contacts.get(contactId) ?: throw FetchException("Request not found")
         val theirEk = c.theirEphemeral ?: throw FetchException("Request is incomplete")
         establishAsAccepter(c, theirEk, groupId = null)
     }
 
-    suspend fun declineContact(contactId: String) = locked {
+    suspend fun declineContact(contactId: String): Unit = phone?.let { it.ask(Act.Decline(contactId)); Unit } ?: locked {
         contacts.delete(contactId)
     }
 
-    suspend fun blockContact(contactId: String) = locked {
+    suspend fun blockContact(contactId: String): Unit = phone?.let { it.ask(Act.Block(contactId)); Unit } ?: locked {
         contacts.setState(contactId, ContactState.BLOCKED.name)
         sessions.delete(contactId)
     }
 
     suspend fun setVerified(contactId: String, verified: Boolean) {
         contacts.setVerified(contactId, verified)
+        phone?.let { return it.tell(Act.Verified(contactId, verified)) }
         if (verified) locked { systemMessage(dmId(contactId), SystemEvent.VERIFIED, "Safety code verified") }
     }
 
-    private suspend fun Batch.establishAsAccepter(c: ContactEntity, theirEkHex: String, groupId: String?) {
+    private suspend fun Batch.establishAsAccepter(c: ContactEntity, theirEkHex: String, groupId: String?, seen: Map<String, Long> = emptyMap()) {
         val keys = identity.keys()
         val ek = X25519.generate()
         val theirs = c.identityW()
@@ -321,7 +359,7 @@ class MessagingEngine @Inject constructor(
         val state = DoubleRatchet.initReceiver(root, ek.private, ek.public, ad)
         saveSession(c.id, state)
         contacts.upsert(c.copy(state = ContactState.ACCEPTED.name, theirEphemeral = null, pendingEphemeral = null))
-        send(c.target(), Frame.ContactAccept(identity.profileW(), ek.public.toHex(), theirEkHex), null)
+        send(c.target(), Frame.ContactAccept(identity.profileW(), ek.public.toHex(), theirEkHex, seen), null)
         onSessionEstablished(c.copy(state = ContactState.ACCEPTED.name), groupId)
     }
 
@@ -330,12 +368,12 @@ class MessagingEngine @Inject constructor(
         // People met through a group get a DM conversation once somebody actually writes.
         if (c.introducedBy == null) ensureDirectConversation(c)
         drainParked("session:${c.id}")
-        // A brand-new contact has never heard our presence: tell them now (queued until the ratchet can send).
-        sendToContact(c, content(dmId(c.id), 0, presenceBody(inForeground)), null)
+        // A brand-new contact has never heard our presence. Whoever accepted can't say it yet: that happens in flushPending.
+        sendToContact(c, content(dmId(c.id), 0, presenceBody(inForeground || elsewhere)), null)
     }
 
     /** Opens (creating if needed) the direct conversation with a contact. */
-    suspend fun openDirect(contactId: String): String = locked {
+    suspend fun openDirect(contactId: String): String = phone?.let { p -> dmId(contactId).also { if (conversations.get(it) == null) p.ask(Act.OpenDirect(contactId)) } } ?: locked {
         val c = contacts.get(contactId) ?: throw FetchException("Contact not found")
         ensureDirectConversation(c)
         dmId(contactId)
@@ -365,29 +403,33 @@ class MessagingEngine @Inject constructor(
             trace { "drop ${ev.id.take(8)}: ${e.message}" }
             return
         }
+        // Not under the lock: a large copy must not hold up messages.
+        (opened.frame as? Frame.Link)?.let { computers?.onPiece(opened.from, it.data); return }
         trace { "recv ${ev.id.take(8)} ${opened.frame::class.simpleName} from ${opened.from.sign.take(8)}" }
         try {
-            locked { handleFrame(opened.from, opened.frame, ev.id) }
+            locked { handleFrame(opened.from, opened.frame, ev.id, opened.timestamp) }
         } catch (e: Exception) {
             trace { "handle ${ev.id.take(8)} failed: $e" }
             throw e
         }
     }
 
-    private suspend fun Batch.handleFrame(from: IdentityW, frame: Frame, eventId: String) {
+    private suspend fun Batch.handleFrame(from: IdentityW, frame: Frame, eventId: String, sentAt: Long) {
         val existing = contacts.get(from.sign)
         if (existing?.state == ContactState.BLOCKED.name) return
         when (frame) {
             is Frame.ContactRequest -> onContactRequest(from, frame, existing)
             is Frame.ContactAccept -> onContactAccept(from, frame, existing)
             is Frame.GroupSessionInit -> onGroupSessionInit(from, frame, existing, eventId)
-            is Frame.Ratchet -> onRatchet(from, frame, existing, eventId)
+            is Frame.Ratchet -> onRatchet(from, frame, existing, eventId, sentAt)
+            is Frame.Renew -> onRenew(from, frame, existing)
             is Frame.GroupMessage -> onGroupMessage(from, frame, eventId)
             is Frame.GroupState -> applyGroupState(frame.group, from)
             is Frame.GroupLeave -> onGroupLeave(from, frame.groupId)
             is Frame.ServerChunk -> afterCommit += { rooms?.onFrame(from, frame) }
             is Frame.Call -> afterCommit += { calls?.onSignal(from, frame.signal) }
             is Frame.Peer -> afterCommit += { peers?.onPeer(from, frame.signal) }
+            is Frame.Link -> Unit
         }
     }
 
@@ -412,7 +454,7 @@ class MessagingEngine @Inject constructor(
             return
         }
         contacts.upsert(c)
-        afterCommit += { notifier.contactRequest(c.id, c.displayName) }
+        afterCommit += { notifier.contactRequest(c.id, c.displayName); line.tell(LinkMsg.News.Kind.CONTACT, c.id, c.displayName) }
     }
 
     private suspend fun Batch.onContactAccept(from: IdentityW, f: Frame.ContactAccept, existing: ContactEntity?) {
@@ -423,7 +465,9 @@ class MessagingEngine @Inject constructor(
         val root = SessionSetup.rootForRequester(keys.dhPrivate, myEkPriv, from.dh.hexToBytes(), f.ephemeral.hexToBytes())
         val ad = SessionSetup.associatedData(requester = keys.identity, accepter = from)
         var state = DoubleRatchet.initSender(root, f.ephemeral.hexToBytes(), ad)
+        val renewed = c.state == ContactState.ACCEPTED.name
         val updated = c.copy(
+            requestedAt = if (renewed) clock.now() else c.requestedAt,
             displayName = if (c.introducedBy == null) f.profile.name.take(64) else c.displayName,
             about = f.profile.about.take(280), avatar = f.profile.avatar ?: c.avatar, lookJson = f.profile.look?.json() ?: c.lookJson,
             state = ContactState.ACCEPTED.name, pendingEphemeral = null,
@@ -436,6 +480,7 @@ class MessagingEngine @Inject constructor(
         saveSession(c.id, state)
         send(updated.target(), msg.toFrame(), hello.messageId, track = true)
         onSessionEstablished(updated, null)
+        if (renewed) owed[c.id] = f.seen
         flushPending(updated)
     }
 
@@ -451,7 +496,7 @@ class MessagingEngine @Inject constructor(
         establishAsAccepter(c.copy(theirEphemeral = f.ephemeral), f.ephemeral, f.groupId)
     }
 
-    private suspend fun Batch.onRatchet(from: IdentityW, f: Frame.Ratchet, contact: ContactEntity?, eventId: String) {
+    private suspend fun Batch.onRatchet(from: IdentityW, f: Frame.Ratchet, contact: ContactEntity?, eventId: String, sentAt: Long) {
         val session = sessions.get(from.sign)
         if (contact == null || session == null) {
             park("session:${from.sign}", eventId, from, f)
@@ -462,6 +507,8 @@ class MessagingEngine @Inject constructor(
             DoubleRatchet.decrypt(before, RatchetMessage(f.header, f.ciphertext))
         } catch (e: Exception) {
             trace { "can't open a message from ${from.sign.take(8)}: ${e.message}" }
+            // One from before the last handshake is only late, and will be asked for by its number.
+            if (sentAt > (contact.requestedAt ?: 0)) askToRenew(contact)
             return
         }
         saveSession(contact.id, after)
@@ -619,15 +666,12 @@ class MessagingEngine @Inject constructor(
             afterCommit += { markRead(convId) }
         } else if (!conv.muted) {
             val s = settings.current()
-            if (s.notificationsEnabled) {
-                val title = if (conv.type == ConversationType.GROUP.name) conv.title else sender.shownName
-                val line = previewOf(kind.name, body, m.fx).orEmpty()
-                val text = when {
-                    !s.notificationPreview -> "New message"
-                    conv.type == ConversationType.GROUP.name -> "${sender.shownName}: $line"
-                    else -> line
-                }
-                afterCommit += { notifier.message(convId, title, text, sender.avatar) }
+            val title = if (conv.type == ConversationType.GROUP.name) conv.title else sender.shownName
+            val said = previewOf(kind.name, body, m.fx).orEmpty()
+            val text = if (conv.type == ConversationType.GROUP.name) "${sender.shownName}: $said" else said
+            afterCommit += {
+                line.tell(LinkMsg.News.Kind.MESSAGE, convId, title, text)
+                if (s.notificationsEnabled) notifier.message(convId, title, if (s.notificationPreview) text else "New message", sender.avatar)
             }
         }
     }
@@ -677,6 +721,7 @@ class MessagingEngine @Inject constructor(
         if (m.mine || m.expiresAt != null) return@locked
         val now = clock.now()
         messages.light(messageId, now, now + f.seconds.coerceIn(3, 60) * 1000L + AFTERGLOW)
+        phone?.let { it.tell(Act.OpenBurning(messageId)); return@locked }
         contacts.get(m.senderId)?.let { c ->
             val told = content(m.conversationId, 0, Body.Burned(listOf(messageId)))
             sendToContact(c, told, told.messageId)
@@ -697,7 +742,7 @@ class MessagingEngine @Inject constructor(
     // ───────────────────────── shared background ─────────────────────────
 
     /** Sets the background everybody in the chat may use. [value] is a preset, or empty with a [picture]; both empty removes it. */
-    suspend fun setShared(conversationId: String, value: String, picture: Body.Media? = null, localPath: String? = null) = locked {
+    suspend fun setShared(conversationId: String, value: String, picture: Body.Media? = null, localPath: String? = null): Unit = phone?.let { it.ask(Act.Share(conversationId, value, picture)); Unit } ?: locked {
         val conv = conversations.get(conversationId) ?: return@locked
         if (conv.left) throw FetchException("You're no longer in this group")
         val b = Body.Backdrop(value, maxOf(clock.now(), conv.sharedAt + 1), picture)
@@ -729,6 +774,7 @@ class MessagingEngine @Inject constructor(
     /** The chat with ourselves. It never leaves this phone. */
     suspend fun openSaved(): String {
         if (conversations.get(SAVED) == null) {
+            phone?.let { it.ask(Act.OpenSaved); return SAVED }
             conversations.upsert(ConversationEntity(id = SAVED, type = ConversationType.SELF.name, title = "Saved messages", avatar = null, peerId = null, lastMessageAt = clock.now()))
         }
         return SAVED
@@ -738,6 +784,8 @@ class MessagingEngine @Inject constructor(
     suspend fun forward(messageId: String, to: String): String {
         val m = messages.get(messageId) ?: throw FetchException("That message is gone")
         if (!forwardable(m)) throw FetchException("This message can't be forwarded")
+        // Only the phone has every picture and file.
+        phone?.let { p -> return newId().also { p.tell(Act.Forward(it, messageId, to)) } }
         if (to == SAVED) openSaved()
         val marked = to != SAVED
         return when (val b = contentFromEntity(m)?.body) {
@@ -750,25 +798,36 @@ class MessagingEngine @Inject constructor(
         }
     }
 
+    /** Sends what was written on a linked computer, under the number it has there. A second time does nothing. */
+    suspend fun sendFor(id: String, conversationId: String, body: Body) {
+        if (messages.get(id) != null) return retry(id)
+        if (conversationId == SAVED) openSaved()
+        when (body) {
+            is Body.Text -> sendMessage(conversationId, MessageKind.TEXT, body.text.take(MAX_TEXT), body.replyTo, body.threadRoot, null, body, id)
+            is Body.Media -> sendMedia(conversationId, body, body.inline?.let { mediaSink?.invoke(id, body.mime, it) }, id)
+            else -> throw FetchException("This can't be sent")
+        }
+    }
+
     /** Called by the media layer once the blob is inline-sized or uploaded. */
-    suspend fun sendMedia(conversationId: String, body: Body.Media, localPath: String?): String {
+    suspend fun sendMedia(conversationId: String, body: Body.Media, localPath: String?, id: String = newId()): String {
         val att = AttachmentJ(
             mime = body.mime, size = body.size, durationMs = body.durationMs, width = body.width, height = body.height,
             localPath = localPath, remoteUrl = body.url, sha256 = body.sha256, key = body.key?.b64(),
             waveform = body.waveform, caption = body.caption,
         )
-        return sendMessage(conversationId, kindOf(body), body.caption, body.replyTo, body.threadRoot, att.encode(), body)
+        return sendMessage(conversationId, kindOf(body), body.caption, body.replyTo, body.threadRoot, att.encode(), body, id)
     }
 
     private suspend fun sendMessage(
         conversationId: String, kind: MessageKind, text: String, replyTo: String?, threadRoot: String?,
-        attachment: String?, body: Body,
+        attachment: String?, body: Body, id: String = newId(),
     ): String = locked {
         val conv = conversations.get(conversationId) ?: throw FetchException("Conversation not found")
         if (conv.left) throw FetchException("You're no longer in this group")
-        val id = newId()
         val now = clock.now()
-        val seq = nextSeq(conversationId)
+        // Numbers are given out by the phone alone.
+        val seq = if (phone == null) nextSeq(conversationId) else 0
         val expiresIn = conv.disappearingSeconds
         val m = MessageEntity(
                 id = id, conversationId = conversationId, senderId = meIn(conv), mine = true, kind = kind.name, body = text,
@@ -780,7 +839,7 @@ class MessagingEngine @Inject constructor(
         messages.insert(m)
         conversations.touch(conversationId, now)
         conversations.setDraft(conversationId, null)
-        deliver(conv, Content(id, conversationId, seq, now, body, m.expiresIn), id)
+        phone?.tell(Act.Send(id, conversationId, body), id) ?: deliver(conv, Content(id, conversationId, seq, now, body, m.expiresIn), id)
         id
     }
 
@@ -833,7 +892,8 @@ class MessagingEngine @Inject constructor(
         if (!m.mine) return@locked
         messages.setState(messageId, DeliveryState.SENDING.name)
         val conv = conversations.get(m.conversationId) ?: return@locked
-        contentFromEntity(m)?.let { deliver(conv, it, m.id) }
+        val c = contentFromEntity(m) ?: return@locked
+        phone?.tell(Act.Send(messageId, conv.id, c.body), messageId) ?: deliver(conv, c, m.id)
     }
 
     suspend fun editMessage(messageId: String, text: String) = locked {
@@ -842,6 +902,7 @@ class MessagingEngine @Inject constructor(
         val clean = text.trim().take(MAX_TEXT)
         if (clean.isEmpty() || clean == m.body) return@locked
         messages.edit(messageId, m.senderId, clean, clock.now())
+        phone?.let { it.tell(Act.Edit(messageId, clean)); return@locked }
         val conv = conversations.get(m.conversationId) ?: return@locked
         deliverTracked(conv, Body.Edit(messageId, clean))
     }
@@ -855,20 +916,25 @@ class MessagingEngine @Inject constructor(
             messages.markDeleted(messageId, m.senderId)
             reactions.deleteFor(listOf(messageId))
         }
+        phone?.let { it.tell(Act.DeleteForAll(messageId)); return@locked }
         deliverTracked(conv, Body.Delete(messageId))
     }
 
     suspend fun deleteForMe(messageId: String) = locked {
         messages.deleteAll(listOf(messageId))
         reactions.deleteFor(listOf(messageId))
+        phone?.tell(Act.DeleteForMe(messageId)) ?: Unit
     }
 
-    suspend fun toggleReaction(messageId: String, emoji: String) = locked {
+    /** [on]: sets it or takes it back whatever is there; otherwise it changes. */
+    suspend fun toggleReaction(messageId: String, emoji: String, on: Boolean? = null) = locked {
         val m = messages.get(messageId)?.takeIf { !it.deleted } ?: return@locked
         val conv = conversations.get(m.conversationId) ?: return@locked
         val mine = meIn(conv)
         val existing = reactions.count(messageId, mine, emoji) > 0
+        if (on == existing) return@locked
         if (existing) reactions.delete(messageId, mine, emoji) else reactions.upsert(ReactionEntity(messageId, mine, emoji, clock.now()))
+        phone?.let { it.tell(Act.React(messageId, emoji, !existing)); return@locked }
         deliverTracked(conv, Body.React(messageId, emoji, remove = existing))
     }
 
@@ -879,17 +945,21 @@ class MessagingEngine @Inject constructor(
         val now = clock.now()
         if (active && now - lastTypingSent < 3_000) return
         lastTypingSent = if (active) now else 0
+        phone?.let { return it.say(LinkMsg.Typing(conversationId, active)) }
         locked {
             val conv = conversations.get(conversationId) ?: return@locked
             deliver(conv, content(conversationId, 0, Body.Typing(active)), null)
         }
     }
 
-    suspend fun markRead(conversationId: String) {
-        val unread = messages.unread(conversationId)
+    /** [until]: only what had arrived by then. */
+    suspend fun markRead(conversationId: String, until: Long = Long.MAX_VALUE) {
+        val unread = messages.unread(conversationId).filter { it.receivedAt <= until }
         if (unread.isEmpty()) return
         messages.markRead(unread.map { it.id }, clock.now())
         notifier.cancel(conversationId)
+        phone?.let { return it.tell(Act.Read(conversationId, unread.maxOf { m -> m.receivedAt })) }
+        line.tell(LinkMsg.News.Kind.SEEN, conversationId)
         if (!settings.current().sendReadReceipts) return
         locked {
             val conv = conversations.get(conversationId) ?: return@locked
@@ -912,7 +982,7 @@ class MessagingEngine @Inject constructor(
         toggleReaction(messageId, emoji)
     }
 
-    suspend fun setDisappearing(conversationId: String, seconds: Long) = locked {
+    suspend fun setDisappearing(conversationId: String, seconds: Long): Unit = phone?.let { it.ask(Act.Disappearing(conversationId, seconds)); Unit } ?: locked {
         val conv = conversations.get(conversationId) ?: return@locked
         conversations.setDisappearing(conversationId, seconds)
         systemMessage(conversationId, SystemEvent.DISAPPEARING_CHANGED, "You set disappearing messages to ${formatDuration(seconds)}")
@@ -920,7 +990,8 @@ class MessagingEngine @Inject constructor(
     }
 
     suspend fun screenshotTaken(conversationId: String) {
-        if (!settings.current().screenshotNotice) return
+        // A computer doesn't notice them.
+        if (!settings.current().screenshotNotice || phone != null) return
         locked {
             val conv = conversations.get(conversationId) ?: return@locked
             if (conv.type == ConversationType.ROOM.name) return@locked
@@ -930,7 +1001,7 @@ class MessagingEngine @Inject constructor(
     }
 
     /** Tells contacts and servers what we look like now. [parts]: the banner or moving picture changed too. */
-    suspend fun broadcastProfile(parts: Boolean = true) = locked {
+    suspend fun broadcastProfile(parts: Boolean = true): Unit = if (phone != null) Unit else locked {
         val profile = identity.profileW()
         contacts.accepted().forEach { c ->
             sendToContact(c, content(dmId(c.id), 0, Body.ProfileUpdate(profile)), null)
@@ -951,13 +1022,26 @@ class MessagingEngine @Inject constructor(
     /** Online/offline as the user allows. Invisible users always look offline. */
     suspend fun broadcastPresence(foreground: Boolean) {
         inForeground = foreground
-        val body = presenceBody(foreground)
+        phone?.let { return it.active(foreground) }
+        val body = presenceBody(foreground || elsewhere)
         trace { "broadcast presence ${body.status} (foreground=$foreground)" }
         locked { contacts.accepted().forEach { c -> sendToContact(c, content(dmId(c.id), 0, body), null) } }
         rooms?.onPresence(body.status != PresenceStatus.OFFLINE.name)
     }
 
-    @Volatile private var inForeground = false
+    @Volatile var inForeground = false
+        private set
+    /** Fetch is open on a computer linked to this phone. */
+    @Volatile private var elsewhere = false
+
+    suspend fun setElsewhere(on: Boolean) {
+        if (elsewhere == on) return
+        elsewhere = on
+        broadcastPresence(inForeground)
+    }
+
+    /** After something about our being online was set differently. */
+    suspend fun announce() = broadcastPresence(inForeground)
 
     /** Tracks whether the app is on screen even before an identity exists (onboarding), so the first session starts "online". */
     fun setForeground(foreground: Boolean) { inForeground = foreground }
@@ -978,6 +1062,7 @@ class MessagingEngine @Inject constructor(
         val clean = title.trim().ifEmpty { throw FetchException("Name the group") }
         if (memberIds.isEmpty()) throw FetchException("Pick at least one person")
         if (memberIds.size > MAX_GROUP - 1) throw FetchException("Groups hold up to $MAX_GROUP people")
+        phone?.let { return it.ask(Act.CreateGroup(clean, memberIds, avatar)) }
         return locked {
             val keys = identity.keys()
             val members = mutableListOf(GroupMemberW(keys.identity, identity.profileW(false).name, "owner"))
@@ -992,7 +1077,7 @@ class MessagingEngine @Inject constructor(
         }
     }
 
-    suspend fun addMembers(groupId: String, contactIds: List<String>) = editGroup(groupId) { g ->
+    suspend fun addMembers(groupId: String, contactIds: List<String>): Unit = phone?.let { it.ask(Act.AddMembers(groupId, contactIds)); Unit } ?: editGroup(groupId) { g ->
         val existing = g.members.map { it.identity.sign }.toSet()
         val added = contactIds.filter { it !in existing }.mapNotNull { contacts.get(it) }
             .map { GroupMemberW(it.identityW(), it.displayName, "member", introducedBy = me) }
@@ -1000,17 +1085,17 @@ class MessagingEngine @Inject constructor(
         g.copy(members = g.members + added)
     }
 
-    suspend fun removeMember(groupId: String, memberId: String) = editGroup(groupId) { g ->
+    suspend fun removeMember(groupId: String, memberId: String): Unit = phone?.let { it.ask(Act.RemoveMember(groupId, memberId)); Unit } ?: editGroup(groupId) { g ->
         val target = g.members.firstOrNull { it.identity.sign == memberId } ?: return@editGroup g
         if (target.role == "owner") throw FetchException("The owner can't be removed")
         g.copy(members = g.members - target)
     }
 
-    suspend fun setAdmin(groupId: String, memberId: String, admin: Boolean) = editGroup(groupId) { g ->
+    suspend fun setAdmin(groupId: String, memberId: String, admin: Boolean): Unit = phone?.let { it.ask(Act.SetAdmin(groupId, memberId, admin)); Unit } ?: editGroup(groupId) { g ->
         g.copy(members = g.members.map { if (it.identity.sign == memberId && it.role != "owner") it.copy(role = if (admin) "admin" else "member") else it })
     }
 
-    suspend fun renameGroup(groupId: String, title: String) = editGroup(groupId) { g ->
+    suspend fun renameGroup(groupId: String, title: String): Unit = phone?.let { it.ask(Act.RenameGroup(groupId, title)); Unit } ?: editGroup(groupId) { g ->
         g.copy(title = title.trim().ifEmpty { g.title }.take(64))
     }
 
@@ -1026,7 +1111,7 @@ class MessagingEngine @Inject constructor(
         publishGroup(signed, current)
     }
 
-    suspend fun leaveGroup(groupId: String) = locked {
+    suspend fun leaveGroup(groupId: String): Unit = phone?.let { it.ask(Act.LeaveGroup(groupId)); Unit } ?: locked {
         val conv = conversations.get(groupId) ?: return@locked
         val g = conv.groupJson?.let(::decodeGroup) ?: return@locked
         g.members.filter { it.identity.sign != me }.forEach { m -> send(m.identity.target(), Frame.GroupLeave(groupId), null) }
@@ -1169,9 +1254,84 @@ class MessagingEngine @Inject constructor(
         return c
     }
 
+    // ───────────────────────── mending ─────────────────────────
+
+    /** What a contact had from us when we agreed on a new session. The rest is sent as soon as it can carry messages. */
+    private val owed = java.util.concurrent.ConcurrentHashMap<String, Map<String, Long>>()
+
+    /** How long to wait for an answer before asking again. */
+    var renewInterval = 10 * 60_000L
+    /** Two failures close together have the same cause. */
+    var renewPause = 60_000L
+
+    /** Our copy of the session and theirs have parted. Nothing opens any more until both start a new one. */
+    private suspend fun Batch.askToRenew(c: ContactEntity) {
+        if (c.state != ContactState.ACCEPTED.name) return
+        val now = clock.now()
+        if (now - (c.requestedAt ?: 0) in 0 until (if (c.pendingEphemeral != null) renewInterval else renewPause)) return
+        trace { "asking ${c.id.take(8)} for a new session" }
+        val ek = X25519.generate()
+        contacts.upsert(c.copy(pendingEphemeral = ek.private.toHex(), requestedAt = now))
+        send(c.target(), Frame.Renew(ek.public.toHex(), now, seenFrom(c)), null)
+    }
+
+    private suspend fun Batch.onRenew(from: IdentityW, f: Frame.Renew, existing: ContactEntity?) {
+        val c = existing?.takeIf { it.state == ContactState.ACCEPTED.name } ?: return
+        // A copy of an old request, sent again by somebody else, must not break a good session.
+        val last = c.requestedAt ?: 0
+        val waiting = c.pendingEphemeral != null && clock.now() - last < renewInterval
+        // Both noticed at once: the lower key waits for the answer to its own.
+        if (waiting && from.sign > me) return
+        if (!waiting && f.timestamp <= last) return
+        trace { "new session for ${from.sign.take(8)}" }
+        owed[c.id] = f.seen
+        establishAsAccepter(c.copy(requestedAt = f.timestamp), f.ephemeral, null, seenFrom(c))
+    }
+
+    private suspend fun sharedGroups(c: ContactEntity) = conversations.groups().filter { g -> !g.left && groups.members(g.id).any { it.memberId == c.id } }.map { it.id }
+
+    private suspend fun seenFrom(c: ContactEntity): Map<String, Long> = (listOf("" to dmId(c.id)) + sharedGroups(c).map { it to it }).associate { (name, conv) ->
+        val s = GapTracker.decode(sequences.get(conv, c.id)?.gapState)
+        name to maxOf(s.contiguous, s.ahead.maxOrNull() ?: 0)
+    }
+
+    /** Sends whatever [c] doesn't have, and catches up with our own numbers if they know more of them than we do. */
+    private suspend fun Batch.settleOwed(c: ContactEntity) {
+        val seen = owed.remove(c.id) ?: return
+        val shared = sharedGroups(c)
+        var behind = false
+        val late = mutableListOf<Pair<String, MessageEntity>>()
+        seen.forEach { (name, theirs) ->
+            val conv = if (name.isEmpty()) dmId(c.id) else name.takeIf { it in shared } ?: return@forEach
+            if (theirs !in 0..MAX_SEEN) return@forEach
+            val row = sequences.get(conv, "me")
+            if (theirs >= (row?.nextSendSeq ?: 1)) {
+                // We went back in time: these numbers are taken, and what we wrote since then was thrown away as old.
+                behind = true
+                val again = messages.unconfirmed(conv, theirs)
+                sequences.upsert(SequenceEntity(conv, "me", row?.gapState ?: "0", null, theirs + 1))
+                again.forEach { messages.renumber(it, nextSeq(conv)) }
+            }
+            messages.mineInRange(conv, theirs + 1, Long.MAX_VALUE).takeLast(500).forEach { late += conv to it }
+        }
+        // Everyone has already seen this part of our group keys, so new ones are needed.
+        if (behind) conversations.groups().filter { !it.left }.forEach { g -> distributeChain(g.id, newMyChain(g.id), groups.members(g.id).map { it.memberId }) }
+        late.forEach { (conv, m) ->
+            val content = contentFromEntity(m) ?: return@forEach
+            conversations.get(conv)?.let { deliver(it, content, m.id, onlyTo = listOf(c.id)) }
+        }
+        if (behind) afterCommit += { renewAll(except = c.id) }
+    }
+
+    /** After going back to a backup every session is out of date, not only the first one that shows it. */
+    private suspend fun renewAll(except: String? = null) = locked {
+        contacts.all().filter { it.id != except && it.state == ContactState.ACCEPTED.name && sessions.get(it.id) != null }.forEach { askToRenew(it) }
+    }
+
     // ───────────────────────── reliability ─────────────────────────
 
     private suspend fun Batch.flushPending(c: ContactEntity) {
+        sendToContact(c, content(dmId(c.id), 0, presenceBody(inForeground || elsewhere)), null)
         sendParts(c, removed = false)
         deliverShared()
         // Hand them our sender keys for every group we share.
@@ -1180,6 +1340,7 @@ class MessagingEngine @Inject constructor(
                 myChain(g.id)?.let { distributeChain(g.id, it, listOf(c.id)) }
             }
         }
+        settleOwed(c)
         val conv = conversations.get(dmId(c.id)) ?: return
         messages.getAll(messages.sendingIds(conv.id)).forEach { m -> contentFromEntity(m)?.let { sendToContact(c, it, m.id) } }
     }
@@ -1248,6 +1409,11 @@ class MessagingEngine @Inject constructor(
         all + (conversationId to conv)
     }
 
+    /** On a linked computer: who the phone sees writing. */
+    fun showTyping(all: Map<String, List<String>>) { val end = clock.now() + 8_000; _typing.value = all.mapValues { (_, names) -> names.associateWith { end } } }
+    fun showError(text: String) { _errors.tryEmit(text) }
+    suspend fun failed(messageId: String) = messages.advanceState(listOf(messageId), DeliveryState.FAILED.name, listOf(DeliveryState.SENDING.name))
+
     private fun expireTyping() {
         val now = clock.now()
         _typing.update { all -> all.mapValues { (_, v) -> v.filterValues { it > now } }.filterValues { it.isNotEmpty() } }
@@ -1279,7 +1445,7 @@ class MessagingEngine @Inject constructor(
             events.unpark(p.eventId)
             val from = runCatching { WireJson.decodeFromString(IdentityW.serializer(), p.fromSign) }.getOrNull() ?: return@forEach
             val frame = runCatching { WireJson.decodeFromString(Frame.serializer(), p.frameJson) }.getOrNull() ?: return@forEach
-            handleFrame(from, frame, p.eventId)
+            handleFrame(from, frame, p.eventId, p.receivedAt)
         }
     }
 
@@ -1363,6 +1529,7 @@ class MessagingEngine @Inject constructor(
         const val MAX_TEXT = 8_000
         const val MAX_GROUP = 64
         private const val GAP_GRACE = 30_000L
+        private const val MAX_SEEN = 1_000_000_000L
         private const val GAP_RETRY = 5 * 60_000L
 
         fun dmId(contactId: String) = "dm:$contactId"

@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fetch.core.data.LibraryRepository
 import com.fetch.core.database.StickerEntity
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -138,10 +139,10 @@ fun StickerPanel(
             }
         } else if (shown.isEmpty()) {
             when (shelf) {
-                Shelf.FAVOURITE -> Empty("Tap the pencil and then a sticker to keep it here.", null) {}
+                Shelf.FAVOURITE -> Empty("${Device.TAP} the pencil and then a sticker to keep it here.", null) {}
                 Shelf.MINE -> Empty("Turn any picture or GIF into a sticker.", "Make one") { picker.launch(images) }
-                Shelf.OTHERS -> Empty("Hold a sticker somebody sent you and save it.", null) {}
-                else -> Empty("On a server, hold a message with its sticker or :emoji: and save it. Then you can use it anywhere.", null) {}
+                Shelf.OTHERS -> Empty("${Device.HOLD} a sticker somebody sent you and save it.", null) {}
+                else -> Empty("On a server, ${Device.HOLD.lowercase()} a message with its sticker or :emoji: and save it. Then you can use it anywhere.", null) {}
             }
         } else {
             LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
@@ -164,7 +165,7 @@ fun StickerPanel(
                 }
             }
             ListRow(if (s.favourite) "Remove from favourites" else "Add to favourites", icon = FetchIcons.Star, onClick = { onFavourite(s); options = null })
-            ListRow("Delete from this phone", icon = FetchIcons.Trash, destructive = true, onClick = { onDrop(s); options = null })
+            ListRow("Delete from this ${Device.NAME}", icon = FetchIcons.Trash, destructive = true, onClick = { onDrop(s); options = null })
         }
     }
 }

@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import com.fetch.core.common.VoiceMorph
 import com.fetch.core.data.AudioFiles
 import com.fetch.core.data.Pcm
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -118,7 +119,7 @@ fun VoiceSheet(recorder: VoiceRecorder, newFile: () -> File, onSend: (File, Long
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.width((8 + 120 * level).dp).height(3.dp).clip(CircleShape).background(if (recording) c.text else c.surfaceHighest))
                 Spacer(Modifier.height(8.dp))
-                Text(if (busy) "one moment…" else if (recording) clock(elapsed) else "Tap to record. You can change your voice afterwards.", style = Fetch.type.small, color = c.textSecondary)
+                Text(if (busy) "one moment…" else if (recording) clock(elapsed) else "${Device.TAP} to record. You can change your voice afterwards.", style = Fetch.type.small, color = c.textSecondary)
                 Spacer(Modifier.height(16.dp))
             } else {
                 val wave = remember(r) { r?.let { AudioFiles.waveform(it) } ?: List(48) { 4 } }

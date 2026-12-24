@@ -26,8 +26,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
-enum class Preset(val key: String, val label: String) {
-    NONE("none", "None"),
+enum class Preset(val key: String, val label: String, /** Moves, and can stand behind the whole app. */ val alive: Boolean = false) {
+    NONE("plain", "None"),
+    SPACE("space", "Space", true),
+    LEAF("leaf", "Leaf", true),
+    LINKS("links", "Constellation", true),
+    CONTOURS("contours", "Contours", true),
+    SHOWER("shower", "Rain", true),
+    MOIRE("moire", "Moiré", true),
     GRID("grid", "Grid"),
     DOTS("dots", "Dots"),
     SCAN("scan", "Scanlines"),
@@ -42,19 +48,20 @@ enum class Preset(val key: String, val label: String) {
 const val SHARED_PICTURE = "image"
 
 fun presetOf(value: String?): Preset? =
-    value?.removePrefix("preset:")?.let { k -> Preset.entries.firstOrNull { it.key == k } }
+    value?.removePrefix("preset:")?.let { if (it == "none") Preset.NONE.key else it }?.let { k -> Preset.entries.firstOrNull { it.key == k } }
 
 /**
- * The chat wallpaper. Presets are drawn faintly; a custom photo gets a black scrim
+ * The chat wallpaper; null continues what is behind the app. Presets are drawn faintly; a custom photo gets a black scrim
  * strong enough that light text keeps a 7:1 contrast over its average brightness.
  */
 @Composable
-fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null) {
+fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null, /** A sample on a small tile. */ small: Boolean = false) {
     val c = Fetch.colors
     val ink = tint ?: Color.White
+    val scene = presetOf(value)?.takeIf { it.alive }
+    if (value == null || scene != null) return Box(modifier.fillMaxSize().scenery(quiet = !small, scene = scene, tint = tint, small = small))
     Box(modifier.fillMaxSize().background(c.bg)) {
         when {
-            value == null -> {}
             value == SHARED_PICTURE -> if (picture != null) PhotoBackground(picture.contentHashCode()) { loadWithLuminance(picture) }
             value.startsWith("image:") -> value.removePrefix("image:").substringBefore("?v=").let { path -> PhotoBackground(path) { loadWithLuminance(path) } }
             else -> when (presetOf(value)) {

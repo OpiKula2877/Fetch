@@ -198,13 +198,13 @@ class ServerCoreTest {
 
     init { EngineTrace.enabled = true }
 
-    private suspend fun joinAll(host: Phone, server: String, vararg guests: Phone) = guests.forEach { g ->
+    private suspend fun joinAll(host: Phone, server: String, vararg guests: Phone, ms: Long = 15_000) = guests.forEach { g ->
         val code = host.core.invite(server, 1, 0)
         g.core.join(code)
         until("${g.name} asks to join") { host.private(server)?.requests?.any { it.id == g.id } == true }
         assertEquals("PENDING", g.row(server)!!.status)
         host.core.admin(server, ServerOp.Decide(g.id, true))
-        until("${g.name} is in") { g.row(server)?.status == "ACTIVE" && (g.row(server)?.syncedAt ?: 0) > 0 }
+        until("${g.name} is in", ms) { g.row(server)?.status == "ACTIVE" && (g.row(server)?.syncedAt ?: 0) > 0 }
     }
 
     @Test fun invite_approve_chat_andPictures() = runBlocking {
@@ -282,6 +282,34 @@ class ServerCoreTest {
         ada.online()
         until("host collects them") { ada.texts(room).takeLast(5) == (0 until 5).map { "w$it" } }
         until("and confirms") { bruno.log(room).filter { it.mine }.all { it.state == "DELIVERED" } }
+    }
+
+    @Test fun aServerWhoseHostIsOff_canBeLeft_andTheHostHearsLater() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val server = ada.core.create("Den", 0)
+        joinAll(ada, server, bruno)
+        val room = ada.general(server)
+        ada.say(room, "hello")
+        until("history") { bruno.texts(room) == listOf("hello") }
+        ada.offline()
+        bruno.core.drop(server)
+        assertNull("gone right away", bruno.row(server))
+        assertTrue("with its history", bruno.log(room).isEmpty())
+        ada.say(room, "anybody?")
+        assertNotNull("the host doesn't know yet", ada.state(server)!!.member(bruno.id))
+        ada.online()
+        until("the host hears") { ada.state(server)!!.member(bruno.id) == null }
+        delay(600)
+        assertNull("and it stays away", bruno.row(server))
+        // A server we were never let into has nobody to tell.
+        val other = ada.core.create("Attic", 0)
+        bruno.core.join(ada.core.invite(other, 1, 0))
+        bruno.core.drop(other)
+        assertNull(bruno.row(other))
+        // One's own is deleted, not dropped.
+        assertTrue(runCatching { ada.core.drop(server) }.isFailure)
+        assertNotNull(ada.row(server))
     }
 
     private fun bot(vararg rules: BotRuleW): ServerOp.PutBot {
@@ -606,7 +634,8 @@ class ServerCoreTest {
         repeat(600) { ada.say(room, "message number $it with some words in it") }
         val before = relay.stored.size
         val bruno = Phone("Bruno").apply { online() }
-        joinAll(ada, server, bruno)
+        // The history comes along, and an emulator on a busy computer needs a while to write it down.
+        joinAll(ada, server, bruno, ms = 60_000)
         until("all there", 30_000) { bruno.log(room).size == 600 }
         val events = relay.stored.size - before
         assertTrue("600 messages came in $events events", events < 40)

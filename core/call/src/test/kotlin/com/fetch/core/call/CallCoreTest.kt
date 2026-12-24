@@ -340,6 +340,39 @@ class CallCoreTest {
         assertTrue(a.state!!.people.isEmpty())
     }
 
+    @Test fun whoLeavesARoomRightAwayIsGone() = test {
+        val room = "srv:s:r"
+        // Whichever of the two has to make the offer.
+        listOf("a" to "b", "b" to "a").forEach { (first, second) ->
+            val stays = phone(first); val goes = phone(second)
+            group(room, "a", "b")
+            stays.core.start(room, false); pass(1_000)
+            goes.core.start(room, false); pass(60)
+            goes.core.hangUp(); pass(1_000)
+            assertTrue("$second is still there", stays.state!!.people.isEmpty())
+            stays.core.hangUp(); pass(1_000)
+        }
+    }
+
+    @Test fun aGoodbyeThatOvertakesTheGreetingCounts() = test {
+        val room = "srv:s:r"
+        listOf("a" to "b", "b" to "a").forEach { (first, second) ->
+            val stays = phone(first); val goes = phone(second); val watches = phone("c")
+            group(room, "a", "b", "c")
+            latency = { if (it is CallSignal.Here || it is CallSignal.Sdp) 900 else 40 }
+            stays.core.start(room, false); pass(2_000)
+            goes.core.start(room, false); pass(10)
+            goes.core.hangUp(); pass(3_000)
+            assertTrue("$second is still there", stays.state!!.people.isEmpty())
+            assertEquals(setOf(first), watches.core.ongoing.value[room]!!.people.keys)
+            // Coming back is a new stay.
+            latency = { 40 }
+            goes.core.start(room, false); pass(3_000)
+            assertEquals(setOf(second), stays.connected)
+            goes.core.hangUp(); stays.core.hangUp(); pass(3_000)
+        }
+    }
+
     @Test fun whoMayNotSpeakIsNotHeard() = test {
         val room = "srv:s:r"
         val a = phone("a"); val b = phone("b")

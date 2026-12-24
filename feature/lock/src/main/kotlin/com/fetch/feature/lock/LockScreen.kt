@@ -1,9 +1,5 @@
 package com.fetch.feature.lock
 
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
-import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
-import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,11 +14,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -123,33 +116,11 @@ class LockViewModel @Inject constructor(
 fun LockScreen(onWiped: () -> Unit, vm: LockViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val length = vm.pinLength
-    val context = LocalContext.current
     val c = Fetch.colors
     LaunchedEffect(state.wiped) { if (state.wiped) onWiped() }
 
-    val activity = context as? FragmentActivity
-    val canBio = remember(activity) {
-        activity != null && BiometricManager.from(activity).canAuthenticate(BIOMETRIC_STRONG or BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
-    }
-    val prompt: () -> Unit = {
-        if (activity != null) {
-            val p = BiometricPrompt(
-                activity,
-                ContextCompat.getMainExecutor(activity),
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = vm.biometricOk()
-                },
-            )
-            p.authenticate(
-                BiometricPrompt.PromptInfo.Builder()
-                    .setTitle("Unlock Fetch")
-                    .setNegativeButtonText("Use PIN")
-                    .setAllowedAuthenticators(BIOMETRIC_STRONG or BIOMETRIC_WEAK)
-                    .build(),
-            )
-        }
-    }
-    LaunchedEffect(state.biometric, canBio) { if (state.biometric && canBio) prompt() }
+    val prompt = rememberBiometrics(vm::biometricOk)
+    LaunchedEffect(state.biometric, prompt != null) { if (state.biometric) prompt?.invoke() }
 
     Column(
         Modifier
@@ -172,7 +143,7 @@ fun LockScreen(onWiped: () -> Unit, vm: LockViewModel = hiltViewModel()) {
         PinPad(
             onDigit = vm::digit,
             onDelete = vm::delete,
-            extra = if (state.biometric && canBio) {
+            extra = if (state.biometric && prompt != null) {
                 { IconBtn(FetchIcons.Fingerprint, "Unlock with biometrics", prompt, tint = c.text, size = 56.dp, iconSize = 24.dp) }
             } else null,
         )

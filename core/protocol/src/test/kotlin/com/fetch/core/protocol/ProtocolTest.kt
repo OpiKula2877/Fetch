@@ -23,6 +23,20 @@ class ProtocolTest {
         return LocalKeys(sign.private, dh.private, inbox, IdentityW(sign.public.toHex(), dh.public.toHex(), Schnorr.publicKey(inbox).toHex()))
     }
 
+    /** What 1.1 knew of a look. */
+    @kotlinx.serialization.Serializable
+    private data class OldLook(@kotlinx.serialization.SerialName("c") val accent: Long = 0, @kotlinx.serialization.SerialName("x") val effect: String = "")
+
+    @Test
+    fun aLookWithABanner_isReadByOlderVersions_andTheOtherWayRound() {
+        val now = ProfileLookW(accent = 5, effect = "rain", banner = "devil")
+        val text = WireJson.encodeToString(ProfileLookW.serializer(), now)
+        assertEquals(now, WireJson.decodeFromString(ProfileLookW.serializer(), text))
+        assertEquals(OldLook(5, "rain"), WireJson.decodeFromString(OldLook.serializer(), text))
+        assertEquals(ProfileLookW(accent = 5, effect = "rain"), WireJson.decodeFromString(ProfileLookW.serializer(), WireJson.encodeToString(OldLook.serializer(), OldLook(5, "rain"))))
+        assertFalse("nobody pays for a banner they don't have", "\"b\"" in WireJson.encodeToString(ProfileLookW.serializer(), ProfileLookW(accent = 5)))
+    }
+
     @Test
     fun contactCode_roundTrips_andDetectsTypos() {
         val k = newKeys()

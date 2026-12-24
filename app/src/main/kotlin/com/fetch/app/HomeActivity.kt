@@ -1,5 +1,6 @@
 package com.fetch.app
 
+import com.fetch.core.designsystem.SceneHost
 import com.fetch.core.designsystem.tintOrNull
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.view.WindowInsetsControllerCompat
@@ -100,10 +101,11 @@ class HomeActivity : FragmentActivity() {
             var introDone by rememberSaveable { mutableStateOf(app.introPlayed) }
             var previewIntro by remember { mutableStateOf(false) }
             LaunchedEffect(introDone) { if (introDone) bars.show(WindowInsetsCompat.Type.systemBars()) }
+            val saving = savesPower()
             val s = settings ?: return@setContent
             FetchTheme(Color(s.accent), s.accent2.tintOrNull(), s.tone, s.textScale / 100f, s.motion && animated) {
                 val covered = (locked && me != null) || !introDone
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, running = animated && !covered && !saving, Modifier.fillMaxSize().background(Color.Black)) {
                     // Behind the lock nothing may be read out: TalkBack and other accessibility services
                     // would otherwise see the chats under the lock screen.
                     Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {

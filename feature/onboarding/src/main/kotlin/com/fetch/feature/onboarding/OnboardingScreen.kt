@@ -1,5 +1,6 @@
 package com.fetch.feature.onboarding
 
+import com.fetch.core.designsystem.scenery
 import android.Manifest
 import android.net.Uri
 import android.os.Build
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
@@ -63,7 +65,7 @@ import kotlin.random.Random
 fun OnboardingRoute(onDone: () -> Unit, onRestored: () -> Unit, vm: OnboardingViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(state.restored) { if (state.restored) onRestored() }
-    BackHandler(enabled = state.step == OnboardingStep.NAME || state.step == OnboardingStep.RESTORE) { vm.go(OnboardingStep.WELCOME) }
+    BackHandler(enabled = state.step == OnboardingStep.NAME || state.step == OnboardingStep.RESTORE || state.step == OnboardingStep.LINK) { vm.go(OnboardingStep.WELCOME) }
     OnboardingScreen(state, vm, onDone)
 }
 
@@ -73,7 +75,7 @@ private fun OnboardingScreen(state: OnboardingState, vm: OnboardingViewModel, on
     Column(
         Modifier
             .fillMaxSize()
-            .background(c.bg)
+            .scenery()
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -88,11 +90,12 @@ private fun OnboardingScreen(state: OnboardingState, vm: OnboardingViewModel, on
             label = "step",
         ) { step ->
             when (step) {
-                OnboardingStep.WELCOME -> Welcome(onCreate = { vm.go(OnboardingStep.NAME) }, onRestore = { vm.go(OnboardingStep.RESTORE) })
+                OnboardingStep.WELCOME -> Welcome(onCreate = { vm.go(OnboardingStep.NAME) }, onRestore = { vm.go(OnboardingStep.RESTORE) }, onLink = { vm.go(OnboardingStep.LINK) })
                 OnboardingStep.NAME -> NameStep(state, vm)
                 OnboardingStep.GENERATING -> Generating()
                 OnboardingStep.CARD -> CardStep(state, onDone)
                 OnboardingStep.RESTORE -> RestoreStep(state, vm)
+                OnboardingStep.LINK -> LinkPhoneStep(onDone) { vm.go(OnboardingStep.WELCOME) }
             }
         }
     }
@@ -118,23 +121,28 @@ private fun Header(step: OnboardingStep) {
             OnboardingStep.GENERATING -> "02 / 03"
             OnboardingStep.CARD -> "03 / 03"
             OnboardingStep.RESTORE -> "restore"
+            OnboardingStep.LINK -> "link"
         }
         Text(label, style = Fetch.type.meta, color = c.textMuted)
     }
 }
 
 @Composable
-private fun Welcome(onCreate: () -> Unit, onRestore: () -> Unit) {
+private fun Welcome(onCreate: () -> Unit, onRestore: () -> Unit, onLink: () -> Unit) {
     val c = Fetch.colors
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Spacer(Modifier.weight(1f))
         Text("Private messages.\nNo one in the middle.", style = Fetch.type.display, color = c.text)
         Spacer(Modifier.height(28.dp))
-        Point("no servers", "Messages travel sealed through public relays and live only on your phones.")
-        Point("your keys", "Generated here, kept in the Android keystore, never uploaded.")
+        Point("no servers", "Messages travel sealed through public relays and live only on your devices.")
+        Point("your keys", "Generated here, kept in ${Device.KEYSTORE}, never uploaded.")
         Point("your call", "People need your code and password, and you still approve every request.")
         Spacer(Modifier.weight(1.2f))
-        FetchButton("Create identity", onCreate, Modifier.fillMaxWidth())
+        if (Device.PC) {
+            FetchButton("Link my phone", onLink, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+        }
+        FetchButton("Create identity", onCreate, Modifier.fillMaxWidth(), secondary = Device.PC)
         Spacer(Modifier.height(10.dp))
         FetchButton("Restore from backup", onRestore, Modifier.fillMaxWidth(), secondary = true)
         Spacer(Modifier.height(16.dp))
@@ -292,6 +300,13 @@ private fun RestoreStep(state: OnboardingState, vm: OnboardingViewModel) {
             onDone = vm::restore,
             error = state.error,
         )
+        if (Device.PC) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Use this only if the account no longer runs on your phone. Two devices with the same keys get in each other's way, and messages stop opening on both. To have it on both, choose Link my phone.",
+                style = Fetch.type.small, color = c.text,
+            )
+        }
         Spacer(Modifier.weight(1f))
         FetchButton("Restore", vm::restore, Modifier.fillMaxWidth(), enabled = state.restoreUri != null && !state.busy, loading = state.busy)
         Spacer(Modifier.height(10.dp))

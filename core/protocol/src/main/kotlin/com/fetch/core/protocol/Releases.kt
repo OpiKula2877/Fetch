@@ -10,6 +10,8 @@ object Releases {
     const val FEED = "https://api.github.com/repos/OpiKula2877/Fetch/releases/latest"
     /** Files from anywhere else are not ours, whatever the answer says. */
     const val HOME = "https://github.com/OpiKula2877/Fetch/releases/download/"
+    const val SETUP = "-setup.exe"
+    const val PROOF = ".sig"
     const val MAX_SIZE = 400L * 1024 * 1024
 
     /** How long the last answer is good enough: when somebody opens the app, and while nobody looks. */
@@ -28,11 +30,22 @@ object Releases {
      * The release in [text] when it is newer than [installed] and can be checked, otherwise null.
      * Throws when the answer isn't one, so the caller can tell "up to date" from "couldn't ask".
      */
-    fun newer(text: String, installed: String, home: String = HOME): Release? {
+    fun newer(text: String, installed: String, home: String = HOME): Release? = find(text, installed, home, ".apk")
+
+    /** The same for the installer for Windows. Next to it lies its signature; without one it is as good as not there. */
+    fun newerForWindows(text: String, installed: String, home: String = HOME): Release? = find(text, installed, home, SETUP)?.let { r ->
+        val proof = r.url + PROOF
+        r.takeIf { json.decodeFromString<Answer>(text).assets.any { it.url == proof } }?.copy(proof = proof)
+    }
+
+    /** What is signed for an installer: its hash alone would let an old one pass for a new version. */
+    fun signed(version: String, sha256: String) = "fetch-windows-v1|$version|$sha256".toByteArray()
+
+    private fun find(text: String, installed: String, home: String, end: String): Release? {
         val a = json.decodeFromString<Answer>(text)
         require(a.tag.isNotBlank()) { "no release in the answer" }
         if (a.draft || a.prerelease || !Versions.newer(a.tag, installed)) return null
-        val file = a.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) && it.url.startsWith(home) && it.size in 1..MAX_SIZE } ?: return null
+        val file = a.assets.firstOrNull { it.name.endsWith(end, ignoreCase = true) && it.url.startsWith(home) && it.size in 1..MAX_SIZE } ?: return null
         val sum = file.digest?.removePrefix("sha256:")?.lowercase()?.takeIf { d -> d.length == 64 && d.all { it in '0'..'9' || it in 'a'..'f' } } ?: return null
         return Release(a.tag.trim().removePrefix("v").removePrefix("V"), file.url, file.size, sum, summary(a.body.orEmpty()))
     }

@@ -1,5 +1,6 @@
 package com.fetch.feature.servers
 
+import com.fetch.core.designsystem.ColourField
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fetch.core.data.ServerView
 import com.fetch.core.data.engine.Mask
+import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Fetch
@@ -90,7 +92,7 @@ internal fun MaskChoice(mask: Mask?, onChange: (Mask?) -> Unit, modifier: Modifi
 
 @Composable
 private fun Address() = Text(
-    "One thing gives you away: in a call, or when a file comes straight from another phone, both sides see each other's IP address. Turn on Hide my IP address in Settings, Calls to prevent that.",
+    "One thing gives you away: in a call, or when a file comes straight from another device, both sides see each other's IP address. Turn on Hide my IP address in Settings, Calls to prevent that.",
     style = Fetch.type.small, color = Fetch.colors.textMuted, modifier = Modifier.padding(vertical = 6.dp),
 )
 
@@ -155,7 +157,7 @@ internal fun RightsPage(v: ServerView, s: ServerStateW, id: String?, vm: ServerV
     Page("What ${m.name} may do", v.name, onBack, bottom = {
         FetchButton("Save", { vm.run(ServerOp.SetPerms(m.id, allow, deny), "Saved") }, Modifier.fillMaxWidth(), enabled = v.modern && (allow != m.allow || deny != m.deny))
     }) {
-        Note(if (v.modern) "Same follows their roles. Yes and No win over every role. Who sees a private room is still up to roles." else "The phone that hosts this server needs Fetch 1.1 before rights can be set for one person.")
+        Note(if (v.modern) "Same follows their roles. Yes and No win over every role. Who sees a private room is still up to roles." else "The device that hosts this server needs Fetch 1.1 before rights can be set for one person.")
         @Composable fun part(title: String, list: List<Pair<Long, String>>) {
             SectionLabel(title, Modifier.padding(top = 8.dp))
             list.filter { it.first and Perm.PERSONAL != 0L }.forEach { (bit, label) ->
@@ -212,7 +214,7 @@ internal fun MemberMarks(v: ServerView, s: ServerStateW, m: MemberW, vm: ServerV
                 .clickable(onClickLabel = if (has) "Take ${b.name} back" else "Give ${b.name}") { vm.run(ServerOp.SetBadges(m.id, if (has) m.badges - b.id else m.badges + b.id)) })
         }
     }
-    if (staff) Text("Tap a badge to give it or take it back.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    if (staff) Text("${Device.TAP} a badge to give it or take it back.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
 }
 
 @Composable
@@ -237,7 +239,7 @@ internal fun LevelsPage(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
     val staff = v.can(Perm.MANAGE_SERVER) && v.modern
     var adding by remember { mutableStateOf(false) }
     Page("Levels", v.name, onBack) {
-        if (!v.modern) Note("The host's phone needs Fetch 1.1 before it can count levels.")
+        if (!v.modern) Note("The host's device needs Fetch 1.1 before it can count levels.")
         if (staff) SwitchRow("Count levels", !s.levels.off, { vm.run(ServerOp.SetLevels(s.levels.copy(off = !it))) }, subtitle = "Points for writing, at most once a minute, and for time spent talking", icon = FetchIcons.Crown)
         if (s.levels.off) { if (!staff) Note("Levels are off on this server."); return@Page }
         if (staff || s.levels.rewards.isNotEmpty()) SectionLabel("rewards", Modifier.padding(top = 8.dp))
@@ -299,7 +301,7 @@ internal fun BadgesPage(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
     var editing by remember { mutableStateOf<BadgeW?>(null) }
     var deleting by remember { mutableStateOf<BadgeW?>(null) }
     Page("Badges", v.name, onBack, action = { if (v.modern && s.badges.size < ServerRules.MAX_BADGES) IconBtn(FetchIcons.Plus, "New badge", { editing = BadgeW(vm.newId(), "", SYMBOLS[0]) }) }) {
-        Note(if (v.modern) "Marks you make and pin on people. They show next to a name. Give them on somebody's page." else "The host's phone needs Fetch 1.1 for badges.")
+        Note(if (v.modern) "Marks you make and pin on people. They show next to a name. Give them on somebody's page." else "The host's device needs Fetch 1.1 for badges.")
         s.badges.forEach { b ->
             val n = s.members.count { b.id in it.badges }
             Row(Modifier.fillMaxWidth().clickable { editing = b }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -335,9 +337,7 @@ internal fun BadgesPage(v: ServerView, s: ServerStateW, vm: ServerViewModel, onB
                 Spacer(Modifier.height(10.dp))
                 FetchTextField(b.icon, { b = b.copy(icon = it.trim().take(8)) }, label = "Or any emoji")
                 Spacer(Modifier.height(14.dp))
-                Text("Colour", style = Fetch.type.label, color = c.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                ColourPicker(b.color) { b = b.copy(color = it) }
+                ColourField("Colour", b.color, { b = b.copy(color = it) }, none = true)
                 Spacer(Modifier.height(18.dp))
                 FetchButton("Save", { vm.run(ServerOp.PutBadge(b)); editing = null }, Modifier.fillMaxWidth(), enabled = b.name.isNotBlank() && b.icon.isNotBlank() && b != start)
                 if (start.name.isNotEmpty()) ListRow("Delete badge", icon = FetchIcons.Trash, destructive = true, onClick = { deleting = start; editing = null })
