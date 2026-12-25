@@ -378,7 +378,7 @@ private fun NetworkPage(vm: SettingsViewModel) {
     var blossom by rememberSaveable(s.blossomServer) { mutableStateOf(s.blossomServer) }
     // A computer has no battery to spare and no system that puts apps to sleep.
     if (!Device.PC) Group("background connection") {
-        ListRow("Always on", subtitle = "Messages arrive instantly. A small notification stays visible.", onClick = {
+        ListRow("Always on", subtitle = "Messages arrive instantly. In the background some relays rest to save battery.", onClick = {
             vm.update { it.copy(connectionMode = ConnectionMode.ALWAYS_ON) }
         }, trailing = { Radio(s.connectionMode == ConnectionMode.ALWAYS_ON) })
         ListRow("Economy", subtitle = "Checks about every 15 minutes. Less battery, slower delivery.", onClick = {
@@ -393,6 +393,7 @@ private fun NetworkPage(vm: SettingsViewModel) {
                     RelayState.CONNECTED -> c.text to (st.latencyMs?.let { "${it}ms" } ?: "up")
                     RelayState.CONNECTING -> c.textMuted to "connecting"
                     RelayState.FAILED -> c.danger to "failed"
+                    RelayState.RESTING -> c.textMuted to "resting"
                     else -> c.textMuted to "down"
                 }
                 Box(Modifier.size(6.dp).clip(CircleShape).background(color))

@@ -76,7 +76,9 @@ class ServerEngine @Inject constructor(
         override fun unsubscribe(id: String) = engine.pool.unsubscribe(id)
         override suspend fun wrap(keys: LocalKeys, to: Transport.Target, frame: Frame, messageId: String?, track: Boolean) =
             engine.transport.wrap(keys, to, frame, messageId, track)
-        override suspend fun publish(event: NostrEvent, messageId: String?, tracked: Boolean) = engine.transport.publish(event, messageId, tracked)
+        override suspend fun publish(event: NostrEvent, messageId: String?, tracked: Boolean) =
+            // The host always keeps a relay in common with every member, so only what somebody wrote is worth waking the others.
+            engine.transport.publish(event, messageId, tracked, wide = tracked)
         override suspend fun ack(messageIds: List<String>, recipientId: String) = outbox.ack(messageIds, recipientId)
         override suspend fun forget(messageIds: List<String>) = outbox.deleteForMessages(messageIds)
     }

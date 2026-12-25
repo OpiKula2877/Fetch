@@ -180,7 +180,7 @@ data class GroupMember(
 
 enum class GroupRole { OWNER, ADMIN, MEMBER }
 
-enum class RelayState { CONNECTING, CONNECTED, DISCONNECTED, FAILED }
+enum class RelayState { CONNECTING, CONNECTED, DISCONNECTED, FAILED, /** Fine, but not needed while nobody looks. */ RESTING }
 
 data class RelayStatus(val url: String, val state: RelayState, val latencyMs: Long?, val lastError: String? = null)
 

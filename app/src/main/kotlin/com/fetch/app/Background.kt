@@ -56,7 +56,8 @@ class MessagingService : LifecycleService() {
             .onFailure { stopSelf(); return START_NOT_STICKY }
         engine.start()
         lifecycleScope.launch {
-            combine(engine.relayStatus, servers.hosted) { s, hosted -> Triple(s.count { it.state == RelayState.CONNECTED }, s.size, hosted) }
+            // How many of them rest right now is nothing to redraw a notification for.
+            combine(engine.relayStatus, servers.hosted) { s, hosted -> Triple(s.count { it.state == RelayState.CONNECTED }.coerceAtMost(1), s.size, hosted) }
                 .distinctUntilChanged()
                 .collect { (up, total, hosted) -> notifier.manager.notify(NOTIFICATION_ID, build(up, total, hosted)) }
         }
@@ -70,8 +71,8 @@ class MessagingService : LifecycleService() {
             .setContentText(
                 when {
                     total == 0 -> "Opening sealed inbox"
-                    hosted > 0 -> "$up of $total relays · hosting $hosted ${if (hosted == 1) "server" else "servers"}"
-                    else -> "$up of $total relays · listening for sealed messages"
+                    hosted > 0 -> "Hosting $hosted ${if (hosted == 1) "server" else "servers"}"
+                    else -> "Listening for sealed messages"
                 },
             )
             .setOngoing(true)
@@ -140,10 +141,13 @@ class BootReceiver : BroadcastReceiver() {
  * it hosts, a message written for later. A message set for nine comes at nine.
  */
 object WakeAlarm {
-    enum class Kind { BOT, LATER, EVENT }
+    enum class Kind { BOT, LATER, EVENT, TEND }
 
     /** Long enough to reconnect after a deep sleep and hand the message to the relays. */
     const val AWAKE = 30_000L
+
+    /** The phone may put this one off and wake for several apps at once. */
+    const val TEND_EVERY = 15 * 60_000L
 
     fun set(context: Context, kind: Kind, at: Long?) {
         val alarms = context.getSystemService(AlarmManager::class.java)
@@ -151,7 +155,7 @@ object WakeAlarm {
             context, kind.ordinal, Intent(context, WakeReceiver::class.java).setAction(kind.name), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         if (at == null) return alarms.cancel(intent)
-        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+        if (kind != Kind.TEND && (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
     }
 
@@ -162,8 +166,9 @@ object WakeAlarm {
 
 class WakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        WakeAlarm.stayAwake(context)
         val kind = WakeAlarm.Kind.entries.firstOrNull { it.name == intent.action } ?: return
+        // That one lets the phone sleep again as soon as it is done.
+        if (kind != WakeAlarm.Kind.TEND) WakeAlarm.stayAwake(context)
         (context.applicationContext as? FetchApp)?.onAlarm(kind)
     }
 }

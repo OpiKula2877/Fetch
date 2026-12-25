@@ -265,6 +265,27 @@ The emulator said "Fetch isn't responding" once, a minute after it had started, 
 
 Not verified: a real phone, and a call between two real phones with the new row.
 
+## Version 1.3.0, less battery in the background (2026-12-25)
+
+Measured in the emulator with the screen off, for three minutes after a minute to settle, on real relays. Both versions are debug builds. Only packets to and from relays count. The radio is taken to stay on for five seconds after each.
+
+| | 1.2.4 | 1.3.0 |
+|---|---|---|
+| Radio on, nothing happening | 78 % | 24 to 34 % |
+| Radio on, hosting a server | 71 % | 18 to 38 % |
+| Processor per minute, nothing happening | 903 ms | 10 ms |
+| Processor per minute, hosting a server | 680 ms | 37 ms |
+
+- **Deep sleep**: with the emulator forced into it and the clock set forward, the alarm came, the resting relays were visited, and the phone was let go after 8 seconds. One of the six relays didn't work, and was not waited for.
+- **Messages between two phones in the background**, both ways, with four relays, and one that only a resting relay had: in the Windows tests, which run the same code.
+- **A late message**: after a time without any relay everything is asked for again. Without that a message sent late under its old date could have taken hours. Found while checking, before the release.
+- **An old fault**: two relays that connected at the same moment could leave one of them shown as "connecting" for ever. It is fixed.
+- **Windows**: hidden, a trial copy took 219 ms of processor time a minute, so there was little to win. The backdrop now rests when another program is in front. How much that saves was not measured.
+- **Update from 1.2.4**: the released 1.2.4 in the emulator with an account, a server and a message, then the release build of 1.3.0 over it. All stayed, and in the background three connections were left.
+- **All tests**: 205 unit tests, 13 in the emulator, 68 on Windows.
+
+Not verified: how long a real phone's battery lasts, and whether its maker's own warning goes away.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

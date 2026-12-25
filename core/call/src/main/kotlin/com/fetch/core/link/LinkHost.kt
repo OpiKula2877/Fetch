@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -153,7 +154,7 @@ class LinkHost @Inject constructor(
             launch { engine.typing.collect { busyNow(online = false) } }
             launch { servers.online.collect { busyNow(online = true) } }
             launch { calls.state.map { it?.call to it?.phase }.distinctUntilChanged().collect { (call, phase) -> onOwnCall(call, phase) } }
-            launch { while (true) { delay(LOOK); lookAround() } }
+            launch { while (true) { if (seenThere.isEmpty()) stir.receive() else delay(LOOK); lookAround() } }
             launch { while (true) { runCatching { dao.pruneDone(now() - 60L * 86_400_000) }; delay(86_400_000) } }
         }
     }
@@ -166,6 +167,8 @@ class LinkHost @Inject constructor(
     }
 
     private var seenThere: Set<String> = emptySet()
+    /** A computer said something. Without one there is nothing to look after. */
+    private val stir = Channel<Unit>(Channel.CONFLATED)
 
     /** Notices who came and who went without a word. */
     private suspend fun lookAround() {
@@ -299,6 +302,7 @@ class LinkHost @Inject constructor(
     private suspend fun onHello(c: Computer, m: LinkMsg.Hello) {
         val new = !c.there
         c.heard = now()
+        stir.trySend(Unit)
         c.active = m.active
         c.version = m.version.take(20)
         if (c.busy != m.busy) { c.busy = m.busy; present.filter { it !== c }.forEach { it.tell(here(it, null)) } }

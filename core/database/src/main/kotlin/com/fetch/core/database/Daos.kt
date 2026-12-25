@@ -227,6 +227,9 @@ interface MessageDao {
     @Query("SELECT id FROM messages WHERE expiresAt IS NOT NULL AND expiresAt <= :now AND conversationId NOT LIKE 'srv:%'")
     suspend fun expired(now: Long): List<String>
 
+    @Query("SELECT MIN(expiresAt) FROM messages WHERE expiresAt IS NOT NULL AND conversationId NOT LIKE 'srv:%'")
+    fun observeNextExpiry(): Flow<Long?>
+
     @Query("SELECT MIN(expiresAt) FROM messages WHERE expiresAt IS NOT NULL")
     suspend fun nextExpiry(): Long?
 

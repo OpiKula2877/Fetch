@@ -164,7 +164,9 @@ fun Shell(desk: Desk, keys: Keys, grip: Grip, moves: WindowMoves, goals: Mutable
     val state by desk.state.collectAsStateWithLifecycle()
     val settings by remember(account) { account.parts.settings.settings }.collectAsStateWithLifecycle(null)
     val s = settings ?: return Box(Modifier.fillMaxSize().background(Color.Black))
-    val animated = remember { Win.animations() }
+    val wanted = remember { Win.animations() }
+    val watched by remember(desk) { desk.watched }.collectAsStateWithLifecycle(true)
+    val animated = wanted && watched
     val scope = rememberCoroutineScope()
     var introDone by remember { mutableStateOf(!intro) }
     var preview by remember { mutableStateOf(false) }

@@ -13,6 +13,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -165,7 +168,7 @@ class CallCore(
     private var farewell: Job? = null
 
     init {
-        scope.launch { while (isActive) { delay(5_000); expireSeats() } }
+        scope.launch { _ongoing.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { some -> while (some) { delay(5_000); expireSeats() } } }
     }
 
     private suspend fun <T> run(block: suspend () -> T): T = scope.async { runCatching { block() } }.await().getOrThrow()

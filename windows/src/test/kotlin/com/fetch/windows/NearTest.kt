@@ -1,7 +1,9 @@
 package com.fetch.windows
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -31,6 +33,21 @@ class NearTest {
         active.value = true; delay(100)
         assertEquals(listOf(true, false, true), told)
         job.cancel()
+    }
+
+    @Test fun `the backdrop rests while the user is in another program`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!
+        runBlocking { ada.parts.settings.update { it.copy(scene = "leaf", sceneStrength = 160, sceneSpeed = 200) } }
+        stage(desk, 900, 600) {
+            waitText("Messages")
+            fun look(): IntArray { ui.waitForIdle(); val p = ui.captureToImage().toAwtImage(); return p.getRGB(0, 0, p.width, p.height, null, 0, p.width) }
+            fun moves(): Boolean { val before = look(); rest(1_500); return !before.contentEquals(look()) }
+            assertTrue("before it was ever in front", moves())
+            desk.front(true); rest(300); assertTrue("in front", moves())
+            desk.front(false); rest(2_000); assertTrue("just left", moves())
+            rest(4_000); assertFalse("left for good", moves())
+            desk.front(true); rest(300); assertTrue("back again", moves())
+        }
     }
 
     /** With real windows, which come up for a moment: -Dfetch.windows=true. */

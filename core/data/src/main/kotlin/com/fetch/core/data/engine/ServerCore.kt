@@ -176,6 +176,8 @@ internal class ServerCore(
     @Volatile private var foreground = false
     @Volatile private var topics = emptyMap<String, Pair<String, Long>>()
     @Volatile private var inboxes = emptyMap<String, String>()
+    /** Whether a server lives here. */
+    @Volatile private var hosts = false
     /** Addresses we use on a single server, and which one. */
     @Volatile private var ownInboxes = emptyMap<String, String>()
 
@@ -257,8 +259,9 @@ internal class ServerCore(
                 if (net.connected.value) guard("connect") { onConnected() }
                 while (isActive) {
                     // Wakes early when a bot is due, so nine o'clock means nine o'clock.
-                    val due = _nextBotRun.value?.let { it - clock.now() + 20 } ?: timing.tick
-                    delay(due.coerceIn(20, timing.tick))
+                    val pause = if (foreground || hosts) timing.tick else timing.tick * 4
+                    val due = _nextBotRun.value?.let { it - clock.now() + 20 } ?: pause
+                    delay(due.coerceIn(20, pause))
                     guard("tick") { tick() }
                 }
             },
@@ -438,7 +441,7 @@ internal class ServerCore(
 
     private suspend fun <T> locked(block: suspend Out.() -> T): T {
         val out = Out()
-        val result = mutex.withLock { out.block().also { planBots() } }
+        val result = mutex.withLock { out.block().also { planBots(); hosts = live.values.any { it.row.hosting } } }
         out.events.forEach { (ev, id, tracked) -> scope.launch { guard("publish") { net.publish(ev, id, tracked) } } }
         out.after.forEach { guard("after") { it() } }
         return result

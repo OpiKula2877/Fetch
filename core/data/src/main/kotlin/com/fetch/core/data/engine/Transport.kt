@@ -24,6 +24,8 @@ internal class Transport(
     private val outbox: OutboxDao,
     private val messages: MessageDao,
     private val clock: Clock,
+    /** Called when nobody took a message that has to arrive. */
+    private val onUnsent: () -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -58,13 +60,14 @@ internal class Transport(
         return event
     }
 
-    suspend fun publish(event: NostrEvent, messageId: String?, tracked: Boolean): Boolean {
-        val result = pool.publish(event)
+    suspend fun publish(event: NostrEvent, messageId: String?, tracked: Boolean, wide: Boolean = true): Boolean {
+        val result = pool.publish(event, wide = wide)
         trace { "publish ${event.id.take(8)} kind=${event.kind} accepted=${result.accepted.size} ok=${result.ok} ${result.rejected}" }
         val now = clock.now()
         if (tracked) {
             val next = if (result.ok) now + REPUBLISH_INTERVAL else now + RETRY_INTERVAL
             outbox.attempted(event.id, next, result.accepted.size)
+            if (!result.ok) onUnsent()
         }
         if (result.ok && messageId != null) {
             messages.advanceState(listOf(messageId), DeliveryState.SENT.name, listOf(DeliveryState.SENDING.name, DeliveryState.FAILED.name))

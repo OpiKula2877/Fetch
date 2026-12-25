@@ -7,6 +7,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
 
 /** Whether one of the windows Java knows is the active one. Between two of them there is a moment without any. */
@@ -23,3 +25,12 @@ internal fun near(active: Flow<Boolean>, ours: () -> Boolean): Flow<Boolean> = a
     if (!on) { delay(250); while (ours()) delay(400) }
     emit(on)
 }.distinctUntilChanged()
+
+/**
+ * What moves goes on for a moment after the user went to another program, and then rests: a backdrop behind a game or
+ * on the other screen would keep the graphics card at work all day. True until the window was in front once.
+ */
+internal fun watched(front: Flow<Boolean>, rest: Long = 5_000): Flow<Boolean> = front.dropWhile { !it }.transformLatest { on ->
+    if (!on) delay(rest)
+    emit(on)
+}.onStart { emit(true) }.distinctUntilChanged()

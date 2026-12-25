@@ -43,6 +43,7 @@ import com.fetch.core.model.RelayStatus
 import com.fetch.core.model.SystemEvent
 import com.fetch.core.nostr.Filter
 import com.fetch.core.nostr.NostrEvent
+import com.fetch.core.nostr.Pace
 import com.fetch.core.nostr.RelayPool
 import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Blasts
@@ -80,7 +81,9 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +91,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -97,6 +101,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -158,7 +164,9 @@ class MessagingEngine @Inject constructor(
     private val clock: Clock = SystemClock
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val pool = RelayPool(scope)
-    internal val transport = Transport(pool, outbox, messages, clock)
+    /** There may be something to send again soon. */
+    private val hurry = Channel<Unit>(Channel.CONFLATED)
+    internal val transport = Transport(pool, outbox, messages, clock) { hurry.trySend(Unit) }
     @Volatile internal var rooms: RoomLink? = null
     @Volatile var calls: CallLink? = null
     @Volatile var peers: PeerLink? = null
@@ -211,13 +219,17 @@ class MessagingEngine @Inject constructor(
                             if (up) launch { transport.flushDue() }
                         }
                 },
-                scope.launch { loop(30_000) { transport.flushDue(); requestMissing() } },
-                scope.launch { loop(1_500) { flushReceipts() } },
-                scope.launch { loop(2_000) { expireTyping(); sweepExpired() } },
-                scope.launch { loop(60_000) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
+                scope.launch { keepSending() },
+                scope.launch { for (due in receiptsDue) { delay(1_500); runCatching { flushReceipts() } } },
+                scope.launch { typingEnds() },
+                scope.launch { messagesEnd() },
+                scope.launch { loop({ if (idle) CALM else 60_000 }) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
+                scope.launch { keepPace() },
                 scope.launch { loop(PRESENCE_HEARTBEAT) { if (inForeground || elsewhere) broadcastPresence(inForeground) } },
                 scope.launch { loop(6 * 3_600_000L) { events.prune(clock.now() - 30L * 86_400_000) } },
             )
+            // Some may have been waiting when the last session ended.
+            receiptsDue.trySend(Unit)
             rooms?.onStart()
             if (identity.takeRestored()) renewAll()
         }
@@ -232,7 +244,8 @@ class MessagingEngine @Inject constructor(
     private fun startLinked() {
         jobs = listOf(
             scope.launch { pool.status.map { st -> st.any { it.state == com.fetch.core.model.RelayState.CONNECTED } }.distinctUntilChanged().collect { _connected.value = it } },
-            scope.launch { loop(2_000) { expireTyping(); sweepExpired() } },
+            scope.launch { typingEnds() },
+            scope.launch { messagesEnd() },
             scope.launch { loop(60_000) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
         )
     }
@@ -245,11 +258,59 @@ class MessagingEngine @Inject constructor(
         started = false
     }
 
-    private suspend fun loop(intervalMs: Long, block: suspend () -> Unit) {
+    private suspend fun loop(intervalMs: Long, block: suspend () -> Unit) = loop({ intervalMs }, block)
+
+    private suspend fun loop(interval: () -> Long, block: suspend () -> Unit) {
         while (scope.isActive) {
             runCatching { block() }
-            delay(intervalMs)
+            delay(interval())
         }
+    }
+
+    // ───────────────────────── a phone in a pocket ─────────────────────────
+
+    /** Set on a phone: while nobody looks, it does as little as it can. A computer has no battery to spare. */
+    @Volatile var saves = false
+    private val front = MutableStateFlow(false)
+    /** A call is going on, or ringing. */
+    val talking = MutableStateFlow(false)
+    /** Members of a server depend on this phone. */
+    val hosting = MutableStateFlow(false)
+    /** Fetch is open on a computer linked to this phone. */
+    private val elsewhereNow = MutableStateFlow(false)
+    private val idle: Boolean get() = saves && !front.value && !talking.value && !elsewhereNow.value
+
+    /** How many relays the situation needs. Most looks at a phone are followed by another one soon, so going quiet takes a moment. */
+    private suspend fun keepPace() = combine(front, talking, hosting, elsewhereNow) { front, talking, hosting, elsewhere ->
+        when { !saves || front || talking -> Pace.ALL; hosting || elsewhere -> Pace.BUSY; else -> Pace.QUIET }
+    }.distinctUntilChanged().collectLatest { p ->
+        if (p != Pace.ALL) delay(CALM_AFTER) else { hurry.trySend(Unit); runCatching { contacts.expirePresence(clock.now() - PRESENCE_TTL) } }
+        pool.setPace(p)
+    }
+
+    /** The network the phone is in, or null. */
+    fun network(name: String?) = pool.setNetwork(name)
+
+    /** An alarm woke the phone: see whether the connections still stand, and visit the relays that rest if it is time, or if [now]. */
+    suspend fun tend(now: Boolean = false) { if (started) { if (now) pool.round() else pool.tend(); runCatching { transport.flushDue() } } }
+
+    private suspend fun keepSending() {
+        while (true) {
+            val soon = runCatching {
+                transport.flushDue(); requestMissing()
+                !idle || outbox.unsent(clock.now() - Transport.MAX_AGE).isNotEmpty() || sequences.withGaps().isNotEmpty()
+            }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; true }
+            if (soon) delay(Transport.RETRY_INTERVAL) else withTimeoutOrNull(CALM) { hurry.receive() }
+        }
+    }
+
+    private suspend fun typingEnds() = _typing.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { some -> while (some) { delay(2_000); expireTyping() } }
+
+    private suspend fun messagesEnd() = messages.observeNextExpiry().distinctUntilChanged().collectLatest { at ->
+        if (at == null) return@collectLatest
+        // By the clock on the wall, in short steps: a phone that slept is late, not wrong.
+        while (true) { val left = at - clock.now(); if (left <= 0) break; delay(left.coerceAtMost(30_000)) }
+        while (withContext(NonCancellable) { runCatching { sweepExpired() } }.isFailure) delay(30_000)
     }
 
     // ───────────────────────── calls ─────────────────────────
@@ -286,6 +347,8 @@ class MessagingEngine @Inject constructor(
     private inner class Batch {
         val out = mutableListOf<Triple<NostrEvent, String?, Boolean>>()
         val afterCommit = mutableListOf<suspend () -> Unit>()
+        /** False for what nobody waits for. It doesn't wake the relays that rest. */
+        var wide = true
 
         suspend fun send(target: Transport.Target, frame: Frame, messageId: String?, track: Boolean = true) {
             out += Triple(transport.wrap(identity.keys(), target, frame, messageId, track), messageId, track)
@@ -295,7 +358,7 @@ class MessagingEngine @Inject constructor(
     private suspend fun <T> locked(block: suspend Batch.() -> T): T {
         val batch = Batch()
         val result = mutex.withLock { batch.block() }
-        batch.out.forEach { (ev, id, track) -> scope.launch { transport.publish(ev, id, track) } }
+        batch.out.forEach { (ev, id, track) -> scope.launch { transport.publish(ev, id, track, batch.wide) } }
         batch.afterCommit.forEach { scope.launch { runCatching { it() } } }
         return result
     }
@@ -551,6 +614,7 @@ class MessagingEngine @Inject constructor(
             sequences.upsert(
                 SequenceEntity(convId, sender.id, GapTracker.encode(state), if (state.ahead.isEmpty()) null else (row?.lastGapSeenAt ?: clock.now()), row?.nextSendSeq ?: 1),
             )
+            if (state.ahead.isNotEmpty()) hurry.trySend(Unit)
             // Acknowledge every sequenced content (also duplicates) so the sender stops re-publishing it.
             queueReceipt(sender.id, convId, c.messageId)
             if (!fresh) return
@@ -1048,10 +1112,12 @@ class MessagingEngine @Inject constructor(
         rooms?.onPresence(body.status != PresenceStatus.OFFLINE.name)
     }
 
-    @Volatile var inForeground = false
-        private set
-    /** Fetch is open on a computer linked to this phone. */
-    @Volatile private var elsewhere = false
+    var inForeground: Boolean
+        get() = front.value
+        private set(on) { front.value = on }
+    private var elsewhere: Boolean
+        get() = elsewhereNow.value
+        set(on) { elsewhereNow.value = on }
 
     suspend fun setElsewhere(on: Boolean) {
         if (elsewhere == on) return
@@ -1398,6 +1464,7 @@ class MessagingEngine @Inject constructor(
             val missing = GapTracker.missing(GapTracker.decode(row.gapState))
             if (missing.isEmpty()) return@forEach
             locked {
+                wide = false
                 val c = contacts.get(row.senderId) ?: return@locked
                 missing.take(5).forEach { r -> sendToContact(c, content(row.conversationId, 0, Body.ResendRequest(row.senderId, r.first, r.last)), null) }
                 sequences.upsert(row.copy(lastGapSeenAt = now + GAP_RETRY))
@@ -1407,7 +1474,9 @@ class MessagingEngine @Inject constructor(
 
     private fun queueReceipt(senderId: String, convId: String, messageId: String) = synchronized(pendingReceipts) {
         pendingReceipts.getOrPut(senderId) { mutableMapOf() }.getOrPut(convId) { mutableSetOf() }.add(messageId)
+        receiptsDue.trySend(Unit)
     }
+    private val receiptsDue = Channel<Unit>(Channel.CONFLATED)
 
     private suspend fun flushReceipts() {
         val batch = synchronized(pendingReceipts) {
@@ -1417,6 +1486,7 @@ class MessagingEngine @Inject constructor(
         }
         if (batch.isEmpty()) return
         locked {
+            wide = false
             batch.forEach { (sender, byConv) ->
                 val c = contacts.get(sender) ?: return@forEach
                 byConv.forEach { (conv, ids) -> sendToContact(c, content(conv, 0, Body.Receipt(ids, read = false)), null) }
@@ -1545,6 +1615,9 @@ class MessagingEngine @Inject constructor(
         /** A foreground app re-announces itself this often; silence longer than the TTL reads as offline. */
         const val PRESENCE_HEARTBEAT = 4 * 60_000L
         const val PRESENCE_TTL = 9 * 60_000L
+        /** Between two looks at things that can wait, while nobody looks at the phone. */
+        private const val CALM = 5 * 60_000L
+        private const val CALM_AFTER = 20_000L
         const val KEY_REQUEST_INTERVAL = 5 * 60_000L
         const val INBOX_SUB = "fetch-inbox"
         const val MAX_TEXT = 8_000

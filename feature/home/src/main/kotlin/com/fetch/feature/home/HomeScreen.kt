@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -242,6 +243,8 @@ private fun TopBar(
     LaunchedEffect(Unit) {
         while (true) {
             delay(9000L + Random.nextLong(9000))
+            // Without frames nobody is looking, and this waits.
+            withFrameMillis { }
             repeat(3) { glitch = 1.5f + Random.nextFloat() * 3f; delay(50) }
             glitch = 0f
         }
@@ -499,7 +502,7 @@ private fun ConversationRow(conv: Conversation, modifier: Modifier = Modifier, t
 fun TypingLine(conv: Conversation) {
     val c = Fetch.colors
     var on by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { while (true) { delay(480); on = !on } }
+    LaunchedEffect(Unit) { while (true) { delay(480); withFrameMillis { }; on = !on } }
     val who = if (conv.type == ConversationType.GROUP) conv.typing.joinToString(", ") + " " else ""
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("${who}typing", style = Fetch.type.small, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)

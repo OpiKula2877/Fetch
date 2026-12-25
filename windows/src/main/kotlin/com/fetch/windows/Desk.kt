@@ -11,6 +11,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -59,7 +60,10 @@ class Desk(val home: File, private val notifier: (String) -> Notifier, private v
     val farewell = MutableStateFlow<String?>(null)
 
     /** Whether the window is in front. Only the account in it is being looked at. */
-    private var front = false
+    private val inFront = MutableStateFlow(false)
+    private var front by inFront::value
+    /** Whether anybody may be watching what moves. */
+    val watched: Flow<Boolean> = watched(inFront)
     val isFront: Boolean get() = front
 
     /** Whether the user is in any of Fetch's windows, a call's included. Only leaving all of them can lock the account. */

@@ -626,7 +626,7 @@ class LinkGuest @Inject constructor(
         private val KINDS = listOf(NostrEvent.KIND_WRAP, Transport.KIND_FLEETING)
         private const val ANSWER = 9_000L
         private const val OFTEN = 30_000L
-        private const val SELDOM = 90_000L
+        private const val SELDOM = 150_000L
         private const val AWAY = 15_000L
     }
 }

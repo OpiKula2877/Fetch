@@ -3,6 +3,9 @@ package com.fetch.app
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -82,6 +85,15 @@ class FetchApp : Application() {
                 }
             }
         }
+        engine.saves = true
+        scope.launch { servers.hosted.collect { engine.hosting.value = it > 0 } }
+        scope.launch { calls.state.map { it != null }.distinctUntilChanged().collect { engine.talking.value = it } }
+        runCatching {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = engine.network(network.toString())
+                override fun onLost(network: Network) = engine.network(null)
+            })
+        }
         // Null right after a start only means nothing is known yet: an alarm set earlier stays.
         scope.launch { servers.nextBotRun.drop(1).distinctUntilChanged().collect { WakeAlarm.set(this@FetchApp, WakeAlarm.Kind.BOT, it) } }
         scope.launch {
@@ -160,13 +172,28 @@ class FetchApp : Application() {
 
     /** Something is due. If the process was gone, starting it already brings the connection back. */
     fun onAlarm(kind: WakeAlarm.Kind) {
+        if (kind == WakeAlarm.Kind.TEND) return tend()
         onIdentityReady()
         scope.launch {
             when (kind) {
+                WakeAlarm.Kind.TEND -> Unit
                 WakeAlarm.Kind.BOT -> servers.wakeBots()
                 WakeAlarm.Kind.LATER -> sendLater()
                 WakeAlarm.Kind.EVENT -> remind(events.reminders.first())
             }
+        }
+    }
+
+    /** Every now and then the phone looks whether the connections still stand, and stays awake only as long as that takes. */
+    private fun tend() {
+        val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fetch:tend").apply { acquire(WakeAlarm.AWAKE) }
+        scope.launch {
+            try {
+                if (!identity.hasIdentity || connectionMode() == ConnectionMode.ECONOMY) return@launch
+                WakeAlarm.set(this@FetchApp, WakeAlarm.Kind.TEND, System.currentTimeMillis() + WakeAlarm.TEND_EVERY)
+                engine.start()
+                engine.tend()
+            } finally { runCatching { awake.release() } }
         }
     }
 
@@ -231,10 +258,12 @@ class FetchApp : Application() {
         when (mode) {
             ConnectionMode.ALWAYS_ON -> {
                 SyncWorker.cancel(this)
+                WakeAlarm.set(this, WakeAlarm.Kind.TEND, System.currentTimeMillis() + WakeAlarm.TEND_EVERY)
                 runCatching { ContextCompat.startForegroundService(this, Intent(this, MessagingService::class.java)) }
             }
             ConnectionMode.ECONOMY -> {
                 stopService(Intent(this, MessagingService::class.java))
+                WakeAlarm.set(this, WakeAlarm.Kind.TEND, null)
                 SyncWorker.schedule(this)
             }
         }
