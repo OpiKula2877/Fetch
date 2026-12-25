@@ -22,9 +22,10 @@ import javax.inject.Singleton
         InviteCodeEntity::class, PollVoteEntity::class, CallEntity::class,
         StickerEntity::class, ClipEntity::class, FileEntity::class, ScheduledEntity::class,
         LinkedComputerEntity::class, LinkChangeEntity::class, LinkDoneEntity::class, LinkWaitingEntity::class, LinkStateEntity::class,
+        StoryEntity::class, StoryViewEntity::class,
     ],
-    version = 7,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7)],
+    version = 8,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8)],
     exportSchema = true,
 )
 abstract class FetchDatabase : RoomDatabase() {
@@ -43,6 +44,7 @@ abstract class FetchDatabase : RoomDatabase() {
     abstract fun files(): FileDao
     abstract fun scheduled(): ScheduledDao
     abstract fun link(): LinkDao
+    abstract fun stories(): StoryDao
 
     companion object {
         const val NAME = "fetch.db"
@@ -89,4 +91,5 @@ object DatabaseModule {
     @Provides fun files(db: FetchDatabase) = db.files()
     @Provides fun scheduled(db: FetchDatabase) = db.scheduled()
     @Provides fun link(db: FetchDatabase) = db.link()
+    @Provides fun stories(db: FetchDatabase) = db.stories()
 }

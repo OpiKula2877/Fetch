@@ -297,6 +297,18 @@ Not verified: how long a real phone's battery lasts, and whether its maker's own
 
 Not verified: the real browser on Windows opening from a click, and a real phone.
 
+## Version 1.3.2, stories (2026-12-25)
+
+- **Emulator and a second account, over the real relays**: a story with a photo, a title, a description and a sound reached the phone, and its author learned who had looked. A story made on the phone with a filter, text and a sound reached the other side with the right length of stay. Holding a finger on a story hides everything but the picture and stops the time.
+- **Making one on the phone**: a photo from the gallery and one from the camera, the six fonts, a sound file cut from second 17. A video without sound says so. Turning the phone in the middle loses nothing.
+- **Moving text over the photo**: 439 frames in five seconds, half of them within 16 ms and 99 % within 18 ms.
+- **Update from 1.3.1**: the released 1.3.1 in the emulator with an account and a friend, then the release build of 1.3.2 over it. All stayed.
+- **Mixed versions**: 1.3.1 ignores a story without an error. It isn't sent again after the update.
+- **Windows**: the tests post, look, go on with keys and buttons, delete, leave somebody out, lose a picture on the server, let a story end, and post from a linked computer. An old database gets the new tables.
+- **All tests**: 239 unit tests, 19 in the emulator, 17 of the data layer in the emulator, 88 on Windows.
+
+Not verified: a real phone, two fingers on a real screen (the emulator has one), how the sounds sound, and stories up for longer than the tests run.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

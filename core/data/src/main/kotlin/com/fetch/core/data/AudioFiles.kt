@@ -21,16 +21,32 @@ class Pcm(val samples: ShortArray, val rate: Int) {
 
 /** Turns sound files into samples and back, with what Android itself can read. */
 object AudioFiles {
-    fun decode(file: File, maxMs: Long = Long.MAX_VALUE): Pcm = decode(maxMs) { it.setDataSource(file.absolutePath) }
-    fun decode(context: Context, uri: Uri, maxMs: Long = Long.MAX_VALUE): Pcm = decode(maxMs) { it.setDataSource(context, uri, null) }
+    fun decode(file: File, maxMs: Long = Long.MAX_VALUE): Pcm = decode(maxMs, 0) { it.setDataSource(file.absolutePath) }
+    /** [maxMs] of it at most, starting at [fromMs]. */
+    fun decode(context: Context, uri: Uri, maxMs: Long = Long.MAX_VALUE, fromMs: Long = 0): Pcm = decode(maxMs, fromMs) { it.setDataSource(context, uri, null) }
 
-    private fun decode(maxMs: Long, open: (MediaExtractor) -> Unit): Pcm {
+    /** How long a sound file takes, in milliseconds. */
+    fun length(context: Context, uri: Uri): Long {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(context, uri, null)
+            val f = (0 until ex.trackCount).map(ex::getTrackFormat).firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: throw IOException("There is no sound in that file")
+            if (f.containsKey(MediaFormat.KEY_DURATION)) return f.getLong(MediaFormat.KEY_DURATION) / 1000
+        } catch (e: IOException) { throw e } catch (e: Exception) { throw IOException("Couldn't read that sound", e) } finally { ex.release() }
+        // Some files don't say. A few minutes are more than anybody needs of them.
+        return decode(context, uri, 180_000).durationMs
+    }
+
+    private fun decode(maxMs: Long, fromMs: Long, open: (MediaExtractor) -> Unit): Pcm {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
             open(ex)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: throw IOException("There is no sound in that file")
             ex.selectTrack(track)
+            if (fromMs > 0) ex.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val endUs = if (maxMs == Long.MAX_VALUE) Long.MAX_VALUE else (fromMs + maxMs) * 1000
+            var firstUs = -1L
             val format = ex.getTrackFormat(track)
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -45,7 +61,7 @@ object AudioFiles {
             while (true) {
                 if (!fed) c.dequeueInputBuffer(5_000).takeIf { it >= 0 }?.let { i ->
                     val n = ex.readSampleData(c.getInputBuffer(i)!!, 0)
-                    if (n < 0 || ex.sampleTime / 1000 > maxMs) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
+                    if (n < 0 || ex.sampleTime > endUs) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); fed = true }
                     else { c.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
                 }
                 val o = c.dequeueOutputBuffer(info, 5_000)
@@ -56,6 +72,7 @@ object AudioFiles {
                 }
                 if (o < 0) { if (fed && ++idle > 400) break else continue }
                 idle = 0
+                if (firstUs < 0 && info.size > 0) firstUs = info.presentationTimeUs
                 val b = c.getOutputBuffer(o)!!
                 val bytes = ByteArray(info.size)
                 b.position(info.offset); b.get(bytes)
@@ -67,8 +84,10 @@ object AudioFiles {
             val n = channels.coerceAtLeast(1)
             val mono = if (float) raw.asFloatBuffer().let { f -> ShortArray(f.remaining() / n) { i -> var s = 0f; repeat(n) { k -> s += f.get(i * n + k) }; (s / n * 32767).toInt().coerceIn(-32768, 32767).toShort() } }
             else raw.asShortBuffer().let { f -> ShortArray(f.remaining() / n) { i -> var s = 0; repeat(n) { k -> s += f.get(i * n + k) }; (s / n).toShort() } }
-            val most = if (maxMs == Long.MAX_VALUE) mono.size else (maxMs * rate / 1000).toInt()
-            return Pcm(if (mono.size > most) mono.copyOf(most) else mono, rate)
+            // A file can only be entered at certain places, which may lie a little before the one that was asked for.
+            val skip = if (fromMs <= 0 || firstUs < 0) 0 else ((fromMs * 1000 - firstUs).coerceAtLeast(0) * rate / 1_000_000).toInt().coerceAtMost(mono.size)
+            val end = if (maxMs == Long.MAX_VALUE) mono.size else (skip + maxMs * rate / 1000).coerceAtMost(mono.size.toLong()).toInt()
+            return Pcm(if (skip == 0 && end == mono.size) mono else mono.copyOfRange(skip, end), rate)
         } catch (e: IOException) {
             throw e
         } catch (e: Exception) {

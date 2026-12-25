@@ -29,6 +29,7 @@ import com.fetch.feature.contacts.PickContactsScreen
 import com.fetch.feature.contacts.PickMode
 import com.fetch.feature.conversation.ConversationScreen
 import com.fetch.feature.home.HomeScreen
+import com.fetch.feature.stories.StoriesRow
 import com.fetch.feature.home.MenuTarget
 import com.fetch.feature.onboarding.OnboardingRoute
 import com.fetch.feature.servers.CreateServerScreen
@@ -174,7 +175,7 @@ fun FetchNavHost(
                         },
                     )
                 },
-                onOpenServer = { nav.navigate(Routes.server(it)) },
+                stories = { StoriesRow(onOpenConversation = { nav.navigate(Routes.conversation(it)) }) },
                 serversTab = { show ->
                     ServersTab(
                         onOpen = { nav.navigate(Routes.server(it)) },

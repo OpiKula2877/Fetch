@@ -1,0 +1,119 @@
+package com.fetch.feature.stories
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.fetch.core.data.IdentityRepository
+import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.LocalIdentity
+import com.fetch.core.data.Pcm
+import com.fetch.core.data.Story
+import com.fetch.core.data.StoryFriend
+import com.fetch.core.data.StoryRepository
+import com.fetch.core.data.StoryRing
+import com.fetch.core.data.engine.MessagingEngine
+import com.fetch.core.database.ClipEntity
+import com.fetch.core.database.StickerEntity
+import com.fetch.feature.conversation.decodeUpright
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+
+@HiltViewModel
+class StoriesViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val stories: StoryRepository,
+    private val library: LibraryRepository,
+    private val engine: MessagingEngine,
+    identity: IdentityRepository,
+) : ViewModel() {
+    private fun <T> Flow<T>.state(initial: T) = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+
+    val me: StateFlow<LocalIdentity?> = identity.identity
+    val rings: StateFlow<List<StoryRing>> = stories.rings.state(emptyList())
+    val mine: StateFlow<List<Story>> = stories.mine.state(emptyList())
+    val stickers: StateFlow<List<StickerEntity>> = library.stickers.state(emptyList())
+    val clips: StateFlow<List<ClipEntity>> = library.clips.state(emptyList())
+
+    /** Fetches what didn't come through before. */
+    fun catchUp() { viewModelScope.launch { runCatching { stories.catchUp() } } }
+
+    suspend fun picture(id: String): File? = runCatching { stories.picture(id) }.getOrNull()
+    suspend fun sound(id: String): File? = runCatching { stories.sound(id) }.getOrNull()
+    fun viewers(id: String) = stories.viewers(id)
+    suspend fun friends(): List<StoryFriend> = stories.friends()
+    fun seen(id: String) { viewModelScope.launch { runCatching { stories.seen(id) } } }
+    fun drop(id: String) { viewModelScope.launch { runCatching { stories.drop(id) } } }
+    fun chat(id: String, open: (String) -> Unit) { viewModelScope.launch { runCatching { engine.openDirect(id) }.onSuccess(open) } }
+
+    /** A new place for a photo the camera is about to take. */
+    fun newPhoto(): File = File(File(context.cacheDir, "photos").apply { mkdirs() }, "story_${System.nanoTime()}.jpg")
+
+    /** The story being made, if there is one. */
+    var making by mutableStateOf<Making?>(null)
+        private set
+
+    fun make(uri: Uri, fonts: FontFamily.Resolver, onProblem: (String) -> Unit) {
+        val m = Making()
+        making = m
+        viewModelScope.launch {
+            val photo = photo(uri)
+            if (making !== m) return@launch
+            if (photo == null) { making = null; onProblem("Couldn't read that image"); return@launch }
+            val art = Art(photo, fonts)
+            m.bench = Workbench(Draft(photo = art.start())); m.art = art
+        }
+    }
+
+    fun leave() { making = null }
+
+    fun song(m: Making, uri: Uri) {
+        m.reading = true
+        viewModelScope.launch {
+            try {
+                val (name, whole) = stories.openSong(uri)
+                val s = Song(name.ifEmpty { "Sound" }, stories.cut(uri, 0, minOf(whole, FIRST_CUT)), uri, 0, whole)
+                m.bench?.change { it.copy(song = s) }; m.fresh = s
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { m.problem = e.message ?: "Couldn't read that sound" }
+            m.reading = false
+        }
+    }
+
+    private suspend fun photo(uri: Uri): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { decodeUpright(it, TALL.toInt()) }?.picture() }.getOrNull()
+    }
+
+    suspend fun samples(c: ClipEntity): Pcm? = library.samples(c.data)
+    suspend fun cut(uri: Uri, from: Long, ms: Long): Pcm = stories.cut(uri, from, ms)
+
+    fun share(m: Making, fonts: FontFamily.Resolver) {
+        val d = m.bench?.draft ?: return; val art = m.art ?: return
+        if (m.busy) return
+        m.busy = true; m.problem = null
+        viewModelScope.launch {
+            try {
+                val jpeg = withContext(Dispatchers.Default) { bake(d, art.photo, fonts) }
+                stories.post(jpeg, WIDE.toInt(), TALL.toInt(), m.title.trim(), m.about.trim(), m.lasting, m.hidden.orEmpty().toList(), d.song?.pcm, d.song?.name.orEmpty())
+                if (making === m) making = null
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { m.problem = e.message ?: "Couldn't share it" }
+            m.busy = false
+        }
+    }
+
+    private companion object { const val FIRST_CUT = 15_000L }
+}

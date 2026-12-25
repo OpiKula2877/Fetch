@@ -97,6 +97,10 @@ class LinkActs @Inject constructor(
             is Act.ForgetServer -> servers.forget(a.server)
             is Act.Refresh -> servers.refresh(a.server)
 
+            is Act.PostStory -> engine.postStory(a.story, a.hidden)
+            is Act.DropStory -> engine.dropStory(a.id)
+            is Act.SeenStory -> engine.seenStory(a.id)
+
             is Act.KeepSticker -> library.keepSticker(a.name, a.data, a.sheet, a.source, a.origin)
             is Act.Favourite -> library.setFavourite(a.id, a.on)
             is Act.DropSticker -> library.dropSticker(a.id)

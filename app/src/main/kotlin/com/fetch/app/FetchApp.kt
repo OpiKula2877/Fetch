@@ -19,6 +19,7 @@ import com.fetch.core.data.PlannedEvent
 import com.fetch.core.data.UpdateRepository
 import com.fetch.core.data.ScheduleRepository
 import com.fetch.core.data.ServerRepository
+import com.fetch.core.data.StoryRepository
 import kotlinx.coroutines.flow.collectLatest
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.datastore.SettingsStore
@@ -59,6 +60,9 @@ class FetchApp : Application() {
     @Inject lateinit var events: EventRepository
     @Inject lateinit var chats: ChatRepository
     @Inject lateinit var updates: UpdateRepository
+
+    /** Fetches the pictures of stories as they come. */
+    @Inject lateinit var stories: StoryRepository
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

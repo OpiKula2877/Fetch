@@ -325,6 +325,58 @@ sealed class Body {
     @Serializable @SerialName("burned")
     data class Burned(val ids: List<String>) : Body()
 
+    // Since 1.3.2.
+
+    /** Something a friend shows until [until]. The same [id] again brings new addresses for the same story. */
+    @Serializable @SerialName("story")
+    data class Story(
+        val id: String,
+        val at: Long,
+        @SerialName("u") val until: Long,
+        @SerialName("ti") val title: String = "",
+        @SerialName("ab") val about: String = "",
+        @SerialName("p") val picture: Media,
+        /** Shown until the picture is there. */
+        @SerialName("s") val small: Bytes? = null,
+        @SerialName("m") val sound: Media? = null,
+        @SerialName("mn") val soundName: String = "",
+    ) : Body() {
+        /** What came from somebody else, cut to size. Null if it can't be a story, or is over at [now]. */
+        fun clean(now: Long): Story? {
+            if (!id.matches(ID) || until <= now || until > now + LONGEST || until - at !in 1..LONGEST) return null
+            fun held(m: Media, kind: String, most: Long) = m.mime.startsWith(kind) && m.size in 1..most && (m.inline != null || m.url?.startsWith("http") == true && m.key != null)
+            if (!held(picture, "image/", MAX_PICTURE)) return null
+            return copy(
+                at = minOf(at, now), title = title.trim().take(MAX_TITLE), about = about.trim().take(MAX_ABOUT), small = small?.takeIf { it.size <= MAX_SMALL },
+                sound = sound?.takeIf { held(it, "audio/", MAX_SOUND) }, soundName = soundName.trim().take(MAX_TITLE),
+            )
+        }
+
+        companion object {
+            const val MAX_TITLE = 60
+            const val MAX_ABOUT = 400
+            const val MAX_SMALL = 7 * 1024
+            const val MAX_PICTURE = 8L * 1024 * 1024
+            const val MAX_SOUND = 3L * 1024 * 1024
+            const val LONGEST = 31 * 86_400_000L
+            /** Of one person at a time. */
+            const val MOST = 40
+            /** It names files, so it may be nothing else. */
+            private val ID = Regex("[0-9a-f]{32}")
+        }
+    }
+
+    /** The author took these down. */
+    @Serializable @SerialName("storygone")
+    data class StoryGone(val ids: List<String>) : Body()
+
+    @Serializable @SerialName("storyseen")
+    data class StorySeen(val ids: List<String>) : Body()
+
+    /** "The media server doesn't have the files of these any more." */
+    @Serializable @SerialName("storyask")
+    data class StoryAsk(val ids: List<String>) : Body()
+
     // Server rooms only:
 
     @Serializable @SerialName("poll")

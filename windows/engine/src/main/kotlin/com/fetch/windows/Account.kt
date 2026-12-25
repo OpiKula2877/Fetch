@@ -68,6 +68,8 @@ class Account(val id: String, val folder: File, notifier: Notifier, private val 
         val p = parts
         // Before anything else: from then on a linked account knows that it is one.
         p.guest
+        // It fetches the pictures of stories as they come.
+        p.stories
         scope.launch { p.identity.identity.map { it != null }.distinctUntilChanged().collect { if (it) { p.engine.start(); p.files.start(); p.host.start(); p.guest.start() } } }
         scope.launch {
             p.servers.nextBotRun.drop(1).distinctUntilChanged().collectLatest { at ->

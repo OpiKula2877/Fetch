@@ -31,6 +31,8 @@ data class ContactEntity(
     val motion: ByteArray? = null,
     /** What we call them. Never leaves this phone. */
     val nickname: String? = null,
+    /** They don't get our stories. Null counts as no: an older version on a linked phone doesn't know it. */
+    val noStories: Boolean? = null,
 ) {
     val shownName: String get() = nickname ?: displayName
 }
@@ -372,3 +374,27 @@ data class LinkWaitingEntity(
 /** On a computer: how far its copy has got, and what else it knows of the phone. */
 @Entity(tableName = "link_state")
 data class LinkStateEntity(@PrimaryKey val name: String, val value: String)
+
+// ───────────────────────── stories ─────────────────────────
+
+/** Something a friend shows, or we do, until [until]. Its files lie under its id, see StoryRepository. */
+@Entity(tableName = "stories", indices = [Index("until")])
+data class StoryEntity(
+    @PrimaryKey val id: String,
+    /** A contact's id, or ours. */
+    val authorId: String,
+    val mine: Boolean,
+    val at: Long,
+    val until: Long,
+    val seen: Boolean = false,
+    /** Taken down. The row stays for a while, in case the story itself arrives late. */
+    val gone: Boolean = false,
+    /** Of ours: who doesn't get it, one id a line. */
+    val hidden: String = "",
+    /** Body.Story JSON. */
+    val body: String,
+)
+
+/** Who looked at one of ours. */
+@Entity(tableName = "story_views", primaryKeys = ["storyId", "viewerId"])
+data class StoryViewEntity(val storyId: String, val viewerId: String, val at: Long)

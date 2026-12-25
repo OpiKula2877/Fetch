@@ -107,6 +107,7 @@ import com.fetch.feature.contacts.ContactsTab
 import com.fetch.feature.contacts.GroupInfoScreen
 import com.fetch.feature.contacts.PickMode
 import com.fetch.feature.home.HomeScreen
+import com.fetch.feature.stories.StoriesRow
 import com.fetch.feature.home.HomeViewModel
 import com.fetch.feature.home.MenuTarget
 import com.fetch.feature.home.ProfileMenu
@@ -330,7 +331,7 @@ private fun Columns(
                     onNewGroup = { nav.show(Paths.pick(PickMode.GROUP)) },
                     onAddContact = { nav.show(Paths.ADD_CONTACT) },
                     onMenu = { nav.go(it) },
-                    onOpenServer = ::showServer,
+                    stories = { StoriesRow(onOpenConversation = { open(it) }) },
                     serversTab = { show -> ServersTab(onOpen = ::showServer, onCreate = { nav.show(Paths.CREATE_SERVER) }, onJoin = { nav.show(Paths.JOIN_SERVER) }, onShowMessage = show) },
                     callsTab = { CallsTab(onCall = call, onOpenConversation = { open(it) }, onNewCall = { nav.show(Paths.pick(PickMode.CALL)) }) },
                     contactsTab = { padding, show -> ContactsTab(onOpenContact = { nav.show(Paths.contact(it)) }, onAdd = { nav.show(Paths.ADD_CONTACT) }, onShowMessage = show, contentPadding = padding) },

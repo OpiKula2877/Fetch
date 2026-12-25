@@ -7,8 +7,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -34,10 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -54,13 +50,9 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -88,11 +80,9 @@ import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.SectionLabel
-import com.fetch.core.designsystem.ServerSheet
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.rgbSplit
 import com.fetch.core.data.FoundMessage
-import com.fetch.core.data.ServerSummary
 import com.fetch.core.designsystem.FoundRow
 import com.fetch.core.model.Conversation
 import com.fetch.core.model.ConversationType
@@ -115,7 +105,8 @@ fun HomeScreen(
     onNewGroup: () -> Unit,
     onAddContact: () -> Unit,
     onMenu: (MenuTarget) -> Unit,
-    onOpenServer: (String) -> Unit,
+    /** Stories of friends, above the chats. */
+    stories: @Composable () -> Unit,
     serversTab: @Composable ((String) -> Unit) -> Unit,
     callsTab: @Composable () -> Unit,
     contactsTab: @Composable (PaddingValues, (String) -> Unit) -> Unit,
@@ -129,7 +120,6 @@ fun HomeScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val me by vm.me.collectAsStateWithLifecycle()
     val relays by vm.relays.collectAsStateWithLifecycle()
-    val servers by vm.servers.collectAsStateWithLifecycle()
     val attention by vm.serverAttention.collectAsStateWithLifecycle()
     val missed by vm.missedCalls.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
@@ -158,16 +148,7 @@ fun HomeScreen(
                 avatar = { AvatarButton(me) { menu = true } },
                 onRelays = { onMenu(MenuTarget.RELAYS) },
             )
-            if (tab == HomeTab.MESSAGES && !searching && !wide) {
-                Rail(
-                    servers = servers,
-                    onOpenServer = onOpenServer,
-                    onRemoveServer = { id -> vm.removeServer(id, { scope.launch { snackbar.showSnackbar(it) } }) },
-                    groups = state.conversations.filter { it.type == ConversationType.GROUP },
-                    onOpen = onOpenConversation,
-                    onNewGroup = onNewGroup,
-                )
-            }
+            if (tab == HomeTab.MESSAGES && !searching && query.isEmpty()) stories()
             Box(Modifier.weight(1f)) {
                 Crossfade(tab, animationSpec = tween(160), label = "tab") { t ->
                     when (t) {
@@ -283,79 +264,6 @@ private fun RelayChip(relays: RelaySummary, onClick: () -> Unit) {
         Box(Modifier.size(5.dp).clip(CircleShape).background(dot))
         Spacer(Modifier.width(6.dp))
         Text(if (relays.total == 0) "offline" else "${relays.connected}/${relays.total}", style = Fetch.type.meta, color = c.textSecondary)
-    }
-}
-
-/** Top rail: home, then servers and groups as squircles, then "+". */
-@Composable
-private fun Rail(servers: List<ServerSummary>, onOpenServer: (String) -> Unit, onRemoveServer: (String) -> Unit, groups: List<Conversation>, onOpen: (String) -> Unit, onNewGroup: () -> Unit) {
-    val c = Fetch.colors
-    var held by remember { mutableStateOf<ServerSummary?>(null) }
-    held?.let { s -> ServerSheet(s.name, s.own, { onOpenServer(s.id) }, { onRemoveServer(s.id) }) { held = null } }
-    Column(Modifier.background(c.veil)) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                RailItem(selected = true, label = "Home", onClick = {}) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(c.accent), contentAlignment = Alignment.Center) {
-                        Icon(FetchIcons.Messages, null, tint = c.onAccent, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            items(servers, key = { "srv:${it.id}" }) { s ->
-                RailItem(selected = false, label = s.name, unread = s.unread > 0 || s.requests > 0, onClick = { onOpenServer(s.id) }, onHold = { held = s }) {
-                    Avatar(s.name, s.icon, size = 40.dp, square = true)
-                }
-            }
-            if (servers.isNotEmpty() && groups.isNotEmpty()) item {
-                Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(width = 1.dp, height = 20.dp).background(c.stroke)) }
-            }
-            items(groups, key = { it.id }) { g ->
-                RailItem(selected = false, label = g.title, unread = g.unread > 0 && !g.muted, onClick = { onOpen(g.id) }) {
-                    Avatar(g.title, g.avatar, size = 40.dp, square = true)
-                }
-            }
-            item {
-                RailItem(selected = false, label = "New group", onClick = onNewGroup) {
-                    Box(
-                        Modifier.size(40.dp).dashedSquircle(c.strokeStrong),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(FetchIcons.Plus, null, tint = c.textSecondary, modifier = Modifier.size(18.dp)) }
-                }
-            }
-        }
-        Hairline()
-    }
-}
-
-private fun Modifier.dashedSquircle(color: Color) = drawBehind {
-    val stroke = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
-    drawRoundRect(color, cornerRadius = CornerRadius(13.dp.toPx()), style = stroke)
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun RailItem(selected: Boolean, label: String, onClick: () -> Unit, unread: Boolean = false, onHold: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val c = Fetch.colors
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier
-                .clearAndSetSemantics {
-                    contentDescription = if (unread) "$label, unread" else label
-                    role = Role.Button
-                    if (selected) this.selected = true
-                    onClick(label) { onClick(); true }
-                    if (onHold != null) onLongClick("More") { onHold(); true }
-                },
-        ) {
-            // Only the picture is cut to shape: the dot sits on its corner.
-            Box(Modifier.clip(RoundedCornerShape(13.dp)).combinedClickable(role = Role.Button, onClickLabel = label, onLongClick = onHold, onClick = onClick)) { content() }
-            if (unread) Box(Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp).size(9.dp).clip(CircleShape).background(c.bg).padding(2.dp).clip(CircleShape).background(c.accent))
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(Modifier.size(width = if (selected) 14.dp else 0.dp, height = 2.dp).clip(CircleShape).background(c.text))
     }
 }
 

@@ -82,7 +82,7 @@ class HomeViewModel @Inject constructor(
     fun askAgain() = updates.ask()
     fun install(r: Release) { viewModelScope.launch { updates.install(r) } }
 
-    /** Servers we're on, for the rail. */
+    /** Servers we're on, for the strip at the left of a computer. */
     val servers: StateFlow<List<ServerSummary>> = serverList.servers().map { l -> l.filter { it.status == ServerStatus.ACTIVE } }.state(emptyList())
     val serverAttention: StateFlow<Int> = serverList.attention.state(0)
     val missedCalls: StateFlow<Int> = calls.unseen.state(0)

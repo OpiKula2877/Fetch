@@ -156,9 +156,11 @@ class LinkTest {
             ada.parts.chats.setBackground(a, "preset:space")
             ada.parts.database.useWriterConnection { c ->
                 // They name every column, and are written anew when they differ.
-                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'link_conversations%'") { q -> buildList { while (q.step()) add(q.getText(0)) } }
+                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND (name LIKE 'link_conversations%' OR name LIKE 'link_contacts%' OR name LIKE 'link_stor%')") { q -> buildList { while (q.step()) add(q.getText(0)) } }
                 assertTrue(triggers.isNotEmpty()); triggers.forEach { t -> c.usePrepared("DROP TRIGGER `$t`") { it.step() } }
                 listOf("look", "sharedLook", "sharedPicture").forEach { col -> c.usePrepared("ALTER TABLE conversations DROP COLUMN $col") { it.step() } }
+                c.usePrepared("ALTER TABLE contacts DROP COLUMN noStories") { it.step() }
+                listOf("story_views", "stories").forEach { table -> c.usePrepared("DROP TABLE $table") { it.step() } }
                 c.usePrepared("PRAGMA user_version = 6") { it.step() }
             }
             w.close("Ada")
@@ -167,6 +169,9 @@ class LinkTest {
             val d = again.parts.chats.conversation(a).first()!!
             assertEquals("preset:space", d.background); assertEquals(ChatLook(), d.look)
             again.parts.chats.setBackground(a, null, ChatLook(dim = 5)); assertEquals(5, again.parts.chats.conversation(a).first()!!.look.dim)
+            assertFalse("stories came later still", again.parts.stories.friends().single().hidden)
+            again.parts.stories.post(storyPicture(), 540, 960, "Alps", "", 3_600_000, emptyList(), null, "")
+            until("Bruno has it") { bruno.shows(again.me).size == 1 }
         }
     }
 

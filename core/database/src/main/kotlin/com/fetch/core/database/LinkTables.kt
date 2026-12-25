@@ -30,7 +30,7 @@ object LinkTables {
 
     /** In the order a new computer gets them: first what the lists need, then messages from new to old, then the rest. */
     val PARTS: List<Part> = listOf(
-        part("contacts", "id", "dhKey inboxKey displayName about state verified safetyCode presence lastSeen addedAt introducedBy requestedAt lookJson nickname"),
+        part("contacts", "id", "dhKey inboxKey displayName about state verified safetyCode presence lastSeen addedAt introducedBy requestedAt lookJson nickname noStories"),
         part("conversations", "id", "type title peerId muted pinned archived disappearingSeconds background lastMessageAt groupJson myRole left serverId sharedBackground sharedAt sharedBy backgroundMode look sharedLook sharedPicture"),
         part("servers", "id", "name dhKey inboxKey status epoch term activeHost hosting lastBeat syncedAt note notify position joinedAt ownKeys myId myName"),
         part("group_members", "groupId memberId", "displayName role introducedBy"),
@@ -50,6 +50,8 @@ object LinkTables {
         part("contacts", "id", "banner motion", "contacts.more", "contacts"),
         part("stickers", "id", "name data sheet source origin favourite addedAt usedAt"),
         part("clips", "id", "name mime data durationMs source favourite addedAt"),
+        part("stories", "id", "authorId mine at until seen gone hidden body"),
+        part("story_views", "storyId viewerId", "at"),
     )
 
     /** Keys, the state of encrypted chats, and what only means something on the phone itself. "*" is the whole table. */

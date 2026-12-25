@@ -214,6 +214,12 @@ sealed class Act {
     @Serializable @SerialName("sforget") data class ForgetServer(val server: String) : Act()
     @Serializable @SerialName("srefresh") data class Refresh(val server: String) : Act()
 
+    // stories
+    /** [story] is finished, as in [Send]. [hidden]: friends who don't get it. */
+    @Serializable @SerialName("story") data class PostStory(val story: Body.Story, val hidden: List<String> = emptyList()) : Act()
+    @Serializable @SerialName("unstory") data class DropStory(val id: String) : Act()
+    @Serializable @SerialName("sawstory") data class SeenStory(val id: String) : Act()
+
     // things kept
     @Serializable @SerialName("stick") data class KeepSticker(val name: String, val data: Bytes, val sheet: Bytes? = null, val source: String, val origin: String? = null) : Act()
     @Serializable @SerialName("fav") data class Favourite(val id: String, val on: Boolean) : Act()

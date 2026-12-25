@@ -1,6 +1,7 @@
 package com.fetch.core.designsystem
 
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -20,3 +21,8 @@ val GeistMono = FontFamily(
     variable(R.font.geist_mono, 400),
     variable(R.font.geist_mono, 500),
 )
+
+// For words on a story. They end up in a picture, so every device may use what it has.
+val Narrow = FontFamily(Font(DeviceFontFamilyName("sans-serif-condensed"), FontWeight.Bold))
+val Bookish: FontFamily = FontFamily.Serif
+val Handwritten: FontFamily = FontFamily.Cursive

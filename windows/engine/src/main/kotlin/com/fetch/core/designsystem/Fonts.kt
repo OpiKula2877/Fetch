@@ -1,5 +1,6 @@
 package com.fetch.core.designsystem
 
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -18,3 +19,8 @@ val GeistMono = FontFamily(
     variable("geist_mono", 400),
     variable("geist_mono", 500),
 )
+
+// For words on a story, from what Windows has.
+@OptIn(ExperimentalTextApi::class) val Narrow = FontFamily("Bahnschrift")
+@OptIn(ExperimentalTextApi::class) val Bookish = FontFamily("Georgia")
+@OptIn(ExperimentalTextApi::class) val Handwritten = FontFamily("Segoe Script")

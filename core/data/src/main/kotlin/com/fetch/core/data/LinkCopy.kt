@@ -15,7 +15,7 @@ import javax.inject.Singleton
 
 /** The copy a linked computer keeps of what is on the phone: gives out rows there, takes them in here. */
 @Singleton
-class LinkCopy @Inject constructor(private val db: FetchDatabase, private val media: MediaRepository) {
+class LinkCopy @Inject constructor(private val db: FetchDatabase, private val media: MediaRepository, private val stories: StoryRepository) {
     private val copier = LinkCopier(db)
     private val dao = db.link()
 
@@ -98,6 +98,8 @@ class LinkCopy @Inject constructor(private val db: FetchDatabase, private val me
         MediaRepository.IN_MESSAGE -> db.messages().get(id)?.takeIf { !it.deleted }?.let { media.fetch(id) }
         BACKGROUND, SHARED -> db.conversations().get(id)?.let { if (kind == SHARED) it.sharedBackground else it.background }
             ?.takeIf { it.startsWith(PICTURE) }?.let { File(it.removePrefix(PICTURE).substringBefore('?')) }
+        StoryRepository.PICTURE -> stories.picture(id)
+        StoryRepository.SOUND -> stories.sound(id)
         else -> null
     }?.takeIf { it.exists() && it.length() <= LARGEST }
 

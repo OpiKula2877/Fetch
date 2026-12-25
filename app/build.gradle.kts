@@ -57,6 +57,7 @@ dependencies {
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:home"))
     implementation(project(":feature:conversation"))
+    implementation(project(":feature:stories"))
     implementation(project(":feature:contacts"))
     implementation(project(":feature:servers"))
     implementation(project(":feature:calls"))

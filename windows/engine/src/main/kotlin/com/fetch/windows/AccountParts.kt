@@ -14,6 +14,7 @@ import com.fetch.core.data.LockRepository
 import com.fetch.core.data.Notifier
 import com.fetch.core.data.ScheduleRepository
 import com.fetch.core.data.ServerRepository
+import com.fetch.core.data.StoryRepository
 import com.fetch.core.data.UpdateRepository
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.database.DatabaseModule
@@ -39,6 +40,7 @@ import com.fetch.feature.servers.JoinServerViewModel
 import com.fetch.feature.servers.ServerViewModel
 import com.fetch.feature.servers.ServersViewModel
 import com.fetch.feature.settings.SettingsViewModel
+import com.fetch.feature.stories.StoriesViewModel
 import dagger.Binds
 import dagger.BindsInstance
 import dagger.Component
@@ -67,6 +69,7 @@ interface AccountParts {
     val later: ScheduleRepository
     val events: EventRepository
     val chats: ChatRepository
+    val stories: StoryRepository
     val updates: UpdateRepository
     val backup: BackupManager
     val database: FetchDatabase
@@ -107,6 +110,7 @@ interface Models {
     @Binds @IntoMap @ModelKey(GroupInfoViewModel::class) fun groupInfo(m: GroupInfoViewModel): ViewModel
     @Binds @IntoMap @ModelKey(ConversationViewModel::class) fun conversation(m: ConversationViewModel): ViewModel
     @Binds @IntoMap @ModelKey(HomeViewModel::class) fun home(m: HomeViewModel): ViewModel
+    @Binds @IntoMap @ModelKey(StoriesViewModel::class) fun stories(m: StoriesViewModel): ViewModel
     @Binds @IntoMap @ModelKey(LockViewModel::class) fun lock(m: LockViewModel): ViewModel
     @Binds @IntoMap @ModelKey(OnboardingViewModel::class) fun onboarding(m: OnboardingViewModel): ViewModel
     @Binds @IntoMap @ModelKey(ServersViewModel::class) fun servers(m: ServersViewModel): ViewModel

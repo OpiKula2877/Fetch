@@ -236,7 +236,7 @@ private fun DrawScope.checkers(a: Color, b: Color) {
 }
 
 /** Decodes a picture the right way up, its longer side at most [side]. */
-internal fun decodeUpright(bytes: ByteArray, side: Int): Bitmap? {
+fun decodeUpright(bytes: ByteArray, side: Int): Bitmap? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
     if (o.outWidth <= 0) return null

@@ -11,7 +11,7 @@ plugins {
 // parts of Android the rest of them touch.
 val shared = listOf(
     "core/database", "core/datastore", "core/data", "core/designsystem", "core/qr", "core/call",
-    "feature/intro", "feature/onboarding", "feature/home", "feature/conversation", "feature/contacts",
+    "feature/intro", "feature/onboarding", "feature/home", "feature/conversation", "feature/stories", "feature/contacts",
     "feature/servers", "feature/calls", "feature/settings", "feature/lock",
 )
 val phoneOnly = listOf(

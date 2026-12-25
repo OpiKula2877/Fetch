@@ -51,20 +51,35 @@ class Mixer(private val rate: Int, private val channels: Int = 1) : Closeable {
 
 /** Turns sound files into samples and back. */
 object AudioFiles {
-    fun decode(context: Context, uri: Uri, maxMs: Long = Long.MAX_VALUE): Pcm = decode(uri.file, maxMs)
+    /** [maxMs] of it at most, starting at [fromMs]. */
+    fun decode(context: Context, uri: Uri, maxMs: Long = Long.MAX_VALUE, fromMs: Long = 0): Pcm = decode(uri.file, maxMs, fromMs)
 
-    fun decode(file: File, maxMs: Long = Long.MAX_VALUE): Pcm = try {
+    /** How long a sound file takes, in milliseconds. */
+    fun length(context: Context, uri: Uri): Long = try {
+        Decoder(uri.file, sound = true).use { it.durationUs / 1000 }.takeIf { it > 0 } ?: decode(uri.file, 180_000).durationMs
+    } catch (e: IOException) { throw e } catch (e: Exception) { throw IOException("Couldn't read that sound", e) }
+
+    fun decode(file: File, maxMs: Long = Long.MAX_VALUE, fromMs: Long = 0): Pcm = try {
         Decoder(file, sound = true).use { d ->
             val rate = d.context.sample_rate().coerceIn(8_000, 48_000)
             val most = if (maxMs == Long.MAX_VALUE) Int.MAX_VALUE else (maxMs * rate / 1000).toInt()
             var all = ShortArray(rate * 4)
             var size = 0
             fun add(s: ShortArray) { if (size + s.size > all.size) all = all.copyOf(maxOf(all.size * 2, size + s.size)); s.copyInto(all, size); size += s.size }
+            // A file can only be entered at certain places, which may lie a little before the one that was asked for.
+            var skip = 0
+            if (fromMs > 0) d.seek(fromMs * 1000)
             Mixer(rate).use { m ->
-                while (size < most) add(m.mix(d.next() ?: break))
+                var first = fromMs > 0
+                while (size < most.toLong() + skip) {
+                    val f = d.next() ?: break
+                    if (first) { first = false; skip = ((fromMs * 1000 - d.timeUs(f)).coerceAtLeast(0) * rate / 1_000_000).toInt() }
+                    add(m.mix(f))
+                }
                 add(m.rest())
             }
-            Pcm(all.copyOf(minOf(size, most)), rate)
+            skip = skip.coerceAtMost(size)
+            Pcm(all.copyOfRange(skip, minOf(size.toLong(), skip + most.toLong()).toInt()), rate)
         }
     } catch (e: IOException) { throw e } catch (e: Exception) { throw IOException("Couldn't read that sound", e) }
 

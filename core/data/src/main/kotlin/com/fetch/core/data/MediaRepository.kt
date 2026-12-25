@@ -93,8 +93,10 @@ class MediaRepository @Inject constructor(
 
     /** Puts [bytes] into the message, or on a media server if they are too many. */
     private suspend fun ship(bytes: ByteArray, base: Body.Media): Body.Media =
-        if (bytes.size <= INLINE_LIMIT) base.copy(inline = bytes)
-        else upload(bytes).let { base.copy(url = it.url, sha256 = it.sha256, key = it.key, root = Pieces.of(bytes).root) }
+        if (bytes.size <= INLINE_LIMIT) base.copy(inline = bytes) else stow(bytes, base).copy(root = Pieces.of(bytes).root)
+
+    /** Puts [bytes] on a media server, however few they are. */
+    internal suspend fun stow(bytes: ByteArray, base: Body.Media): Body.Media = upload(bytes).let { base.copy(url = it.url, sha256 = it.sha256, key = it.key) }
 
     // ───────────────────────── files ─────────────────────────
 
@@ -176,7 +178,7 @@ class MediaRepository @Inject constructor(
         }
     }.getOrNull()
 
-    private fun small(b: Bitmap): ByteArray? {
+    internal fun small(b: Bitmap): ByteArray? {
         for ((side, q) in listOf(280 to 55, 200 to 50, 140 to 45)) {
             val k = minOf(1f, side.toFloat() / maxOf(b.width, b.height))
             val s = Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true)
@@ -295,8 +297,13 @@ class MediaRepository @Inject constructor(
         conversations.fillShared(conversationId, "image:${file.absolutePath}", conv.sharedAt)
     }
 
-    private fun download(url: String, key: ByteArray, hash: String?): ByteArray? {
-        val cipher = http.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null } ?: return null
+    /** Null if the server doesn't have it, or has something else. [most]: the most bytes worth waiting for. */
+    internal fun download(url: String, key: ByteArray, hash: String?, most: Long = Long.MAX_VALUE): ByteArray? {
+        val cipher = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            val b = r.body
+            if (!r.isSuccessful || b == null) return null
+            if (most == Long.MAX_VALUE) b.bytes() else b.source().run { if (request(most + SEAL + 1)) return null; readByteArray() }
+        }
         if (hash != null && sha256(cipher).toHex() != hash) return null
         return runCatching { XChaCha20Poly1305.open(key, cipher) }.getOrNull()
     }
@@ -331,6 +338,7 @@ class MediaRepository @Inject constructor(
 
     fun wipe() {
         dir.deleteRecursively()
+        File(context.filesDir, "stories").deleteRecursively()
         // Photos taken but not sent, and backgrounds that were only tried out.
         File(context.cacheDir, "photos").deleteRecursively()
         drafts.deleteRecursively()
@@ -393,6 +401,8 @@ class MediaRepository @Inject constructor(
         const val MAX_BACKGROUND = 2560
         /** What a linked computer asks its phone for: the file of a message. */
         const val IN_MESSAGE = "message"
+        /** What encrypting adds at most. */
+        private const val SEAL = 64
         /** Bytes a file's little picture may take up in its message. */
         private const val PREVIEW = 7_000
         /** Free space left alone, so the phone doesn't choke. */

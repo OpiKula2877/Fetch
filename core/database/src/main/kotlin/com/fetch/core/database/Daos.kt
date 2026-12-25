@@ -51,6 +51,10 @@ interface ContactDao {
 
     @Query("DELETE FROM contacts WHERE id = :id")
     suspend fun delete(id: String)
+
+    /** From now on [hidden] don't get our stories and everybody else does. */
+    @Query("UPDATE contacts SET noStories = (id IN (:hidden)) WHERE COALESCE(noStories, 0) != (id IN (:hidden))")
+    suspend fun setNoStories(hidden: List<String>)
 }
 
 @Dao
@@ -272,6 +276,10 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx IN ('nuke', 'sweep') AND deleted = 0")
     suspend fun blasts(conversationId: String): List<MessageEntity>
+
+    /** Whether we ever wrote there. */
+    @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE conversationId = :conversationId AND mine = 1 AND kind != 'SYSTEM')")
+    suspend fun wroteTo(conversationId: String): Boolean
 
     @Query("SELECT DISTINCT m.* FROM messages m LEFT JOIN reactions r ON r.messageId = m.id WHERE m.conversationId LIKE :inside AND m.fx = 'event' AND m.deleted = 0 AND m.fxAt > :after ORDER BY m.fxAt")
     fun observeEvents(inside: String, after: Long): Flow<List<MessageEntity>>
@@ -621,6 +629,51 @@ interface LibraryDao {
 
     @Query("DELETE FROM clips WHERE id = :id")
     suspend fun dropClip(id: String)
+}
+
+@Dao
+interface StoryDao {
+    @Query("SELECT * FROM stories WHERE gone = 0 ORDER BY at")
+    fun observe(): Flow<List<StoryEntity>>
+
+    @Query("SELECT * FROM story_views ORDER BY at")
+    fun observeViews(): Flow<List<StoryViewEntity>>
+
+    @Query("SELECT MIN(until) FROM stories")
+    fun observeNextEnd(): Flow<Long?>
+
+    @Query("SELECT * FROM stories WHERE id = :id")
+    suspend fun get(id: String): StoryEntity?
+
+    @Query("SELECT * FROM stories WHERE mine = 1 AND gone = 0 AND until > :now ORDER BY at")
+    suspend fun mine(now: Long): List<StoryEntity>
+
+    @Query("SELECT id FROM stories WHERE gone = 0")
+    suspend fun ids(): List<String>
+
+    @Query("SELECT COUNT(*) FROM stories WHERE authorId = :author AND until > :now")
+    suspend fun count(author: String, now: Long): Int
+
+    @Query("SELECT id FROM stories WHERE until <= :now")
+    suspend fun over(now: Long): List<String>
+
+    @Upsert
+    suspend fun put(s: StoryEntity)
+
+    @Query("UPDATE stories SET seen = 1 WHERE id = :id AND seen = 0")
+    suspend fun saw(id: String): Int
+
+    @Query("DELETE FROM stories WHERE id IN (:ids)")
+    suspend fun delete(ids: List<String>)
+
+    @Query("DELETE FROM stories WHERE authorId = :author")
+    suspend fun deleteOf(author: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun view(v: StoryViewEntity): Long
+
+    @Query("DELETE FROM story_views WHERE storyId IN (:ids)")
+    suspend fun deleteViews(ids: List<String>)
 }
 
 @Dao

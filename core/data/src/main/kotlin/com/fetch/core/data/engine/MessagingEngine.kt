@@ -33,6 +33,9 @@ import com.fetch.core.database.SequenceDao
 import com.fetch.core.database.SequenceEntity
 import com.fetch.core.database.SessionDao
 import com.fetch.core.database.SessionEntity
+import com.fetch.core.database.StoryDao
+import com.fetch.core.database.StoryEntity
+import com.fetch.core.database.StoryViewEntity
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.ContactState
 import com.fetch.core.model.ConversationType
@@ -139,6 +142,16 @@ interface ComputerLink {
     fun onPiece(from: IdentityW, data: ByteArray)
 }
 
+/** Keeps the files of stories, which the engine knows only by name. */
+interface StoryLink {
+    /** The files of this story can be fetched, perhaps for the second time. */
+    fun arrived(id: String)
+    /** Uploads the files of our own story anew. Null if they aren't here any more. */
+    suspend fun again(story: Body.Story): Body.Story?
+    /** Some stories are gone; their files may go too. */
+    fun tidy()
+}
+
 /**
  * The heart of Fetch. Every state-changing protocol step runs under one mutex so ratchet
  * and chain states are never read and written concurrently; network publishing happens
@@ -156,6 +169,7 @@ class MessagingEngine @Inject constructor(
     private val sequences: SequenceDao,
     private val groups: GroupDao,
     private val events: EventDao,
+    private val stories: StoryDao,
     private val identity: IdentityRepository,
     private val settings: SettingsStore,
     private val notifier: Notifier,
@@ -171,6 +185,7 @@ class MessagingEngine @Inject constructor(
     @Volatile var calls: CallLink? = null
     @Volatile var peers: PeerLink? = null
     @Volatile var computers: ComputerLink? = null
+    @Volatile var storyFiles: StoryLink? = null
     /** Set when the account lives on a phone and this computer only shows it. */
     private val phone: Phone? get() = line.phone
     private val mutex = Mutex()
@@ -223,6 +238,7 @@ class MessagingEngine @Inject constructor(
                 scope.launch { for (due in receiptsDue) { delay(1_500); runCatching { flushReceipts() } } },
                 scope.launch { typingEnds() },
                 scope.launch { messagesEnd() },
+                scope.launch { storiesEnd() },
                 scope.launch { loop({ if (idle) CALM else 60_000 }) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
                 scope.launch { keepPace() },
                 scope.launch { loop(PRESENCE_HEARTBEAT) { if (inForeground || elsewhere) broadcastPresence(inForeground) } },
@@ -246,6 +262,7 @@ class MessagingEngine @Inject constructor(
             scope.launch { pool.status.map { st -> st.any { it.state == com.fetch.core.model.RelayState.CONNECTED } }.distinctUntilChanged().collect { _connected.value = it } },
             scope.launch { typingEnds() },
             scope.launch { messagesEnd() },
+            scope.launch { storiesEnd() },
             scope.launch { loop(60_000) { contacts.expirePresence(clock.now() - PRESENCE_TTL) } },
         )
     }
@@ -407,6 +424,8 @@ class MessagingEngine @Inject constructor(
     suspend fun blockContact(contactId: String): Unit = phone?.let { it.ask(Act.Block(contactId)); Unit } ?: locked {
         contacts.setState(contactId, ContactState.BLOCKED.name)
         sessions.delete(contactId)
+        stories.deleteOf(contactId)
+        storyFiles?.tidy()
     }
 
     suspend fun setVerified(contactId: String, verified: Boolean) {
@@ -639,6 +658,19 @@ class MessagingEngine @Inject constructor(
                 )
                 receiveMessage(sender, convId, c, kindOf(b), b.caption, b.replyTo, b.threadRoot, att.encode())
             }
+            is Body.Story -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                onStory(sender, b)
+            }
+            is Body.StoryGone -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                b.ids.take(Body.Story.MOST).forEach { onStoryGone(sender, it) }
+            }
+            is Body.StorySeen -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                b.ids.take(Body.Story.MOST).forEach { id -> if (shownTo(id, sender.id) != null) stories.view(StoryViewEntity(id, sender.id, clock.now())) }
+            }
+            is Body.StoryAsk -> b.ids.take(Body.Story.MOST).forEach { id -> if (shownTo(id, sender.id) != null) afterCommit += { storyAgain(id, sender.id) } }
             is Body.Edit -> messages.edit(b.target, sender.id, b.text.take(MAX_TEXT), clock.now())
             is Body.Delete -> if (messages.markDeleted(b.target, sender.id) > 0) reactions.deleteFor(listOf(b.target))
             is Body.React -> if (b.remove) reactions.delete(b.target, sender.id, b.emoji)
@@ -851,6 +883,119 @@ class MessagingEngine @Inject constructor(
     private fun pictureOf(text: String?): Body.Media? = text?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it) }.getOrNull() } as? Body.Media
 
     private val shared = java.util.concurrent.ConcurrentHashMap<String, Body.Backdrop>()
+
+    // ───────────────────────── stories ─────────────────────────
+
+    /** Accepted by us and no mere member of a group we are in, unless we wrote to them ourselves. */
+    private suspend fun isFriend(c: ContactEntity) = c.state == ContactState.ACCEPTED.name && (c.introducedBy == null || messages.wroteTo(dmId(c.id)))
+
+    /** Those a story of ours can be shown to. */
+    suspend fun friends(): List<String> = contacts.accepted().filter { isFriend(it) }.map { it.id }
+
+    /** Shows [b] to all friends except [hidden], who are remembered for the next one. */
+    suspend fun postStory(b: Body.Story, hidden: List<String> = emptyList()): Unit = locked {
+        val now = clock.now()
+        val clean = b.clean(now) ?: throw FetchException("This story can't be shared")
+        if (stories.get(b.id) != null) return@locked
+        if (stories.count(me, now) >= Body.Story.MOST) throw FetchException("${Body.Story.MOST} stories at a time are the most. Delete one first")
+        stories.put(StoryEntity(b.id, me, mine = true, at = clean.at, until = clean.until, seen = true, hidden = hidden.joinToString("\n"), body = json(clean)))
+        contacts.setNoStories(hidden)
+        // Made on a linked computer, its files aren't here yet.
+        afterCommit += { storyFiles?.arrived(b.id) }
+        phone?.let { it.tell(Act.PostStory(clean, hidden)); return@locked }
+        contacts.accepted().forEach { c -> if (c.id !in hidden && isFriend(c)) sendStory(c, clean) }
+    }
+
+    private suspend fun Batch.sendStory(c: ContactEntity, b: Body.Story) = sendToContact(c, Content(b.id, dmId(c.id), 0, clock.now(), b), b.id)
+
+    /** Ours goes everywhere it is shown. Somebody else's can only be looked at. */
+    suspend fun dropStory(id: String): Unit = locked {
+        val s = stories.get(id)?.takeIf { it.mine } ?: return@locked
+        forget(listOf(id))
+        phone?.let { it.tell(Act.DropStory(id)); return@locked }
+        val hidden = s.hidden.lines()
+        // Everybody who may have it. Whoever was left out doesn't learn that there was one.
+        contacts.accepted().forEach { c -> if (c.id !in hidden && isFriend(c)) content(dmId(c.id), 0, Body.StoryGone(listOf(id))).let { sendToContact(c, it, it.messageId) } }
+    }
+
+    suspend fun seenStory(id: String): Unit = locked {
+        val s = stories.get(id) ?: return@locked
+        if (s.mine || stories.saw(id) == 0) return@locked
+        phone?.let { it.tell(Act.SeenStory(id)); return@locked }
+        if (!settings.current().sendReadReceipts) return@locked
+        contacts.get(s.authorId)?.let { c -> content(dmId(c.id), 0, Body.StorySeen(listOf(id))).let { sendToContact(c, it, it.messageId) } }
+    }
+
+    /** The media server has lost its files: asks the author, not too often. */
+    suspend fun askStory(id: String): Unit = locked {
+        val s = stories.get(id)?.takeIf { !it.mine && phone == null } ?: return@locked
+        if (!onceIn(STORY_ASK, "ask:$id")) return@locked
+        contacts.get(s.authorId)?.let { c -> sendToContact(c, content(dmId(c.id), 0, Body.StoryAsk(listOf(id))), null) }
+    }
+
+    private suspend fun Batch.onStory(from: ContactEntity, b: Body.Story) {
+        val now = clock.now()
+        if (!isFriend(from)) return
+        val clean = b.clean(now) ?: return
+        val had = stories.get(b.id)
+        if (had != null) {
+            if (had.gone || had.authorId != from.id || had.body == json(clean)) return
+            stories.put(had.copy(body = json(clean)))
+        } else {
+            if (stories.count(from.id, now) >= Body.Story.MOST) return
+            stories.put(StoryEntity(b.id, from.id, mine = false, at = clean.at, until = clean.until, body = json(clean)))
+        }
+        afterCommit += { storyFiles?.arrived(b.id) }
+    }
+
+    private suspend fun onStoryGone(from: ContactEntity, id: String) {
+        if (id.length != 32) return
+        val had = stories.get(id)
+        if (had != null && had.authorId != from.id) return
+        // The story itself may still be on its way.
+        if (had == null && stories.count(from.id, clock.now()) >= 2 * Body.Story.MOST) return
+        stories.put(StoryEntity(id, from.id, mine = false, at = clock.now(), until = clock.now() + Body.Story.LONGEST, gone = true, body = ""))
+        storyFiles?.tidy()
+    }
+
+    /** Our story [id], if [who] may see it. */
+    private suspend fun shownTo(id: String, who: String): StoryEntity? = stories.get(id)?.takeIf { it.mine && !it.gone && it.until > clock.now() && who !in it.hidden.lines() }
+
+    private suspend fun storyAgain(id: String, who: String) {
+        if (!onceIn(STORY_ASK, "again:$id:$who")) return
+        val b = story(stories.get(id)) ?: return
+        // For the next one who asks it is enough to be told where the files are now.
+        val fresh = if (onceIn(STORY_ASK, "upload:$id")) storyFiles?.again(b) ?: return else b
+        locked {
+            val now = shownTo(id, who) ?: return@locked
+            if (fresh != b) stories.put(now.copy(body = json(fresh)))
+            contacts.get(who)?.let { sendStory(it, fresh) }
+        }
+    }
+
+    private suspend fun forget(ids: List<String>) {
+        stories.delete(ids)
+        stories.deleteViews(ids)
+        outbox.deleteForMessages(ids)
+        storyFiles?.tidy()
+    }
+
+    private suspend fun storiesEnd() = stories.observeNextEnd().distinctUntilChanged().collectLatest { at ->
+        if (at == null) return@collectLatest
+        // They are out of sight in time by themselves. Rows and files may follow a little later, without keeping a phone busy.
+        while (true) { val left = at - clock.now(); if (left <= 0) break; delay(left.coerceAtMost(CALM)) }
+        withContext(NonCancellable) { runCatching { forget(stories.over(clock.now())) } }
+    }
+
+    private val lately = HashMap<String, Long>()
+    private fun onceIn(ms: Long, what: String): Boolean = synchronized(lately) {
+        val now = clock.now()
+        lately.values.removeAll { it <= now }
+        if (what in lately) false else { lately[what] = now + ms; true }
+    }
+
+    private fun json(b: Body): String = WireJson.encodeToString(Body.serializer(), b)
+    private fun story(s: StoryEntity?): Body.Story? = s?.takeIf { !it.gone }?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it.body) }.getOrNull() } as? Body.Story
 
     // ───────────────────────── things to keep ─────────────────────────
 
@@ -1420,6 +1565,8 @@ class MessagingEngine @Inject constructor(
     private suspend fun Batch.flushPending(c: ContactEntity) {
         sendToContact(c, content(dmId(c.id), 0, presenceBody(inForeground || elsewhere)), null)
         sendParts(c, removed = false)
+        // A friend from today on still sees what is up.
+        if (isFriend(c) && c.noStories != true) stories.mine(clock.now()).forEach { s -> if (c.id !in s.hidden.lines()) story(s)?.let { sendStory(c, it) } }
         deliverShared()
         // Hand them our sender keys for every group we share.
         conversations.groups().forEach { g ->
@@ -1624,6 +1771,8 @@ class MessagingEngine @Inject constructor(
         const val MAX_GROUP = 64
         private const val GAP_GRACE = 30_000L
         private const val MAX_SEEN = 1_000_000_000L
+        /** Between two requests for the files of the same story. */
+        private const val STORY_ASK = 10 * 60_000L
         private const val GAP_RETRY = 5 * 60_000L
 
         fun dmId(contactId: String) = "dm:$contactId"
