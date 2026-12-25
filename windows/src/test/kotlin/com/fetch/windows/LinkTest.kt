@@ -16,6 +16,11 @@ import com.fetch.core.protocol.LinkMsg
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,6 +45,26 @@ class LinkTest {
             assertTrue("$table: both copied and kept", (copied[table].orEmpty() intersect never).isEmpty())
         }
         assertEquals("a table that isn't there any more", emptySet<String>(), (copied.keys + LinkTables.NEVER.keys) - here.keys)
+    }
+
+    /** A phone with an older version doesn't send a column it doesn't know. It is written as null, and one that can't be null would stop the whole copy. */
+    @Test fun `what came to a copied table later can be empty`() {
+        val folder = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "core/database/schemas/com.fetch.core.database.FetchDatabase") }.first { it.isDirectory }
+        val versions = folder.listFiles()!!.associate { f ->
+            f.nameWithoutExtension.toInt() to Json.parseToJsonElement(f.readText()).jsonObject["database"]!!.jsonObject["entities"]!!.jsonArray.associate { e ->
+                e.jsonObject["tableName"]!!.jsonPrimitive.content to e.jsonObject["fields"]!!.jsonArray.associate { c -> c.jsonObject["columnName"]!!.jsonPrimitive.content to (c.jsonObject["notNull"]?.jsonPrimitive?.boolean == true) }
+            }
+        }.toSortedMap()
+        val linking = versions.entries.first { "linked_computers" in it.value }.key
+        val copied = LinkTables.PARTS.groupBy { it.table }.mapValues { (_, p) -> p.flatMap { it.all }.toSet() }
+        var seen = 0
+        versions.keys.filter { it > linking }.forEach { v ->
+            copied.forEach { (table, columns) ->
+                val before = versions[v - 1]!![table] ?: return@forEach
+                versions[v]!![table].orEmpty().filterKeys { it !in before && it in columns }.forEach { (name, must) -> seen++; assertFalse("$table.$name, new in version $v, can't be empty", must) }
+            }
+        }
+        assertTrue("found the columns", seen > 3)
     }
 
     @Test fun `a computer gets everything there is, and no secrets`() = World().use { w ->
@@ -114,6 +139,12 @@ class LinkTest {
             e.sendText(room, "in a room")
             until("the phone's room") { "in a room" in ada.texts(room) }
             assertTrue(pc.parts.servers.invite(s, 1, 3_600_000).isNotBlank())
+            pc.parts.servers.pause(s, true)
+            until("the phone stopped hosting") { ada.parts.servers.hosted.first() == 0 }
+            until("off here too") { pc.parts.servers.server(s).first()!!.let { it.paused && !it.hostOnline } }
+            pc.parts.servers.pause(s, false)
+            until("the phone hosts again") { ada.parts.servers.hosted.first() == 1 }
+            until("on here too") { pc.parts.servers.server(s).first()!!.let { !it.paused && it.hostOnline } }
         }
     }
 
@@ -154,18 +185,21 @@ class LinkTest {
             val (a, b) = befriend(ada, bruno)
             bruno.parts.engine.sendText(b, "from before"); until("it") { ada.texts(a).isNotEmpty() }
             ada.parts.chats.setBackground(a, "preset:space")
+            val den = ada.parts.servers.create("Den", 0)
             ada.parts.database.useWriterConnection { c ->
                 // They name every column, and are written anew when they differ.
-                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND (name LIKE 'link_conversations%' OR name LIKE 'link_contacts%' OR name LIKE 'link_stor%' OR name LIKE 'link_streaks%')") { q -> buildList { while (q.step()) add(q.getText(0)) } }
+                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND (name LIKE 'link_conversations%' OR name LIKE 'link_contacts%' OR name LIKE 'link_servers%' OR name LIKE 'link_stor%' OR name LIKE 'link_streaks%')") { q -> buildList { while (q.step()) add(q.getText(0)) } }
                 assertTrue(triggers.isNotEmpty()); triggers.forEach { t -> c.usePrepared("DROP TRIGGER `$t`") { it.step() } }
                 listOf("look", "sharedLook", "sharedPicture").forEach { col -> c.usePrepared("ALTER TABLE conversations DROP COLUMN $col") { it.step() } }
                 listOf("noStories", "speaks").forEach { col -> c.usePrepared("ALTER TABLE contacts DROP COLUMN $col") { it.step() } }
+                c.usePrepared("ALTER TABLE servers DROP COLUMN turnedOff") { it.step() }
                 listOf("story_views", "story_notes", "streaks", "stories").forEach { table -> c.usePrepared("DROP TABLE $table") { it.step() } }
                 c.usePrepared("PRAGMA user_version = 6") { it.step() }
             }
             w.close("Ada")
             val again = w.reopen("Ada")
             assertEquals(listOf("from before"), again.texts(a))
+            until("the server goes on") { again.parts.servers.server(den).first()!!.let { it.hosting && !it.paused } }
             val d = again.parts.chats.conversation(a).first()!!
             assertEquals("preset:space", d.background); assertEquals(ChatLook(), d.look)
             again.parts.chats.setBackground(a, null, ChatLook(dim = 5)); assertEquals(5, again.parts.chats.conversation(a).first()!!.look.dim)

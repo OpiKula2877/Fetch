@@ -4,11 +4,38 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import com.fetch.core.model.MessageKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** A server that lives on a computer: made, filled and run with the mouse and keyboard. */
 @OptIn(ExperimentalTestApi::class)
 class ServerFeaturesTest {
+    @Test fun `a server is turned off and on again`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno")
+        val id = runBlocking {
+            befriend(ada, bruno)
+            val id = ada.parts.servers.create("Night Shift", 0)
+            ada.parts.servers.invite(id, 5, 3_600_000L)
+            until("a code") { ada.parts.servers.server(id).first()!!.invites.any { it.code != null } }
+            bruno.parts.servers.join(ada.parts.servers.server(id).first()!!.invites.first().code!!)
+            until("at the door", 25) { ada.parts.servers.server(id).first()!!.requests.isNotEmpty() }
+            ada.parts.servers.admin(id, com.fetch.core.protocol.ServerOp.Decide(bruno.me, true))
+            until("inside", 25) { bruno.parts.servers.servers().first().any { it.status == com.fetch.core.data.ServerStatus.ACTIVE } }
+            id
+        }
+        fun his() = runBlocking { bruno.parts.servers.servers().first().single() }
+        stage(desk, 1180, 860) {
+            press("Night Shift"); waitText("hosted here", part = true)
+            press("Server settings"); waitText("Server is on"); rest(400); shot("server/power")
+            click("Server is on"); waitText("Turn Night Shift off?"); shot("server/turnoff"); click("Turn off")
+            waitText("Messages wait until you turn it on"); wait("he sees it") { his().let { it.paused && !it.hostOnline } }
+            assertEquals("nothing hosted any more", 0, runBlocking { ada.parts.servers.hosted.first() })
+            waitText("You turned this server off. Messages wait until it is on again."); rest(300); shot("server/off")
+            click("Turn on"); wait("on again", 25) { his().let { !it.paused && it.hostOnline } }
+            wait("the note is gone") { !sees("You turned this server off. Messages wait until it is on again.") }
+        }
+    }
+
     @Test fun `a server from nothing to a poll`() = World().use { w ->
         val desk = w.desk("Ada")
         val ada = desk.current.value!!

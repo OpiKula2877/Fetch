@@ -127,9 +127,10 @@ class StoryRepository @Inject constructor(
     val moments: Flow<Moments> = combine(shown { rows, contacts -> rows.mapNotNull(::story).filter { it.day != null }.groupBy { it.authorId } to contacts }, dao.observeStreaks(), identity.identity) { (photos, contacts), streaks, who ->
         val runs = streaks.associate { it.id to StreakW(it.fromDay, it.log, it.best, it.seen) }
         val me = who?.id.orEmpty()
-        val friends = contacts.filter { it.state == ContactState.ACCEPTED.name && (it.id in photos || it.id in runs) }
+        val now = engine.today()
+        val friends = contacts.filter { it.state == ContactState.ACCEPTED.name }
             .map { MomentFriend(StoryRing(it.id, false, it.shownName, it.avatar, photos[it.id].orEmpty()), runs[it.id]) }
-            .sortedWith(compareByDescending<MomentFriend> { it.ring.stories.isNotEmpty() }.thenByDescending { it.ring.fresh }.thenByDescending { it.ring.stories.lastOrNull()?.at ?: 0 }.thenBy { it.ring.name.lowercase() })
+            .sortedWith(compareByDescending<MomentFriend> { it.ring.stories.isNotEmpty() }.thenByDescending { it.ring.fresh }.thenByDescending { it.ring.stories.lastOrNull()?.at ?: 0 }.thenByDescending { Streaks.current(it.run, now.number, now.hour) }.thenBy { it.ring.name.lowercase() })
         Moments(MomentFriend(StoryRing(me, true, who?.profile?.displayName.orEmpty(), who?.profile?.avatar, photos[me].orEmpty()), runs[me]), friends)
     }.distinctUntilChanged()
 

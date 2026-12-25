@@ -110,7 +110,7 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     }
 
     if (daily) moments?.let { m ->
-        MomentsScreen(m, vm, onAdd = { today = true; asking = true }, onOpen = { f ->
+        MomentsScreen(m, vm, onAdd = { today = true; camera = true }, onOpen = { f ->
             val all = if (f.ring.mine) listOf(f.ring) else m.friends.map { it.ring }.filter { it.stories.isNotEmpty() }
             shown = all to all.indexOfFirst { it.authorId == f.ring.authorId }.coerceAtLeast(0)
         }) { daily = false }
@@ -119,13 +119,13 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
         ListRow("Take a photo", icon = FetchIcons.Camera, onClick = { asking = false; camera = true })
         ListRow("Choose a photo", icon = FetchIcons.Image, onClick = { asking = false; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
     }
-    if (camera) SnapScreen(emptyList(), vm::newPhoto, { camera = false; make(Uri.fromFile(it)) }, {}, { problem = it }, { camera = false })
+    if (camera) SnapScreen(emptyList(), vm::newPhoto, { camera = false; make(Uri.fromFile(it)) }, {}, { problem = if (today) "$it. The photo of the day can only be taken with a camera" else it }, { camera = false })
     vm.making?.let { StoryEditor(it, vm) }
     shown?.let { (list, at) -> StoryViewer(list, at, vm, onChat = { shown = null; first = null; daily = false; vm.chat(it, onOpenConversation) }, onAdd = { shown = null; first = null; today = false; asking = true }, onDismiss = { shown = null; first = null }, first = first) }
     problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
 }
 
-/** The way to the photos of the day, with the run we are in. Bright while friends have one we haven't seen. */
+/** The way to the photos of the day, with the run we are in. Green while friends have one we haven't seen. */
 @Composable
 private fun Daily(m: Moments, today: Long, onClick: () -> Unit) {
     val c = Fetch.colors
@@ -141,7 +141,7 @@ private fun Daily(m: Moments, today: Long, onClick: () -> Unit) {
     ) {
         Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.size(51.dp).clip(CircleShape).background(c.surfaceHigh).border(if (fresh) 2.dp else 0.5.dp, if (fresh) c.accent else c.stroke, CircleShape),
+                Modifier.size(51.dp).clip(CircleShape).background(c.surfaceHigh).border(if (fresh) 2.dp else 0.5.dp, if (fresh) c.live else c.stroke, CircleShape),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Icon(FetchIcons.Flame, null, tint = if (missing) c.textMuted else c.accent, modifier = Modifier.size(if (now > 0) 17.dp else 21.dp))

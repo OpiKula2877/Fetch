@@ -237,7 +237,7 @@ private fun Conversation(
         d == null -> null
         vm.isRoom && d.conversation.typing.isNotEmpty() -> "${d.conversation.typing.joinToString(", ")} typing…"
         sealed && server?.hostOnline == true -> "encrypted with its own key"
-        vm.isRoom -> server?.let { s -> s.name + if (s.hostOnline) " · ${s.online.count { id -> s.state?.member(id) != null }} online" else " · host offline" }
+        vm.isRoom -> server?.let { s -> s.name + if (s.hostOnline) " · ${s.online.count { id -> s.state?.member(id) != null }} online" else if (s.paused) " · turned off" else " · host offline" }
         d.conversation.type == ConversationType.SELF -> "only on this ${Device.NAME}"
         d.conversation.typing.isNotEmpty() -> if (d.isGroup) "${d.conversation.typing.joinToString(", ")} typing…" else "typing…"
         d.isGroup -> if (d.left) "you left" else "group · end-to-end"

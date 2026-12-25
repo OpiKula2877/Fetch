@@ -107,6 +107,9 @@ class HomeViewModel @Inject constructor(
     fun removeServer(id: String, onProblem: (String) -> Unit, onDone: () -> Unit = {}) = viewModelScope.launch {
         runCatching { withContext(Dispatchers.IO) { serverList.forget(id) } }.onSuccess { onDone() }.onFailure { onProblem(it.message ?: "Something went wrong") }
     }
+    fun pauseServer(id: String, off: Boolean, onProblem: (String) -> Unit) = viewModelScope.launch {
+        runCatching { withContext(Dispatchers.IO) { serverList.pause(id, off) } }.onFailure { onProblem(it.message ?: "Something went wrong") }
+    }
     fun setMuted(id: String, muted: Boolean) = viewModelScope.launch { chats.setMuted(id, muted) }
     fun delete(id: String) = viewModelScope.launch { chats.deleteConversation(id) }
 

@@ -95,6 +95,7 @@ class LinkActs @Inject constructor(
             is Act.PutAsset -> servers.putAsset(a.server, a.key, a.data)
             is Act.Post -> return servers.post(a.conversation, a.body)
             is Act.Notify -> servers.setNotify(a.server, a.level)
+            is Act.PauseServer -> servers.pause(a.server, a.off)
             is Act.ForgetServer -> servers.forget(a.server)
             is Act.Refresh -> servers.refresh(a.server)
 

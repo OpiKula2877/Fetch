@@ -32,7 +32,7 @@ object LinkTables {
     val PARTS: List<Part> = listOf(
         part("contacts", "id", "dhKey inboxKey displayName about state verified safetyCode presence lastSeen addedAt introducedBy requestedAt lookJson nickname noStories"),
         part("conversations", "id", "type title peerId muted pinned archived disappearingSeconds background lastMessageAt groupJson myRole left serverId sharedBackground sharedAt sharedBy backgroundMode look sharedLook sharedPicture"),
-        part("servers", "id", "name dhKey inboxKey status epoch term activeHost hosting lastBeat syncedAt note notify position joinedAt ownKeys myId myName"),
+        part("servers", "id", "name dhKey inboxKey status epoch term activeHost hosting lastBeat syncedAt note notify position joinedAt ownKeys myId myName turnedOff"),
         part("group_members", "groupId memberId", "displayName role introducedBy"),
         part("servers", "id", "stateJson privateJson myAvatar", "servers.state", "servers"),
         part("contacts", "id", "avatar", "contacts.avatar", "contacts"),

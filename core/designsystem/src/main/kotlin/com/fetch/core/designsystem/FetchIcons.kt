@@ -58,6 +58,7 @@ object FetchIcons {
     val User = icon("user", "M19 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-7A3.5 3.5 0 0 0 5 18.5V20", "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z")
     val UserPlus = icon("user_plus", "M15 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 3 18.5V20", "M9 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z", "M19 8v6", "M22 11h-6")
     val Sliders = icon("sliders", "M5 20v-7", "M5 9V4", "M12 20v-9", "M12 7V4", "M19 20v-5", "M19 11V4", "M3 13h4", "M10 7h4", "M17 15h4")
+    val Power = icon("power", "M12 3v9", "M7 6.5a7.5 7.5 0 1 0 10 0")
     val Lock = icon("lock", "M6 11h12v9H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3")
     val Shield = icon("shield", "M12 21s7-3.5 7-9V6l-7-3-7 3v6c0 5.5 7 9 7 9z", "M9.5 12l1.8 1.8 3.2-3.6")
     val Qr = icon("qr", "M4 4h6v6H4z", "M14 4h6v6h-6z", "M4 14h6v6H4z", "M14 14h2.5v2.5H14z", "M19.5 14v.01", "M14 19.5v.01", "M19 19h1v1h-1z")

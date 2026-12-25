@@ -62,7 +62,7 @@ import com.fetch.feature.onboarding.OnboardingStep
 @Composable
 fun Rail(
     desk: Desk, account: Account, vm: HomeViewModel?, server: String?, chat: String?, groups: List<Conversation>,
-    onHome: () -> Unit, onServer: (String) -> Unit, onGroup: (String) -> Unit, onCreate: () -> Unit, onJoin: () -> Unit, onNewGroup: () -> Unit, onAdd: (OnboardingStep) -> Unit, onRemove: (String) -> Unit = {},
+    onHome: () -> Unit, onServer: (String) -> Unit, onGroup: (String) -> Unit, onCreate: () -> Unit, onJoin: () -> Unit, onNewGroup: () -> Unit, onAdd: (OnboardingStep) -> Unit, onRemove: (String) -> Unit = {}, onPause: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val c = Fetch.colors
     val servers: List<ServerSummary> = vm?.servers?.collectAsStateWithLifecycle()?.value.orEmpty()
@@ -84,7 +84,7 @@ fun Rail(
         }
         Switcher(desk, account, onAdd)
     }
-    held?.let { s -> ServerSheet(s.name, s.own, { onServer(s.id) }, { onRemove(s.id) }) { held = null } }
+    held?.let { s -> ServerSheet(s.name, s.own, { onServer(s.id) }, { onRemove(s.id) }, s.paused, s.backup, { onPause(s.id, it) }) { held = null } }
     if (adding) FetchSheet({ adding = false }) {
         ListRow("Create a server", icon = FetchIcons.Servers, onClick = { adding = false; onCreate() })
         ListRow("Join with a code", icon = FetchIcons.Key, onClick = { adding = false; onJoin() })

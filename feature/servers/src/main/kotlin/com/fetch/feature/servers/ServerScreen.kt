@@ -131,7 +131,7 @@ private fun ServerHome(
     val v = view ?: return Box(Modifier.fillMaxSize().scenery())
     Box(Modifier.fillMaxSize().scenery()) {
         LazyColumn(Modifier.fillMaxSize().testTag("server_rooms")) {
-            item { Header(v, onBack, onSettings = { onOpenPage(ServerPage.ROOT, null) }) }
+            item { Header(v, onBack, onSettings = { onOpenPage(ServerPage.ROOT, null) }, onResume = { vm.pause(false) }) }
             if (v.status != ServerStatus.ACTIVE) {
                 item { Gone(v, onJoin) { vm.forget(onBack) } }
                 return@LazyColumn
@@ -182,7 +182,7 @@ private fun ServerHome(
 }
 
 @Composable
-private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
+private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit, onResume: () -> Unit) {
     val c = Fetch.colors
     val accent = (v.state?.accent ?: 0).toAccent(c.text)
     Box(Modifier.fillMaxWidth()) {
@@ -198,7 +198,7 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
                 Box(Modifier.weight(1f).padding(bottom = 4.dp)) { Column(Modifier.plateAround(10.dp, 6.dp)) {
                     NameText(v.name, Fetch.type.display, first = accent, second = v.state?.look?.accent2?.tintOrNull())
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        HostDot(v.hostOnline && v.status == ServerStatus.ACTIVE)
+                        HostDot(v.hostOnline && v.status == ServerStatus.ACTIVE, v.paused)
                         Spacer(Modifier.width(6.dp))
                         Text(hostLine(v), style = Fetch.type.meta, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -207,8 +207,13 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
             val about = v.state?.about.orEmpty()
             if (about.isNotBlank()) Text(about, style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(top = 10.dp).plateAround(10.dp, 6.dp))
             if (!v.hostOnline && v.status == ServerStatus.ACTIVE) {
-                Text(
-                    "The host's device is offline. You can write; messages arrive when it's back" + if (v.state?.backup != null) " or the backup takes over." else ".",
+                if (v.paused && v.isOwner) Row(Modifier.padding(top = 10.dp).fillMaxWidth().plateAround(10.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("You turned this server off. Messages wait until it is on again.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    FetchButton("Turn on", onResume)
+                }
+                else Text(
+                    if (v.paused) "The owner turned this server off. You can write; messages arrive when it's on again." else "The host's device is offline. You can write; messages arrive when it's back" + if (v.state?.backup != null) " or the backup takes over." else ".",
                     style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(top = 10.dp).plateAround(10.dp, 6.dp),
                 )
             }
@@ -219,6 +224,7 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit) {
 internal fun hostLine(v: ServerView): String = if (v.status != ServerStatus.ACTIVE) "no access" else when {
     v.hosting -> if (Device.PC) "hosted here" else "hosted on this phone"
     v.hostOnline -> "hosted by ${v.hostName ?: "its owner"}"
+    v.paused -> "turned off"
     else -> "host offline"
 } + " · ${v.online.count { id -> v.state?.member(id) != null }} online"
 

@@ -645,6 +645,9 @@ interface StoryDao {
     @Query("SELECT * FROM stories WHERE mine = 1 AND gone = 0 AND until > :now ORDER BY at")
     suspend fun mine(now: Long): List<StoryEntity>
 
+    @Query("SELECT * FROM stories WHERE gone = 0 AND until > :now")
+    suspend fun live(now: Long): List<StoryEntity>
+
     @Query("SELECT id FROM stories WHERE gone = 0")
     suspend fun ids(): List<String>
 

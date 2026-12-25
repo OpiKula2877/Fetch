@@ -33,9 +33,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -88,13 +85,8 @@ class StoriesViewModel @Inject constructor(
         making = m
         viewModelScope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
-            val taken = if (moment) bytes?.let(::takenOn) else null
             val photo = bytes?.let { withContext(Dispatchers.IO) { runCatching { decodeUpright(it, TALL.toInt())?.picture() }.getOrNull() } }
             if (making !== m) return@launch
-            if (taken != null && taken.toEpochDay() != today()) {
-                making = null
-                return@launch onProblem("That photo is from ${taken.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH))}. The photo of the day has to be from today")
-            }
             if (photo == null) { making = null; onProblem("Couldn't read that image"); return@launch }
             val art = Art(photo, fonts)
             m.bench = Workbench(Draft(photo = art.start())); m.art = art
@@ -135,9 +127,3 @@ class StoriesViewModel @Inject constructor(
 
     private companion object { const val FIRST_CUT = 15_000L }
 }
-
-private val DATES = Regex("""(\d{4}):(\d{2}):(\d{2}) \d{2}:\d{2}:\d{2}""")
-
-/** The day a camera wrote into a photo. An edit adds a later one, so the earliest counts. Null for screenshots and the like. */
-fun takenOn(photo: ByteArray): LocalDate? = DATES.findAll(String(photo, 0, minOf(photo.size, 256 * 1024), Charsets.ISO_8859_1))
-    .mapNotNull { m -> runCatching { m.destructured.let { (y, mo, d) -> LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) } }.getOrNull() }.filter { it.year > 1990 }.minOrNull()

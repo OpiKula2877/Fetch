@@ -250,7 +250,7 @@ private fun PrivacyPage(vm: SettingsViewModel, onSecurity: () -> Unit) {
         Toggle("Link previews", "Your ${Device.NAME} opens the page once to get its title and picture, so the site sees your IP address. Those who get the link don't contact it until they open it.", s.linkPreviews, { v -> vm.update { it.copy(linkPreviews = v) } })
     }
     if (Device.PC) {
-        Note("Windows doesn't tell apps about screenshots, so nobody can be told either. While a burning message is open, Fetch keeps its windows out of screenshots and recordings.")
+        Note("Windows doesn't tell apps about screenshots, so nobody can be told either. While a photo of the day is open, Fetch keeps its windows out of screenshots and recordings.")
         Spacer(Modifier.height(12.dp))
     } else Group("screenshots") {
         Toggle(

@@ -103,7 +103,7 @@ class PlateTest {
             ada.parts.settings.update { it.copy(scene = "leaf", sceneStrength = 160, sceneSpeed = 0, plate = 100, grain = false) }
             ada.parts.servers.create("Night Shift", 0xFF7C5CFF).also { id -> until("rooms") { ada.parts.servers.server(id).first()?.rooms?.isNotEmpty() == true } }
         }
-        stage(desk, 1000, 1100) {
+        stage(desk, 1000, 1240) {
             waitText("Messages")
             fun beside(text: String) = ui.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.maxBy { it.left }.let { r -> assertEquals("beside $text", surface, colourAt(r.right.toInt() + 8, r.center.y.toInt())) }
             ui.runOnUiThread { keys.go(Paths.settings(SettingsPage.CALLS)) }

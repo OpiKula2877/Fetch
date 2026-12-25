@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.fetch.core.common.SystemClock
 import com.fetch.core.data.IdentityRepository
+import com.fetch.core.data.needs
 import com.fetch.core.data.wire
 import com.fetch.core.data.Notifier
 import com.fetch.core.data.PhoneLine
@@ -168,6 +169,8 @@ class ServerEngine @Inject constructor(
     suspend fun post(conversationId: String, body: Body): String = phone?.ask(Act.Post(conversationId, body)) ?: core.post(conversationId, body)
     suspend fun setNotify(serverId: String, level: String) { phone?.let { rows.setNotify(serverId, level); it.tell(Act.Notify(serverId, level)) } ?: core.setNotify(serverId, level) }
     suspend fun forget(serverId: String) { phone?.ask(Act.ForgetServer(serverId)) ?: core.drop(serverId) }
+    /** Our own server, off until we turn it on again. */
+    suspend fun pause(serverId: String, off: Boolean) { phone?.let { it.needs(PAUSE_SINCE); it.ask(Act.PauseServer(serverId, off)) } ?: core.pause(serverId, off) }
     fun seen(serverId: String) { notifier.cancelServer(serverId); line.tell(LinkMsg.News.Kind.SERVER_SEEN, serverId) }
 
     suspend fun refresh(serverId: String) {
@@ -190,6 +193,7 @@ class ServerEngine @Inject constructor(
     suspend fun meIn(conversationId: String): String = if (phone == null) keysIn(conversationId).identity.sign else copy(conversationId)?.myId ?: identity.me.sign
 
     companion object {
+        const val PAUSE_SINCE = "1.4.0"
         /** Re-encodes a picture so it fits [maxBytes], keeping transparency. Null if it isn't a picture. */
         fun shrink(bytes: ByteArray, maxSide: Int, maxBytes: Int): ByteArray? {
             val src = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null

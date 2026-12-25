@@ -2,18 +2,15 @@ package com.fetch.windows
 
 import com.fetch.core.data.Moments
 import com.fetch.core.data.engine.FetchException
-import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.database.StreakEntity
 import com.fetch.core.protocol.Level
 import com.fetch.core.protocol.Streaks
 import com.fetch.core.protocol.StreakW
-import com.fetch.feature.stories.takenOn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -38,6 +35,7 @@ suspend fun Account.had(n: Int, ago: Long) = parts.stories.today().number.let { 
 
 /** Photos of the day and comments between accounts, without any screens. */
 class MomentsTest {
+    private companion object { const val OPEN = ",\"c\":true" }
     private suspend fun knowing(vararg all: Account) = until("they know what the others understand") { all.all { a -> a.parts.database.contacts().all().all { (it.speaks ?: 0) == Level.NOW } } }
     private suspend fun fails(what: String, act: suspend () -> Unit) = try { act(); throw AssertionError("$what worked") } catch (e: FetchException) { e.message!! }
 
@@ -158,7 +156,7 @@ class MomentsTest {
             val photo = ada.moment(); ada.parts.stories.comment(story, "Look")
             until("the story is there") { bruno.shows(ada.me).size == 1 }
             delay(2_500)
-            assertTrue("nothing he couldn't read", bruno.moments().friends.isEmpty() && bruno.parts.stories.notes(story).first().isEmpty())
+            assertTrue("nothing he couldn't read", bruno.moments().friends.single().let { it.ring.stories.isEmpty() && it.run == null } && bruno.parts.stories.notes(story).first().isEmpty())
             bruno.parts.database.link().setState("told", "0")
             w.close("Bruno")
             val updated = w.reopen("Bruno")
@@ -166,6 +164,26 @@ class MomentsTest {
                 updated.moments().friends.singleOrNull()?.let { it.ring.stories.map { s -> s.id } == listOf(photo) && it.run?.count == 1 } == true && updated.parts.stories.notes(story).first().map { it.text } == listOf("Look")
             }
             assertEquals("once is enough", Level.NOW.toString(), updated.parts.database.link().state("told"))
+        }
+    }
+
+    @Test fun `stories from before the update take hearts and comments after it`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            befriend(ada, bruno); knowing(ada, bruno)
+            val id = ada.parts.stories.post(storyPicture(), 540, 960, "Alps", "", Streaks.DAY, emptyList())
+            until("Bruno has it") { bruno.shows(ada.me).size == 1 }
+            delay(2_000)
+            // The way 1.3.2 made them.
+            suspend fun Account.old() = parts.database.stories().get(id)!!.let { s -> assertTrue(s.body.contains(OPEN)); parts.database.stories().put(s.copy(body = s.body.replace(OPEN, ""))) }
+            ada.old(); bruno.old()
+            until("nothing but looking") { !bruno.shows(ada.me).single().open }
+            w.close("Bruno"); val updated = w.reopen("Bruno")
+            until("his update is enough when she has hers") { updated.shows(ada.me).single().open }
+            updated.parts.stories.like(id, true); updated.parts.stories.comment(id, "Finally")
+            until("both arrive") { ada.parts.stories.viewers(id).first().any { it.liked } && ada.parts.stories.notes(id).first().any { it.text == "Finally" } }
+            updated.old(); w.close("Ada"); val hers = w.reopen("Ada")
+            until("her update opens it for everybody") { updated.shows(ada.me).single().open && hers.parts.stories.mine.first().single().open }
         }
     }
 
@@ -192,12 +210,5 @@ class MomentsTest {
             assertTrue("a bet from the computer", pc.parts.stories.spin(red))
             assertEquals(5, ada.runOf(ada.me)!!.log.length)
         }
-    }
-
-    @Test fun `the day a photo was taken is read from it`() {
-        val head = "junk Exif  2026:12:25 10:00:00 more 2026:12:24 23:59:59 ".toByteArray(Charsets.ISO_8859_1)
-        assertEquals("an edit is later than the photo", LocalDate.of(2026, 12, 24), takenOn(head))
-        assertNull(takenOn(storyPicture())); assertNull(takenOn("0000:00:00 00:00:00".toByteArray()))
-        assertEquals(MessagingEngine.MOMENTS, "moments")
     }
 }

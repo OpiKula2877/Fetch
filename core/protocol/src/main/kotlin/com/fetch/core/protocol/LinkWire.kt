@@ -212,6 +212,8 @@ sealed class Act {
     @Serializable @SerialName("spost") data class Post(val conversation: String, val body: Body) : Act()
     @Serializable @SerialName("snotify") data class Notify(val server: String, val level: String) : Act()
     @Serializable @SerialName("sforget") data class ForgetServer(val server: String) : Act()
+    /** Since 1.4.0. */
+    @Serializable @SerialName("spause") data class PauseServer(val server: String, val off: Boolean) : Act()
     @Serializable @SerialName("srefresh") data class Refresh(val server: String) : Act()
 
     // stories

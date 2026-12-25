@@ -185,7 +185,8 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
         move(1)
     }
 
-    WholeScreen(onDismiss) {
+    // A photo of the day is only for looking at.
+    WholeScreen(onDismiss, secret = rings.any { r -> r.stories.any { it.day != null } }) {
         val keys = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { keys.requestFocus() } }
         BoxWithConstraints(

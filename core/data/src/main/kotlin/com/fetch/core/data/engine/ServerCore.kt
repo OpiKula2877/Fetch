@@ -230,6 +230,8 @@ internal class ServerCore(
         /** Member -> when bots last changed their roles. Every change may mean new keys for everybody. */
         val botRoles = mutableMapOf<String, ArrayDeque<Long>>()
         var own: LocalKeys? = null
+        /** When its host said that it goes off. What was sent before that is no sign of life. */
+        var offAt = 0L
         /** When the next bomb in one of the rooms goes off. */
         var nextEnd: Long? = null
         /** Points per member while we host, and what of it hasn't been published. */
@@ -349,7 +351,7 @@ internal class ServerCore(
                 if (l.serving) { runTimedBots(l, now); countVoices(l, now); publishScores(l, now) }
                 blowUp(l, now)
                 val since = connectedSince
-                val silent = !l.row.hosting && l.secrets != null && since > 0 &&
+                val silent = !l.row.hosting && !(l.row.paused && owns(l)) && l.secrets != null && since > 0 &&
                     now - maxOf(l.row.lastBeat, since) >= timing.takeover
                 if (silent && mayHost(l)) {
                     trace { "taking over ${l.id.take(6)}" }
@@ -376,6 +378,33 @@ internal class ServerCore(
     private fun mayHost(l: Live): Boolean {
         val s = l.state ?: return false
         return s.owner == l.me && l.secrets?.sign != null || s.backup == l.me && s.backupCert != null
+    }
+
+    private fun owns(l: Live) = l.secrets?.sign != null && l.state?.owner == l.me
+
+    /**
+     * Turns our own server off, or on again. While it is off nothing of it runs here: no beats, no bots, no answers.
+     * What members send waits on the relays and in their outboxes. A backup host takes over right away.
+     */
+    suspend fun pause(id: String, off: Boolean) {
+        locked {
+            val l = server(id)
+            if (l.row.status != ACTIVE || !owns(l)) throw FetchException("Only the owner can do that")
+            if (l.row.paused == off) return@locked
+            if (off) {
+                if (l.row.hosting) cast(l, beatOf(l, off = true))
+                l.serving = false
+                l.offAt = clock.now()
+                save(l) { copy(turnedOff = true, hosting = false, lastBeat = if (hosting) 0 else lastBeat) }
+                after += { updateSubscriptions() }
+            } else {
+                // With the backup at work we catch up first and then ask for the wheel. Otherwise it goes on like after a
+                // restart: somebody may have taken over without us hearing it. Offline both wait for the connection.
+                val taken = l.row.activeHost != null && l.row.activeHost != l.me
+                save(l) { copy(turnedOff = false, hosting = !taken) }
+                if (net.connected.value) after += { if (taken) requestSync(id, probe = true) else scope.launch { guard("resume") { resumeHosting(id) } } }
+            }
+        }
     }
 
     fun setForeground(on: Boolean) { foreground = on }
@@ -547,7 +576,10 @@ internal class ServerCore(
         if (!ServerCrypto.isHost(s, f.from)) return
         if (f.term < l.row.term) return
         if (l.row.hosting && f.term == l.row.term) return // our own echo
-        noteHost(l, f.term, (cast as? ServerCast.Beat)?.host, f.at)
+        if (l.row.paused && owns(l) && f.from == l.id) return // from before we turned it off
+        val beat = cast as? ServerCast.Beat
+        if (beat?.off == true) { if (f.at >= l.row.lastBeat) { l.offAt = f.at; save(l) { copy(term = f.term, lastBeat = 0, turnedOff = true) } }; return }
+        noteHost(l, f.term, beat?.host, f.at)
         when (cast) {
             is ServerCast.Log -> receive(l, cast.room, cast.entries)
             is ServerCast.SealedLog -> {
@@ -605,7 +637,8 @@ internal class ServerCore(
         }
         save(l) {
             copy(
-                term = term, lastBeat = maxOf(lastBeat, minOf(at, clock.now())), hosting = hosting && !changed,
+                term = term, lastBeat = if (at <= l.offAt && !changed) lastBeat else maxOf(lastBeat, minOf(at, clock.now())), hosting = hosting && !changed,
+                turnedOff = paused && (owns(l) || at <= l.offAt && !changed),
                 activeHost = host ?: activeHost.takeIf { !changed },
             )
         }
@@ -656,7 +689,7 @@ internal class ServerCore(
             is ServerDown.SyncDone -> {
                 if (l.row.hosting) return
                 val at = clock.now()
-                save(l) { copy(lastBeat = maxOf(lastBeat, at)) }
+                save(l) { copy(lastBeat = maxOf(lastBeat, at), turnedOff = paused && owns(l)) }
                 scope.launch { delay(timing.settle); guard("verify") { verify(l.id, d, at) } }
             }
             is ServerDown.BucketHashes -> compareBuckets(l, d)
@@ -707,7 +740,8 @@ internal class ServerCore(
         if (d.handover) {
             d.tail.forEach { (room, entries) -> receive(l, room, entries) }
             l.reconcile = null
-            beginServing(l)
+            // Turned off while it was on its way back. The backup goes on.
+            if (!l.row.paused) beginServing(l)
         }
     }
 
@@ -800,6 +834,7 @@ internal class ServerCore(
         val l = live[id] ?: return@locked
         val s = l.state ?: return@locked
         if (l.row.status != ACTIVE || l.row.hosting) return@locked
+        if (l.row.paused && owns(l) && s.backup == null) return@locked // nobody there to answer
         if (!probe && l.syncOpen && clock.now() - l.lastSyncAsked < timing.settle * 10) {
             l.syncQueued = true
             return@locked
@@ -846,7 +881,7 @@ internal class ServerCore(
                 save(l) { copy(syncedAt = answeredAt) }
                 trace { "in sync ${id.take(6)}" }
                 // The owner's phone holds everything again: ask for the wheel.
-                if (s.owner == l.me && l.secrets?.sign != null) up(l, UpW(newId(), ServerOp.TakeBack(d.heads.mapValues { it.value.seq })), track = false)
+                if (owns(l) && !l.row.paused) up(l, UpW(newId(), ServerOp.TakeBack(d.heads.mapValues { it.value.seq })), track = false)
             } else if (l.syncRound++ >= MAX_ROUNDS) {
                 l.syncRound = 0
                 again = false
@@ -1182,6 +1217,8 @@ internal class ServerCore(
     suspend fun admin(serverId: String, op: ServerOp) = locked {
         val l = server(serverId)
         val s = l.state?.takeIf { l.row.status == ACTIVE } ?: throw FetchException("You're not on this server")
+        // Nobody else could tell the members that it is gone.
+        if (op is ServerOp.Close && l.row.paused && owns(l) && clock.now() - l.row.lastBeat >= timing.takeover) beginServing(l)
         try {
             if (op is ServerOp.TryRule) {
                 if (l.serving) tryBot(l, s.member(l.me)!!, op) else up(l, UpW(newId(), op), track = false)
@@ -1214,12 +1251,16 @@ internal class ServerCore(
     // ───────────────────────── host ─────────────────────────
 
     private suspend fun Out.beat(l: Live) {
-        val s = l.state ?: return
+        if (l.state == null) return
         val now = clock.now()
         l.lastBeatSent = now
         save(l) { copy(lastBeat = now, syncedAt = now) }
-        val heads = (s.rooms.filter { ServerRules.isPublic(s, it) }.map { it.id } + ServerRules.ASSETS).associateWith { dao.head(l.id, it) }
-        cast(l, ServerCast.Beat(l.me, heads, s.version), stored = false)
+        cast(l, beatOf(l), stored = false)
+    }
+
+    private suspend fun beatOf(l: Live, off: Boolean = false): ServerCast.Beat {
+        val s = l.state!!
+        return ServerCast.Beat(l.me, (s.rooms.filter { ServerRules.isPublic(s, it) }.map { it.id } + ServerRules.ASSETS).associateWith { dao.head(l.id, it) }, s.version, off)
     }
 
     private suspend fun onInboxEvent(serverId: String, ev: NostrEvent) {

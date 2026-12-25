@@ -324,6 +324,19 @@ Not verified: a real phone, two fingers on a real screen (the emulator has one),
 
 Not verified: a real phone, the two notifications coming by themselves at 20:00 and 8:00 on a phone that sleeps, and a day that really passes. The tests move the server's clock instead.
 
+## Version 1.4.0, the complete app (2026-12-25)
+
+- **Photo of the day**: only the camera opens, there is no way in from the gallery. A computer without a camera says so.
+- **Contacts with their streaks**: everybody is in the list, those with a photo first and with a green ring. Tapping one opens the photo, somebody without a photo opens nothing.
+- **Screenshots**: the block is up only while a photo of the day is open. In the emulator a system screenshot of an open photo is black, before and after it is not.
+- **Stories from before an update**: a story without hearts and comments gets them once its author has a version that passes them on, on both sides.
+- **Turning a server off**: only the owner can. Members see it at once, what they write waits and arrives in both directions after it is on, it stays off after a reconnect, and deleting it while it is off still reaches them. With a backup host the server goes on there, and comes back with nothing lost. The test of that found two devices hosting at once after turning it on again, which is fixed. Also from a linked computer.
+- **A computer and a phone of different versions**: a new column in a copied table has to allow being empty, or an older phone would stop the copy on a newer computer. A test checks every column that came later.
+- **Update from 1.3.3, over the real relays**: the released 1.3.3 in the emulator with an account and a server, then the release build of 1.4.0 over it. All stayed and the server went on. Somebody joined it, it was turned off, and they knew within seconds. The notice "Hosting 1 server" went away. What they wrote meanwhile arrived after it was turned on. A photo of the day was taken with the camera and posted.
+- **All tests**: 245 unit tests, 20 of the interface and calls in the emulator, 19 of the data layer in the emulator, 105 on Windows.
+
+Not verified: a real phone, screenshots on phones of different makers, and a server that is off for days.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

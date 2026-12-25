@@ -285,6 +285,65 @@ class ServerCoreTest {
         until("and confirms") { bruno.log(room).filter { it.mine }.all { it.state == "DELIVERED" } }
     }
 
+    @Test fun aServerCanBeTurnedOff_andOnAgain() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val server = ada.core.create("Den", 0)
+        joinAll(ada, server, bruno)
+        val room = ada.general(server)
+        ada.say(room, "one")
+        until("there") { bruno.texts(room) == listOf("one") }
+        try { bruno.core.pause(server, true); fail("only the owner may") } catch (_: FetchException) { }
+
+        ada.core.pause(server, true)
+        until("he hears it at once") { bruno.row(server)!!.let { it.paused && it.lastBeat == 0L } }
+        assertFalse("nothing runs here", ada.row(server)!!.hosting)
+        bruno.say(room, "two"); ada.say(room, "three")
+        delay(1_500)
+        assertEquals("nobody answers", "SENDING", bruno.log(room).last().state)
+        // It stays off, whatever happens to the phone.
+        ada.offline(); ada.online()
+        delay(2_000)
+        assertTrue(ada.row(server)!!.let { it.paused && !it.hosting })
+        assertEquals("SENDING", bruno.log(room).last().state)
+
+        ada.core.pause(server, false)
+        until("everything that waited", 25_000) { listOf(ada, bruno).all { p -> p.texts(room).let { it.size == 3 && it.toSet() == setOf("one", "two", "three") } } }
+        until("and it is confirmed") { listOf(ada, bruno).all { p -> p.log(room).filter { it.mine }.all { it.state == "DELIVERED" } } }
+        until("it is on for him too") { bruno.row(server)!!.let { !it.paused && it.lastBeat > 0 } }
+
+        // Deleting one that is off still reaches everybody.
+        ada.core.pause(server, true)
+        until("off again") { bruno.row(server)!!.paused }
+        ada.core.admin(server, ServerOp.Close)
+        assertNull(ada.row(server))
+        until("he is told") { bruno.row(server)!!.status == "REMOVED" }
+    }
+
+    @Test fun aServerTurnedOff_goesOnAtTheBackup() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val cleo = Phone("Cleo").apply { online() }
+        val server = ada.core.create("Den", 0)
+        joinAll(ada, server, bruno, cleo)
+        val room = ada.general(server)
+        ada.core.admin(server, ServerOp.SetBackup(bruno.id))
+        until("asked") { bruno.state(server)!!.backupInvited == bruno.id }
+        bruno.core.admin(server, ServerOp.AnswerBackup(true))
+        until("has the kit") { bruno.row(server)!!.secretsJson != null && cleo.state(server)!!.backup == bruno.id }
+        ada.core.pause(server, true)
+        until("Bruno hosts") { bruno.row(server)!!.hosting }
+        cleo.say(room, "still up?")
+        until("it is") { bruno.texts(room) == listOf("still up?") && cleo.log(room).last().state == "DELIVERED" && !cleo.row(server)!!.paused }
+        until("Ada reads along") { ada.texts(room) == listOf("still up?") }
+        delay(2_500)
+        assertTrue("she doesn't take it back by herself", bruno.row(server)!!.hosting && ada.row(server)!!.let { it.paused && !it.hosting })
+        ada.core.pause(server, false)
+        until("Ada hosts again", 25_000) { ada.row(server)!!.hosting && !bruno.row(server)!!.hosting }
+        cleo.say(room, "good")
+        until("nothing lost") { listOf(ada, bruno, cleo).all { it.texts(room) == listOf("still up?", "good") } }
+    }
+
     @Test fun aServerWhoseHostIsOff_canBeLeft_andTheHostHearsLater() = runBlocking {
         val ada = Phone("Ada").apply { online() }
         val bruno = Phone("Bruno").apply { online() }

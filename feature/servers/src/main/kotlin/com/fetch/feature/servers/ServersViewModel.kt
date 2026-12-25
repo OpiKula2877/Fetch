@@ -72,6 +72,7 @@ class ServersViewModel @Inject constructor(private val servers: ServerRepository
     val list: StateFlow<List<ServerSummary>?> = servers.servers().map<List<ServerSummary>, List<ServerSummary>?> { it }.state(null)
 
     fun forget(id: String) = act { servers.forget(id) }
+    fun pause(id: String, off: Boolean) = act(if (off) "The server is off" else "The server is on") { servers.pause(id, off) }
 }
 
 data class CreateState(val name: String = "", val accent: Long = 0, val icon: ByteArray? = null, val busy: Boolean = false, val error: String? = null, val created: String? = null, val mask: Mask? = null)
@@ -190,6 +191,7 @@ class ServerViewModel @Inject constructor(
     fun showCode(code: String?) { _freshCode.value = code }
 
     fun setMask(mask: Mask?) = act("Done") { servers.setMask(serverId, mask) }
+    fun pause(off: Boolean) = act { servers.pause(serverId, off) }
     fun setNotify(level: String) = act { servers.setNotify(serverId, level) }
     fun muteRoom(conversationId: String, muted: Boolean) = act { chats.setMuted(conversationId, muted) }
 

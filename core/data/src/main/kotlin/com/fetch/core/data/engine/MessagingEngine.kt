@@ -225,7 +225,7 @@ class MessagingEngine @Inject constructor(
         if (started || !identity.hasIdentity) return
         started = true
         if (identity.linked) return startLinked()
-        scope.launch { runCatching { modernise() }; runCatching { tellLevel() } }
+        scope.launch { runCatching { modernise() }; runCatching { openUp() }; runCatching { tellLevel() } }
         scope.launch {
             val s = settings.current()
             pool.start(s.relays)
@@ -954,7 +954,7 @@ class MessagingEngine @Inject constructor(
     private suspend fun Batch.onStory(from: ContactEntity, b: Body.Story) {
         val now = clock.now()
         if (!isFriend(from)) return
-        val clean = b.clean(now) ?: return
+        val clean = b.clean(now)?.let { it.copy(notes = it.notes || from.modern) } ?: return
         clean.moment?.let { m ->
             // One a day, whatever their version says. The later one stays.
             val others = stories.of(from.id, now).filter { it.id != b.id && story(it)?.moment?.day == m.day }
@@ -1020,6 +1020,16 @@ class MessagingEngine @Inject constructor(
         link.setState(TOLD, Level.NOW.toString())
     }
 
+    /** Stories from before 1.3.3 don't say that they take comments and hearts, but they do as soon as their author has a version that passes them on. */
+    private suspend fun openUp() = locked { stories.live(clock.now()).forEach { s -> if (s.mine || contacts.get(s.authorId)?.modern == true) openUp(s) } }
+
+    private suspend fun Batch.openUp(s: StoryEntity) {
+        val b = story(s)?.takeIf { !it.notes }?.copy(notes = true) ?: return
+        stories.put(s.copy(body = json(b)))
+        // Friends with 1.3.3 only go by what the story itself says.
+        if (s.mine) friends(s.hidden.lines()).forEach { c -> if (c.modern) sendStory(c, b) }
+    }
+
     private suspend fun Batch.hello(c: ContactEntity) = tellTracked(c, Body.Hello(Level.NOW, c.speaks ?: 0))
 
     private suspend fun Batch.onLevel(from: ContactEntity, b: Body.Hello) {
@@ -1029,7 +1039,7 @@ class MessagingEngine @Inject constructor(
         if (b.v != had) contacts.setSpeaks(from.id, b.v)
         // They don't know ours yet.
         if (b.known < Level.NOW && isFriend(now)) hello(now)
-        if (b.v > had) showAll(now)
+        if (b.v > had) { stories.live(clock.now()).forEach { if (it.authorId == from.id) openUp(it) }; showAll(now) }
     }
 
     // ───────────────────────── comments ─────────────────────────

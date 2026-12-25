@@ -37,6 +37,8 @@ data class FetchColors(
     val accent: Color = Color(0xFFEDEDED),
     val onAccent: Color = Color(0xFF050505),
     val danger: Color = Color(0xFFE5484D),
+    /** Around somebody whose photo of the day is up. */
+    val live: Color = Color(0xFF3FCF8E),
     /** Where a gradient from [accent] ends, if the accent has two colours. */
     val accent2: Color? = null,
     val glitchA: Color = Color(0xFFFF2A6D),

@@ -221,7 +221,11 @@ data class ServerEntity(
     /** Name and picture we use there instead of our profile's. */
     val myName: String? = null,
     val myAvatar: ByteArray? = null,
-)
+    /** Its owner turned it off. On their own phone it stays that way until they turn it on, elsewhere until a host is heard. Null counts as no: an older version on a linked phone doesn't know it. */
+    val turnedOff: Boolean? = null,
+) {
+    val paused: Boolean get() = turnedOff == true
+}
 
 /** Epoch keys. roomId is empty for the key everyone on the server holds. */
 @Entity(tableName = "server_keys", primaryKeys = ["serverId", "epoch", "roomId"])

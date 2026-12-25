@@ -17,7 +17,7 @@ Part 3 of 3 after frames and stories. It takes the place of video stories, which
 - The button is in the row of stories, right after "Your story". A flame with the streak, bright when friends have something new.
 - Days are calendar days where the person is, not 24 hours since the last photo. Otherwise the time to post would creep forward every day. A streak is safe with a photo before midnight, and a missed day can be saved until noon.
 - A saved day keeps the streak alive but doesn't add to it. After a saved day the next one can't be missed too.
-- A photo with a date in it has to be from today. Screenshots and the like have none and are let through.
+- A photo with a date in it has to be from today. Screenshots and the like have none and are let through. (Until 1.4.0, see below.)
 - Friends who are left out of stories don't get these photos either.
 - Notifications: at 20:00 when a streak would end at midnight, at 8:00 when the wheel can still save one. Once each.
 - Comments can be read by everybody who sees the story, and the sheet says so. A heart goes only to the author.
@@ -48,3 +48,30 @@ An older version passes over tables it doesn't know, and its place in the copy m
 ## Message effects
 
 Ink, bomb, time capsule, burning, earthquake, nuke and sweep are gone, with their button. What was sent before shows its words. What was meant to disappear still does. Sealed messages can't be made any more, but old ones open with their password. A message with an effect from an older version is shown as plain words.
+
+# Changes in 1.4.0
+
+## What the user decided
+
+- The photo of the day comes only from the camera. Picking one from the gallery is gone.
+- A list of contacts with their streaks. Tapping somebody opens their photo if there is one, and a green ring around their picture says so.
+- These photos can't be screenshotted.
+- Hearts and comments on stories as well.
+- Servers can be turned off and on again, so that they don't have to run in the background.
+- 1.4.0 is the complete app.
+
+## Our calls
+
+- A computer without a camera can't make a photo of the day. It says so.
+- While a photo of the day is open, Android shows black in screenshots and recordings, and Windows leaves the window out of them. A second device pointed at the screen can't be stopped, and neither can a changed version of Fetch. Versions before 1.4.0 don't block it.
+- Stories posted before their author had 1.3.3 had no hearts and comments for good. Now they get them as soon as the author has a version that passes them on.
+
+## Turning a server off
+
+- Only the owner can. A turned-off server doesn't run on their device: no beats, no bots, no answers, and it doesn't keep the connection open. It stays off after a restart.
+- The last beat says `off`. Members see "turned off" at once instead of "host offline" some minutes later. Versions before 1.4.0 pass over the mark and see an offline host after a while.
+- What members write waits in their outboxes and on the relays, as it does when the host's phone is off. The outbox tries for 14 days.
+- With a backup host the server goes on there right away, and the owner's device doesn't ask for it back until it is turned on. A backup host with an older version takes over after 6 minutes.
+- Turning it on goes the way of a restart: listen for somebody who hosts meanwhile, take the server back from them or go on.
+- Deleting a turned-off server still tells the members.
+- A linked computer asks the phone, which needs 1.4.0 for it.

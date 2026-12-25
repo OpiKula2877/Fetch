@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 
 /** What Fetch runs on. The Windows version has its own copy of this file; screens ask here instead of guessing. */
 object Device {
@@ -30,10 +31,10 @@ object Device {
     }
 }
 
-/** Something that takes the whole screen until it is closed. */
+/** Something that takes the whole screen until it is closed. What is [secret] stays out of screenshots and recordings. */
 @Composable
-fun WholeScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    if (!LocalLocked.current) Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false), content)
+fun WholeScreen(onDismiss: () -> Unit, secret: Boolean = false, content: @Composable () -> Unit) {
+    if (!LocalLocked.current) Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = if (secret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit), content)
 }
 
 /** What a computer's right button does, usually the same as holding a finger on something. A phone has none. */

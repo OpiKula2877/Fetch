@@ -14,6 +14,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.fetch.windows.Shield
 
 /** What Fetch runs on: the Windows half of the phone's file of the same name. */
 object Device {
@@ -46,11 +47,12 @@ class Covers {
 
 val LocalCovers = staticCompositionLocalOf { Covers() }
 
-/** Something that takes the whole window until it is closed. */
+/** Something that takes the whole window until it is closed. What is [secret] stays out of screenshots and recordings. */
 @Composable
-fun WholeScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun WholeScreen(onDismiss: () -> Unit, secret: Boolean = false, content: @Composable () -> Unit) {
     if (LocalLocked.current) return
     LocalCovers.current.Cover()
+    if (secret) DisposableEffect(Unit) { Shield.raise(); onDispose { Shield.lower() } }
     // Pages of the window go without a way back when there is nothing behind them. Here there always is.
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) { CompositionLocalProvider(LocalBackShown provides true, content) }
 }

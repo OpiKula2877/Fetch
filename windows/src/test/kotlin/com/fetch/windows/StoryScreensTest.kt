@@ -230,30 +230,33 @@ class StoryScreensTest {
     /** Everything about photos of the day by the clock of a month ahead, see [clock]. */
     @Test fun `the photo of the day is made, replaced and deleted, and friends have theirs`() = World().use { w ->
         val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno"); val clara = w.account("Clara")
-        val photo = File(w.folder("things").apply { mkdirs() }, "today.jpg").apply { writeBytes(mountains()) }
         w.clock(15, ada, bruno, clara)
         runBlocking {
             befriend(ada, bruno); befriend(ada, clara)
             until("known") { listOf(ada, bruno, clara).all { a -> a.parts.database.contacts().all().all { it.speaks != null } } }
             ada.had(6, 1); bruno.had(11, 1); clara.had(3, 1)
             bruno.parts.stories.postMoment(mountains(1080, 1920), 1080, 1920, "Morning run", "")
-            clara.parts.stories.postMoment(mountains(1080, 1920, Color(20, 60, 90) to Color(190, 220, 220)), 1080, 1920, "", "")
-            until("theirs") { ada.moments().friends.count { it.ring.stories.isNotEmpty() } == 2 }
+            clara.moment().let { clara.parts.stories.drop(it) }
+            until("his, and only the days of Clara") { ada.runOf(clara.me)?.count == 3 && ada.moments().friends.none { it.ring.authorId == clara.me && it.ring.stories.isNotEmpty() } }
+            until("his") { ada.moments().friends.count { it.ring.stories.isNotEmpty() } == 1 }
         }
-        Files.picked = { photo }
         stage(desk, 1180, 860) {
             press("Photos of the day, streak of 6, new photos"); waitText("No photo today yet"); rest(600); shot("moments_open_pc")
-            click("Add a photo"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }; rest(500)
+            assertTrue("whoever has none is there with their streak", sees("Clara") && sees("No photo yet", part = true) && has("Streak of 3 days"))
+            click("Clara"); rest(300); assertFalse("nothing opens without a photo", tagged("story_viewer"))
+            click("Take a photo"); wait("the camera, without asking") { tagged("camera") }; assertFalse("the gallery isn't offered", sees("Choose a photo"))
+            rest(900); press("Take a photo"); wait("the editor") { tagged("story_canvas") }; rest(500)
             click("Next"); waitText("Photo of the day"); assertFalse("it always stays for a day", sees("How long it stays")); shot("moments_details_pc")
             click("Share"); wait("shared", 30) { runBlocking { ada.moments().mine.ring.stories.size == 1 } }
             waitText("Today's photo is up"); assertTrue(sees("7")); rest(400); shot("moments_done_pc")
-            last("Bruno"); waitText("Morning run"); rest(700); shot("moments_viewer_pc")
+            last("Bruno"); waitText("Morning run"); rest(700); assertTrue("no screenshots of it", Shield.up); shot("moments_viewer_pc")
             press("Give it a heart"); wait("his heart") { runBlocking { bruno.parts.stories.viewers(bruno.moments().mine.ring.stories.single().id).first().any { it.liked } } }
             click("Add a comment"); waitText("Nobody has written anything yet."); words("Where was that?", "comments"); press("Send the comment")
             waitText("Where was that?"); rest(500); shot("comments_pc")
             wait("at Bruno's") { runBlocking { bruno.parts.stories.notes(bruno.moments().mine.ring.stories.single().id).first().size == 1 } }
             press("Delete this comment"); wait("taken back") { runBlocking { bruno.parts.stories.notes(bruno.moments().mine.ring.stories.single().id).first().isEmpty() } }
             escape(); escape(); wait("the viewer is closed") { !tagged("story_viewer") }
+            assertFalse("only while it is open", Shield.up); shot("moments_seen_pc")
             click("Delete"); waitText("Delete today's photo?"); last("Delete")
             waitText("No photo today yet"); assertEquals(6, runBlocking { ada.runOf(ada.me)!!.count })
             press("Back from photos of the day"); wait("closed") { !tagged("moments") }
@@ -266,7 +269,7 @@ class StoryScreensTest {
         val red = runBlocking { ada.had(6, 2); ada.runOf(ada.me)!!.let { com.fetch.core.protocol.Streaks.red(ada.me, it, it.last + 1) } }
         stage(desk, 1180, 860) {
             press("Photos of the day, streak of 6"); waitText("You missed yesterday"); rest(500); shot("moments_rescue_pc")
-            click("Add a photo"); waitText("Start over?"); click("Cancel")
+            click("Take a photo"); waitText("Start over?"); click("Cancel")
             click(if (red) "Red" else "Black"); rest(900); shot("moments_wheel_pc")
             assertFalse("nothing is given away while it turns", sees("Your streak is saved"))
             wait("it stands still", 25) { rest(300); sees("Your streak is saved") }

@@ -87,7 +87,7 @@ fun ServersTab(
             items(other, key = { it.id }) { s -> WaitingRow(s, onForget = { vm.forget(s.id) }, onRetry = onJoin) }
         }
     }
-    held?.let { s -> ServerSheet(s.name, s.own, { onOpen(s.id) }, { vm.forget(s.id) }) { held = null } }
+    held?.let { s -> ServerSheet(s.name, s.own, { onOpen(s.id) }, { vm.forget(s.id) }, s.paused, s.backup, { vm.pause(s.id, it) }) { held = null } }
     leaving?.let { s -> RemoveServerDialog(s.name, { vm.forget(s.id) }) { leaving = null } }
     if (add) {
         FetchSheet(onDismiss = { add = false }) {
@@ -127,9 +127,9 @@ private fun ServerRow(s: ServerSummary, modifier: Modifier, onRemove: (() -> Uni
             Text(s.name, style = if (s.unread > 0) Fetch.type.bodyStrong else Fetch.type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                HostDot(s.hostOnline)
+                HostDot(s.hostOnline, s.paused)
                 Spacer(Modifier.width(6.dp))
-                val host = when { s.hosting -> "hosted here"; s.hostOnline -> "host online"; else -> "host offline" }
+                val host = when { s.hosting -> "hosted here"; s.hostOnline -> "host online"; s.paused -> "turned off"; else -> "host offline" }
                 Text("$host · ${people(s.members)}", style = Fetch.type.meta, color = c.textMuted, maxLines = 1)
             }
         }
@@ -166,9 +166,9 @@ private fun WaitingRow(s: ServerSummary, onForget: () -> Unit, onRetry: () -> Un
 internal fun people(n: Int) = if (n == 1) "1 member" else "$n members"
 
 @Composable
-internal fun HostDot(online: Boolean) {
+internal fun HostDot(online: Boolean, paused: Boolean = false) {
     val c = Fetch.colors
     Box(
-        Modifier.size(6.dp).clip(CircleShape).background(if (online) c.text else c.danger),
+        Modifier.size(6.dp).clip(CircleShape).background(if (online) c.text else if (paused) c.icon else c.danger),
     )
 }

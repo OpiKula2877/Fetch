@@ -363,6 +363,7 @@ private fun Columns(
                             onHome = { server = null }, onServer = ::showServer, onGroup = { open(it) },
                             onCreate = { nav.show(Paths.CREATE_SERVER) }, onJoin = { nav.show(Paths.JOIN_SERVER) }, onNewGroup = { nav.show(Paths.pick(PickMode.GROUP)) }, onAdd = onAdd,
                             onRemove = { id -> home.removeServer(id, say) { if (server == id) server = null; if (chat != null && Paths.serverOf(chat) == id) nav.popBackStack(Paths.NOTHING, inclusive = false) } },
+                            onPause = { id, off -> home.pauseServer(id, off, say) },
                         )
                         list(Modifier.width(if (single) whole - 60.dp else state.leftWidth.dp).fillMaxHeight())
                     }

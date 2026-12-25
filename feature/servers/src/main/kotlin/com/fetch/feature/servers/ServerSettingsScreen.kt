@@ -67,6 +67,7 @@ import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
+import com.fetch.core.designsystem.TurnOffDialog
 import com.fetch.core.designsystem.FetchSnackbarHost
 import com.fetch.core.designsystem.SwitchRow
 import com.fetch.core.designsystem.FetchTextField
@@ -180,6 +181,14 @@ internal fun Chevron(text: String? = null) = Row(verticalAlignment = Alignment.C
 @Composable
 private fun Root(v: ServerView, s: ServerStateW, vm: ServerViewModel, onOpen: (ServerPage, String?) -> Unit, onGone: () -> Unit) {
     var leaving by remember { mutableStateOf(false) }
+    var stopping by remember { mutableStateOf(false) }
+    if (v.isOwner) Section("power", Modifier.padding(top = 8.dp)) {
+        SwitchRow(
+            if (v.paused) "Server is off" else "Server is on", !v.paused, { if (it) vm.pause(false) else stopping = true }, icon = FetchIcons.Power,
+            subtitle = when { !v.paused -> "It runs in the background"; v.hostOnline && !v.hosting -> "Off here, ${v.hostName ?: "the backup"} keeps it running"; else -> "Messages wait until you turn it on" },
+        )
+    }
+    if (stopping) TurnOffDialog(v.name, s.backup?.let { s.member(it)?.name }, { vm.pause(true) }) { stopping = false }
     Section("yours", Modifier.padding(top = 8.dp)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text("Notify me about", style = Fetch.type.body, color = Fetch.colors.text)

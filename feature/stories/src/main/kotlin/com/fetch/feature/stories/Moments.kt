@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -35,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -114,25 +114,9 @@ internal fun MomentsScreen(all: Moments, vm: StoriesViewModel, onAdd: () -> Unit
                     onOpen = { onOpen(all.mine) },
                     onAdd = { if (phase == Streaks.Phase.RESCUE) over = true else onAdd() }, onDelete = { deleting = photo }, adding = settled,
                 )
-                val (up, waiting) = all.friends.partition { it.ring.stories.isNotEmpty() }
-                if (up.isNotEmpty()) SectionLabel("friends")
-                up.chunked(2).forEach { two ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        two.forEach { f -> Card(f, vm, Streaks.current(f.run, today, here.hour), Modifier.weight(1f)) { onOpen(f) } }
-                        if (two.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                if (waiting.isNotEmpty()) SectionLabel("nothing yet")
-                waiting.forEach { f -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(f.ring.name, f.ring.avatar, size = 34.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(f.ring.name, style = Fetch.type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(facts(f.run), style = Fetch.type.meta, color = c.textMuted)
-                    }
-                    Flame(Streaks.current(f.run, today, here.hour), c.textSecondary)
-                } }
-                if (all.friends.isEmpty()) Text("Photos of friends show up here. They need Fetch 1.3.3 or newer.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(vertical = 12.dp))
+                SectionLabel("friends")
+                if (all.friends.isEmpty()) Text("Your contacts show up here with their streaks.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(vertical = 4.dp))
+                else Column { all.friends.forEach { f -> Friend(f, Streaks.current(f.run, today, here.hour)) { onOpen(f) } } }
                 Spacer(Modifier.height(12.dp))
             }
         }
@@ -190,7 +174,7 @@ private fun Mine(me: MomentFriend, vm: StoriesViewModel, run: StreakW?, photo: S
                     style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 3.dp),
                 )
                 Spacer(Modifier.height(16.dp))
-                if (photo == null) FetchButton("Add a photo", onAdd, Modifier.fillMaxWidth(), icon = FetchIcons.Camera, enabled = adding)
+                if (photo == null) FetchButton("Take a photo", onAdd, Modifier.fillMaxWidth(), icon = FetchIcons.Camera, enabled = adding)
                 else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FetchButton("Replace", onAdd, Modifier.weight(1f), secondary = true)
                     FetchButton("Delete", onDelete, Modifier.weight(1f), secondary = true)
@@ -238,21 +222,25 @@ private fun Colour(name: String, colour: Color, modifier: Modifier, onClick: () 
     }
 }
 
+/** Somebody with their streak. Green around the picture means there is a photo to open, and it fades once we have seen it. */
 @Composable
-private fun Card(f: MomentFriend, vm: StoriesViewModel, now: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun Friend(f: MomentFriend, now: Int, onClick: () -> Unit) {
     val c = Fetch.colors
-    val shape = RoundedCornerShape(14.dp)
-    val s = f.ring.stories.last()
-    Box(modifier.aspectRatio(0.72f).clip(shape).background(c.surfaceHigh).border(if (f.ring.fresh) 1.5.dp else 0.5.dp, if (f.ring.fresh) c.accent else c.stroke, shape).clickable(role = Role.Button, onClickLabel = "Open the photo of ${f.ring.name}", onClick = onClick)) {
-        Photo(s, vm, Modifier.fillMaxSize())
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))).padding(start = 10.dp, end = 10.dp, top = 28.dp, bottom = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(f.ring.name, f.ring.avatar, size = 24.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(f.ring.name, style = Fetch.type.bodyStrong, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Flame(now, Color.White)
-            }
-            Text("${age(s.at)} · ${facts(f.run)}", style = Fetch.type.meta, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
+    val photo = f.ring.stories.lastOrNull()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = photo != null, role = Role.Button, onClickLabel = "Open the photo of ${f.ring.name}", onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(50.dp).then(if (photo != null) Modifier.border(2.dp, if (f.ring.fresh) c.live else c.live.copy(alpha = 0.4f), CircleShape) else Modifier), contentAlignment = Alignment.Center) { Avatar(f.ring.name, f.ring.avatar, size = 41.dp) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(f.ring.name, style = Fetch.type.body, color = if (photo != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                when { photo != null -> "${age(photo.at)} · ${facts(f.run)}"; f.run != null -> "No photo yet · ${facts(f.run)}"; else -> "No streak yet" },
+                style = Fetch.type.meta, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
         }
+        if (now > 0) { Spacer(Modifier.width(10.dp)); Flame(now, if (photo != null) c.live else c.textMuted) }
+        Spacer(Modifier.width(4.dp))
     }
 }

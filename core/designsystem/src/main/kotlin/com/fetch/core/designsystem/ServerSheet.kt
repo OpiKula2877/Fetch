@@ -6,17 +6,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
-/** What holding a server's picture offers. A server of our [own] is deleted in its settings, not here. */
+/** What holding a server's picture offers. A server of our [own] is turned off and on here, and deleted in its settings. */
 @Composable
-fun ServerSheet(name: String, own: Boolean, onOpen: () -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit) {
+fun ServerSheet(name: String, own: Boolean, onOpen: () -> Unit, onRemove: () -> Unit, paused: Boolean, backup: String?, onPause: (Boolean) -> Unit, onDismiss: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
-    if (asking) return RemoveServerDialog(name, onRemove, onDismiss)
+    if (asking) return if (own) TurnOffDialog(name, backup, { onPause(true) }, onDismiss) else RemoveServerDialog(name, onRemove, onDismiss)
     FetchSheet(onDismiss) {
         ListRow("Open $name", icon = FetchIcons.Servers, onClick = { onDismiss(); onOpen() })
+        if (own) ListRow(if (paused) "Turn on" else "Turn off", icon = FetchIcons.Power, onClick = { if (paused) { onDismiss(); onPause(false) } else asking = true })
         if (own) ListRow("This server is yours", subtitle = "You can delete it in its settings", icon = FetchIcons.Trash)
         else ListRow("Remove from list", icon = FetchIcons.Leave, destructive = true, onClick = { asking = true })
     }
 }
+
+/** [backup] is the name of somebody whose device takes over, if there is one. */
+@Composable
+fun TurnOffDialog(name: String, backup: String?, onOff: () -> Unit, onDismiss: () -> Unit) = ConfirmDialog(
+    title = "Turn $name off?",
+    text = if (backup != null) "It stops running here, and $backup's device takes over as the backup host. You can turn it on again any time."
+    else "It stops running in the background. Nobody gets new messages there and its bots are quiet. What members write waits until you turn it on again.",
+    confirm = "Turn off", onConfirm = onOff, onDismiss = onDismiss,
+)
 
 @Composable
 fun RemoveServerDialog(name: String, onRemove: () -> Unit, onDismiss: () -> Unit) = ConfirmDialog(

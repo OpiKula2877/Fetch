@@ -400,7 +400,7 @@ sealed class ServerCast {
     data class State(val state: ServerStateW) : ServerCast()
 
     @Serializable @SerialName("beat")
-    data class Beat(val host: String, @SerialName("h") val heads: Map<String, Long>, @SerialName("v") val stateVersion: Long) : ServerCast()
+    data class Beat(val host: String, @SerialName("h") val heads: Map<String, Long>, @SerialName("v") val stateVersion: Long, /** Since 1.4.0: the last one, the owner turned the server off. */ val off: Boolean = false) : ServerCast()
 
     // From members, not stored by relays:
     @Serializable @SerialName("typing")

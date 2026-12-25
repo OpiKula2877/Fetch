@@ -57,6 +57,10 @@ data class ServerSummary(
     val members: Int,
     /** Ours, wherever it is hosted right now. */
     val own: Boolean = false,
+    /** Name of the member whose device is the backup host. */
+    val backup: String? = null,
+    /** Its owner turned it off, whether or not a backup host goes on. */
+    val paused: Boolean = false,
 )
 
 data class RoomItem(val room: RoomW, val conversationId: String, val unread: Int, val muted: Boolean, val private: Boolean)
@@ -89,6 +93,8 @@ data class ServerView(
     /** Name and picture we use here instead of our profile's. */
     val mask: Mask? = null,
     val points: Map<String, Long> = emptyMap(),
+    /** Its owner turned it off, whether or not a backup host goes on. */
+    val paused: Boolean = false,
 ) {
     /** The hosting phone knows what 1.1 brought: personal rights, only members, levels. */
     val modern: Boolean get() = (state?.features ?: 0) >= 1
@@ -155,7 +161,8 @@ class ServerRepository @Inject constructor(
                     hosting = row.hosting, hostOnline = row.hostOnline(),
                     unread = if (row.notify == "NONE") 0 else byServer[row.id].orEmpty().filterNot { it.muted }.sumOf { it.unread },
                     requests = if (state != null && ServerRules.can(state, row.me(), Perm.APPROVE)) row.private().requests.size else 0,
-                    members = state?.members?.size ?: 0, own = state != null && state.owner == row.me(),
+                    members = state?.members?.size ?: 0, own = state != null && state.owner == row.me(), paused = row.paused,
+                    backup = state?.backup?.let { b -> state.member(b)?.name },
                 )
             }
         }
@@ -211,6 +218,7 @@ class ServerRepository @Inject constructor(
             bots = state?.bots.orEmpty().map { b -> BotItem(b, private.bots.firstOrNull { it.id == b.id }?.rules.orEmpty()) },
             mask = row.myName?.let { Mask(it, row.myAvatar, row.ownKeys) },
             points = assets[ServerRules.SCORES]?.let { runCatching { WireJson.decodeFromString(ScoresW.serializer(), it.decodeToString()) }.getOrNull() }?.points.orEmpty(),
+            paused = row.paused,
         )
     }
 
@@ -227,6 +235,8 @@ class ServerRepository @Inject constructor(
     suspend fun invite(serverId: String, maxUses: Int, validMs: Long) = engine.invite(serverId, maxUses, validMs)
     suspend fun admin(serverId: String, op: ServerOp) = engine.admin(serverId, op)
     suspend fun setNotify(serverId: String, level: String) = engine.setNotify(serverId, level)
+    /** Turns our own server off or on again. */
+    suspend fun pause(serverId: String, off: Boolean) = engine.pause(serverId, off)
     /** Off the list, whether its host is there or not. */
     suspend fun forget(serverId: String) = engine.forget(serverId)
     fun seen(serverId: String) = engine.seen(serverId)
