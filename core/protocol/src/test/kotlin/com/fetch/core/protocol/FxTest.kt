@@ -22,6 +22,10 @@ class FxTest {
         )
         text.forEach { assertEquals(it, roundTrip(Body.Text("x", fxw = it.wire())).fx) }
         listOf(Fx.Clip("airhorn"), Fx.Round).forEach { assertEquals(it, roundTrip(Body.Media("a/b", 1, fxw = it.wire())).fx) }
+        val link = roundTrip(Body.Text("https://a.com", fxw = Fx.Link("https://a.com", "A", "about", byteArrayOf(1)).wire())).fx as Fx.Link
+        assertEquals("https://a.com A about 1", "${link.url} ${link.title} ${link.about} ${link.picture!!.size}")
+        assertEquals("a link is still only text for versions that don't know previews", "see https://a.com", Fx.fallback(link, "see https://a.com"))
+        assertFalse(link.secret)
         val sticker = roundTrip(Body.Media("image/webp", 1, fxw = Fx.Sticker("rip", 200, byteArrayOf(1, 2)).wire())).fx as Fx.Sticker
         assertEquals("rip", sticker.name)
         assertEquals(200, sticker.size)

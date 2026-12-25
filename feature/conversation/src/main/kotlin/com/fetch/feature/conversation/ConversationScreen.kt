@@ -132,6 +132,8 @@ private fun Conversation(
     val messages by vm.messages.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val composer by vm.composer.collectAsStateWithLifecycle()
+    val card by vm.card.collectAsStateWithLifecycle()
+    val looking by vm.looking.collectAsStateWithLifecycle()
     val c = Fetch.colors
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -406,6 +408,9 @@ private fun Conversation(
                 onPlus = { plus = true },
                 onEffects = { effectStart = null; effects = true },
                 onDisarm = { vm.arm(null) },
+                card = card,
+                onDropCard = vm::dropCard,
+                looking = looking,
                 onLater = { later = true },
                 waiting = waiting.size,
                 preparing = preparing,

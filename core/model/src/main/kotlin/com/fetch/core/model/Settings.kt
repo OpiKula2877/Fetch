@@ -48,6 +48,8 @@ data class AppSettings(
     val shareOnline: Boolean = true,
     val shareLastSeen: Boolean = true,
     val screenshotNotice: Boolean = true,
+    /** Look up the page behind a link we send and put what it says into the message. */
+    val linkPreviews: Boolean = true,
     val defaultDisappearingSeconds: Long = 0,
     val appLockEnabled: Boolean = false,
     val appLockBiometric: Boolean = false,

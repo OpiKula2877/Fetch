@@ -1633,7 +1633,7 @@ class MessagingEngine @Inject constructor(
         const val SAVED = "saved"
         /** A shared background whose picture hasn't been fetched yet; its Body.Media follows. */
         const val REMOTE = "remote:"
-        private val EDITABLE = setOf(Fx.QUAKE, Fx.INK)
+        private val EDITABLE = setOf(Fx.QUAKE, Fx.INK, Fx.LINK)
 
         internal fun settle(list: List<MessageEntity>): List<Blasts.Nuke> {
             val live = list.filter { it.state != DeliveryState.FAILED.name }

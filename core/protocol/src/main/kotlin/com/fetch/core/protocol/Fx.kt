@@ -76,6 +76,10 @@ sealed interface Fx : MessageEffect {
     @Serializable
     data class Theme(val code: String) : Fx
 
+    /** What the page behind [url] says about itself. The sender's device looked it up, so nobody else has to ask the site. */
+    @Serializable
+    data class Link(@SerialName("u") val url: String, @SerialName("n") val title: String, @SerialName("ab") val about: String = "", @SerialName("p") val picture: Bytes? = null) : Fx
+
     /** Words that must not leak into previews, search, forwards or old versions. */
     val secret: Boolean get() = this is Sealed || this is Bomb || this is Capsule || this is Burn
 
@@ -97,6 +101,7 @@ sealed interface Fx : MessageEffect {
         const val GAME = "game"
         const val MOVE = "move"
         const val THEME = "theme"
+        const val LINK = "link"
 
         /** A nuke or a bomb may tick this long. */
         const val MIN_FUSE = 5_000L
@@ -137,6 +142,7 @@ private object FxKinds {
         Fx.BURN to Fx.Burn.serializer(), Fx.QUAKE to Fx.Quake.serializer(), Fx.NUKE to Fx.Nuke.serializer(), Fx.SWEEP to Fx.Sweep.serializer(),
         Fx.STICKER to Fx.Sticker.serializer(), Fx.CLIP to Fx.Clip.serializer(), Fx.ROUND to Fx.Round.serializer(), Fx.FILE to Fx.File.serializer(),
         Fx.EVENT to Fx.Event.serializer(), Fx.GAME to Fx.Game.serializer(), Fx.MOVE to Fx.Move.serializer(), Fx.THEME to Fx.Theme.serializer(),
+        Fx.LINK to Fx.Link.serializer(),
     )
 }
 
@@ -156,6 +162,7 @@ fun Fx.wire(): FxW = when (this) {
     is Fx.Game -> pack(Fx.GAME, Fx.Game.serializer(), this)
     is Fx.Move -> pack(Fx.MOVE, Fx.Move.serializer(), this)
     is Fx.Theme -> pack(Fx.THEME, Fx.Theme.serializer(), this)
+    is Fx.Link -> pack(Fx.LINK, Fx.Link.serializer(), this)
 }
 
 private fun <T> pack(kind: String, s: KSerializer<T>, value: T) = FxW(kind, WireJson.encodeToString(s, value))

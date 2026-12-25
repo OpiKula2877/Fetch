@@ -27,6 +27,12 @@ class MarkupTest {
         listOf("2 * 3 * 4 = 24", "a ** b", "**", "||", "*", "price*", "~~", "`", "c:\\a|b", "**open").forEach { check(it, it) }
     }
 
+    @Test fun addressesKeepTheirCharacters() {
+        check("https://a.com/x*y*z", "https://a.com/x*y*z")
+        check("*see https://a.com/x*y now*", "see https://a.com/x*y now", Span(ITALIC, 0, 25))
+        check("**https://a.com/a~b** ||https://b.com||", "https://a.com/a~b https://b.com", Span(BOLD, 0, 17), Span(SPOILER, 18, 31))
+    }
+
     @Test fun hiddenWordsStayHiddenInPreviews() {
         assertEquals("it was ▒▒▒ ▒▒▒▒▒▒", Markup.plain("it was ||the butler||"))
         assertEquals("bold", Markup.plain("**bold**"))

@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.fetch.core.common.Links
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.rightClick
@@ -287,7 +288,9 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
         }
         val text = if (fx != null && (fx.drawn || sticker || fx is Fx.File || fx is Fx.Clip)) null else if (m.kind == MessageKind.TEXT || (m.kind == MessageKind.IMAGE && m.body.isNotBlank())) m.body else null
         if (!m.deleted) {
-            TextWithMeta(text, m, fg, sub, Modifier.padding(start = 12.dp, end = 10.dp, top = if (text == null) 0.dp else 7.dp, bottom = 6.dp))
+            // An edit may have taken the address away, and a card must never lead anywhere the words don't.
+            val card = (fx as? Fx.Link)?.takeIf { text != null && it.url in remember(text) { Links.open(text) } }
+            TextWithMeta(text, card, m, fg, sub, { cb.onLongPress(m) }, Modifier.padding(start = 12.dp, end = 10.dp, top = if (text == null) 0.dp else 7.dp, bottom = 6.dp))
         }
     }
 }
@@ -297,13 +300,13 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
  * the way good messengers do it, instead of always taking a new line.
  */
 @Composable
-private fun ColumnScope.TextWithMeta(text: String?, m: Message, fg: Color, sub: Color, modifier: Modifier) {
+private fun ColumnScope.TextWithMeta(text: String?, card: Fx.Link?, m: Message, fg: Color, sub: Color, onLongPress: () -> Unit, modifier: Modifier) {
     val meta = @Composable { Meta(m, sub) }
     if (text == null) {
         Row(modifier.align(Alignment.End)) { meta() }
         return
     }
-    val short = text.length < 28 && !text.contains('\n')
+    val short = card == null && text.length < 28 && !text.contains('\n')
     if (short) {
         Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             RichText(text, Fetch.type.body, fg, Modifier.weight(1f))
@@ -313,6 +316,7 @@ private fun ColumnScope.TextWithMeta(text: String?, m: Message, fg: Color, sub: 
     } else {
         Column(modifier.fillMaxWidth()) {
             RichText(text, Fetch.type.body, fg)
+            if (card != null) LinkCard(card, fg, sub, Modifier.padding(top = 6.dp, bottom = 2.dp).width(278.dp), onLongPress)
             Row(Modifier.align(Alignment.End).padding(top = 1.dp)) { meta() }
         }
     }

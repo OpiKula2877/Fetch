@@ -21,7 +21,7 @@ class PagesTest {
         runBlocking {
             val fresh = ada.parts.settings.settings.first()
             assertEquals(null, fresh.callOpen); assertEquals(85, fresh.plate); assertEquals(false, fresh.callFold)
-            fun AppSettings.changed() = copy(scene = "leaf", sceneStrength = 140, sceneSpeed = 0, sceneTinted = true, callSide = CallSide.RIGHT, callUnfold = Unfold.CRT, callOpen = false, plate = 70, callFold = true)
+            fun AppSettings.changed() = copy(scene = "leaf", sceneStrength = 140, sceneSpeed = 0, sceneTinted = true, callSide = CallSide.RIGHT, callUnfold = Unfold.CRT, callOpen = false, plate = 70, callFold = true, linkPreviews = false)
             ada.parts.settings.update { it.changed() }
             val s = ada.parts.settings.settings.first()
             assertEquals(s.changed(), s)

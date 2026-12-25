@@ -198,7 +198,7 @@ interface MessageDao {
     @Query("UPDATE messages SET state = :state WHERE id IN (:ids) AND mine = 1 AND state IN (:from)")
     suspend fun advanceState(ids: List<String>, state: String, from: List<String>)
 
-    @Query("UPDATE messages SET body = :body, editedAt = :at WHERE id = :id AND senderId = :senderId AND deleted = 0 AND (fx IS NULL OR fx IN ('quake', 'ink'))")
+    @Query("UPDATE messages SET body = :body, editedAt = :at WHERE id = :id AND senderId = :senderId AND deleted = 0 AND (fx IS NULL OR fx IN ('quake', 'ink', 'link'))")
     suspend fun edit(id: String, senderId: String, body: String, at: Long): Int
 
     @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL WHERE id = :id AND senderId = :senderId")
@@ -259,7 +259,7 @@ interface MessageDao {
     suspend fun placed(id: String, seq: Long, at: Long)
 
     /** Words only: what an effect hides is never in [MessageEntity.body], so it can't be found either. */
-    @Query("SELECT * FROM messages WHERE body LIKE '%' || :q || '%' ESCAPE '\\' AND deleted = 0 AND kind != 'SYSTEM' AND (fx IS NULL OR fx IN ('quake', 'event', 'file', 'theme')) AND (:conversationId IS NULL OR conversationId = :conversationId) ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM messages WHERE body LIKE '%' || :q || '%' ESCAPE '\\' AND deleted = 0 AND kind != 'SYSTEM' AND (fx IS NULL OR fx IN ('quake', 'link', 'event', 'file', 'theme')) AND (:conversationId IS NULL OR conversationId = :conversationId) ORDER BY createdAt DESC LIMIT :limit")
     suspend fun search(q: String, conversationId: String?, limit: Int): List<MessageEntity>
 
     @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId AND createdAt >= :at AND threadRootId IS NULL")

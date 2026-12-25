@@ -35,6 +35,7 @@ class World : AutoCloseable {
         val a = Account(name, folder(name), Quiet)
         open[name] = a
         a.parts.engine.renewPause = 0
+        a.parts.cards.peek = { null }
         a.parts.settings.update { it.copy(relays = listOf(relay.url), blossomServer = relay.media) }
         if (!a.parts.identity.hasIdentity) a.parts.identity.create(name)
         if (start) { a.start(); until("$name connected") { a.parts.engine.connected.value } }
@@ -59,6 +60,7 @@ class World : AutoCloseable {
 
     suspend fun settle(a: Account, name: String) {
         a.parts.engine.renewPause = 0
+        a.parts.cards.peek = { null }
         a.parts.settings.update { it.copy(relays = listOf(relay.url), blossomServer = relay.media) }
         a.parts.identity.create(name)
         until("$name connected") { a.parts.engine.connected.value }

@@ -75,6 +75,7 @@ import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.IconBtn
 import kotlinx.coroutines.delay
+import com.fetch.core.protocol.Fx
 import java.io.File
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -92,6 +93,11 @@ fun Composer(
     onPlus: () -> Unit,
     onEffects: () -> Unit,
     onDisarm: () -> Unit,
+    /** The link preview the message will carry. */
+    card: Fx.Link? = null,
+    onDropCard: () -> Unit = {},
+    /** A message that waits for its link preview. */
+    looking: Boolean = false,
     /** Holding the send button: pick a time instead. */
     onLater: () -> Unit,
     waiting: Int = 0,
@@ -142,7 +148,13 @@ fun Composer(
             Spacer(Modifier.width(10.dp))
             Text(if (leaving == 1) "Sending 1 photo" else "Sending $leaving photos", style = Fetch.type.label, color = c.textSecondary)
         }
+        if (looking) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(FetchIcons.Clock, null, tint = c.textSecondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Getting the link preview", style = Fetch.type.label, color = c.textSecondary)
+        }
         state.armed?.let { ArmedChip(it, onDisarm) }
+        card?.let { OutgoingCard(it, onDropCard) }
         AnimatedVisibility(state.replyTo != null || state.editing != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             val ctx = state.editing ?: state.replyTo
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -93,6 +93,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             hideAddress = p[HIDE_ADDRESS] ?: d.hideAddress,
             nukeFlash = p[NUKE_FLASH] ?: d.nukeFlash,
             shareOnWifi = p[SHARE_ON_WIFI] ?: d.shareOnWifi,
+            linkPreviews = p[LINK_PREVIEWS] ?: d.linkPreviews,
             checkUpdates = p[CHECK_UPDATES] ?: d.checkUpdates,
             entrance = p[ENTRANCE] ?: d.entrance,
             hearEntrances = p[HEAR_ENTRANCES] ?: d.hearEntrances,
@@ -145,6 +146,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         p[HIDE_ADDRESS] = s.hideAddress
         p[NUKE_FLASH] = s.nukeFlash
         p[SHARE_ON_WIFI] = s.shareOnWifi
+        p[LINK_PREVIEWS] = s.linkPreviews
         p[CHECK_UPDATES] = s.checkUpdates
         p[ENTRANCE] = s.entrance
         p[HEAR_ENTRANCES] = s.hearEntrances
@@ -202,6 +204,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val HIDE_ADDRESS = booleanPreferencesKey("hide_address")
         val NUKE_FLASH = booleanPreferencesKey("nuke_flash")
         val SHARE_ON_WIFI = booleanPreferencesKey("share_on_wifi")
+        val LINK_PREVIEWS = booleanPreferencesKey("link_previews")
         val CHECK_UPDATES = booleanPreferencesKey("check_updates")
         val ENTRANCE = stringPreferencesKey("entrance")
         val HEAR_ENTRANCES = booleanPreferencesKey("hear_entrances")

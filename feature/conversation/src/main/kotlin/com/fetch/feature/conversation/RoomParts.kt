@@ -54,9 +54,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
+import com.fetch.core.common.Links
 import com.fetch.core.common.Markup
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.GeistMono
@@ -98,19 +100,25 @@ private val pictures = LruCache<Int, ImageBitmap>(200)
 fun rememberPicture(bytes: ByteArray?): ImageBitmap? = remember(bytes) {
     if (bytes == null) return@remember null
     val key = bytes.contentHashCode()
-    pictures.get(key) ?: runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()?.also { pictures.put(key, it) }
+    pictures.get(key) ?: runCatching {
+        // A few bytes can claim to be a picture that fills all the memory there is.
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+        if (size.outWidth.toLong() * size.outHeight > 16_000_000) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()?.also { pictures.put(key, it) }
 }
 
 private val TOKEN = Regex(":([a-z0-9_]{2,24}):")
 
-/** Text with its marks (`**bold**`, `||hidden||` and so on), the server's own `:emoji:` as pictures and mentions in bold. */
+/** Text with its marks (`**bold**`, `||hidden||` and so on), the server's own `:emoji:` as pictures, mentions in bold and web addresses that open with a tap. */
 @Composable
-fun RichText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+fun RichText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, links: Boolean = true) {
     val look = LocalRoomLook.current
     val marked = remember(text) { Markup.parse(text) }
     val names = look?.names.orEmpty()
     val emoji = look?.emoji.orEmpty()
-    if (look == null && marked.spans.isEmpty()) {
+    val leads = remember(marked, links) { if (links) Links.find(marked.text) else emptyList() }
+    if (look == null && marked.spans.isEmpty() && leads.isEmpty()) {
         Text(marked.text, style = style, color = color, modifier = modifier)
         return
     }
@@ -122,7 +130,10 @@ fun RichText(text: String, style: TextStyle, color: Color, modifier: Modifier = 
     val only = found.size in 1..6 && TOKEN.replace(marked.text, "").isBlank()
     val side = if (only) 36 else 19
     val open = shown.toList()
-    val annotated = remember(marked, emoji, names, open, color) {
+    val covered = marked.spans.filterIndexed { i, s -> s.style == Markup.Style.SPOILER && i !in open }
+    // What is still covered opens nothing: the first tap only uncovers it.
+    val live = leads.filter { l -> covered.none { l.start < it.end && it.start < l.end } }
+    val annotated = remember(marked, emoji, names, open, live, color) {
         buildAnnotatedString {
             var last = 0
             found.forEach { m ->
@@ -140,6 +151,7 @@ fun RichText(text: String, style: TextStyle, color: Color, modifier: Modifier = 
                     at = marked.text.indexOf('@', at + 1)
                 }
             }
+            live.forEach { addStyle(SpanStyle(textDecoration = TextDecoration.Underline), it.start, it.end) }
             marked.spans.forEachIndexed { i, s ->
                 when (s.style) {
                     Markup.Style.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), s.start, s.end)
@@ -159,7 +171,8 @@ fun RichText(text: String, style: TextStyle, color: Color, modifier: Modifier = 
             rememberPicture(emoji[name])?.let { Image(it, name, Modifier.size(side.dp), contentScale = ContentScale.Fit) }
         }
     }
-    Text(annotated, style = style, color = color, modifier = modifier, inlineContent = inline)
+    val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
+    Text(annotated, style = style, color = color, modifier = modifier.opensLinks(live) { laid[0] }, inlineContent = inline, onTextLayout = { laid[0] = it })
 }
 
 /** One reaction: a character, or a server emoji written as `:name:`. */
@@ -277,7 +290,7 @@ fun PinnedSheet(pinned: List<Message>, onJump: (Message) -> Unit, onDismiss: () 
             pinned.forEach { m ->
                 Column(Modifier.fillMaxWidth().clickable { onJump(m) }.padding(horizontal = 16.dp, vertical = 9.dp)) {
                     Text("${m.senderName} · ${Time.short(m.createdAt)}", style = Fetch.type.meta, color = c.textMuted)
-                    RichText(describe(m), Fetch.type.body, c.text)
+                    RichText(describe(m), Fetch.type.body, c.text, links = false)
                 }
             }
         }

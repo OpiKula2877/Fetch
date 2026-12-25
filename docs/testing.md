@@ -286,6 +286,17 @@ Measured in the emulator with the screen off, for three minutes after a minute t
 
 Not verified: how long a real phone's battery lasts, and whether its maker's own warning goes away.
 
+## Version 1.3.1, links that open (2026-12-25)
+
+- **Emulator, on the real internet**: links to YouTube and Seznam got their cards. A tap on the card and a tap on the address both opened Chrome at the right place. Holding the address opened the message's menu.
+- **Page reader**: tried on twelve public sites. All gave a title and eleven a picture.
+- **Windows**: the tests click an address, the word next to it, a covered address and a card, and use the right button and a long touch. A slow site keeps messages in order, a dead one holds a message for 2.5 seconds at most. The browser is a stand-in there.
+- **What is never asked**: addresses inside the device or the home network, also after a redirect, and sites without https. Covered by `PagePeekTest`.
+- **Update from 1.3.0**: the released 1.3.0 in the emulator with an account, a server and a link, then the release build of 1.3.1 over it. All stayed, and the old link opens.
+- **All tests**: 230 unit tests, 13 in the emulator, 17 of the data layer in the emulator, 74 on Windows.
+
+Not verified: the real browser on Windows opening from a click, and a real phone.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

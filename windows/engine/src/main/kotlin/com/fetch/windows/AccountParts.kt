@@ -56,6 +56,7 @@ import kotlin.reflect.KClass
 @Component(modules = [DataModule::class, DatabaseModule::class])
 interface AccountParts {
     val media: com.fetch.core.data.MediaRepository
+    val cards: com.fetch.core.data.LinkCards
     val engine: MessagingEngine
     val identity: IdentityRepository
     val lock: LockRepository

@@ -35,6 +35,8 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.awt.Toolkit
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import java.io.File
 import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
@@ -47,6 +49,8 @@ class Stage(val ui: DesktopComposeUiTest) {
     val goals = MutableStateFlow<Pair<String, Goal>?>(null)
     val keys = Keys()
     val grip = Grip()
+    /** Addresses that would have opened in the browser. */
+    val opened = mutableListOf<String>()
 
     /** Everything drawn right now, with whatever lies on top, into `build/shots/<name>.png`. */
     fun shot(name: String) {
@@ -128,6 +132,6 @@ private fun onStage(width: Int, height: Int, content: @Composable (Stage) -> Uni
     // A window that is open and in front.
     val life = object : LifecycleOwner { override val lifecycle = LifecycleRegistry.createUnsafe(this) }
     runOnUiThread { life.lifecycle.currentState = Lifecycle.State.RESUMED }
-    setContent { CompositionLocalProvider(LocalLifecycleOwner provides life) { content(s) } }
+    setContent { CompositionLocalProvider(LocalLifecycleOwner provides life, LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) { s.opened += uri } }) { content(s) } }
     s.act()
 } }
