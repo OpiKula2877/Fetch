@@ -77,8 +77,10 @@ data class AppSettings(
     val hideAddress: Boolean = false,
     /** Hand files on to other people in a chat only over Wi-Fi. */
     val shareOnWifi: Boolean = true,
-    /** Ask GitHub once a day whether there is a newer version. */
+    /** Ask GitHub now and then whether there is a newer version, and load it. */
     val checkUpdates: Boolean = true,
+    /** Minutes from "Next time" until Fetch asks about a new version again. */
+    val updateAgain: Int = 30,
     /** Sound others hear when we walk into a voice room: a clip's id, or empty for none. */
     val entrance: String = "",
     /** Hear other people's entrance sounds and soundboard. */

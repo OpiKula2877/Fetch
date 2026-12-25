@@ -73,6 +73,7 @@ import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.model.UpdateState
 import com.fetch.core.designsystem.UpdateCard
+import com.fetch.core.designsystem.UPDATE_LATER
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
@@ -641,23 +642,34 @@ private fun AboutPage(vm: SettingsViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     // Opening this page is asking, as long as asking is allowed.
     LaunchedEffect(Unit) { vm.lookForUpdate(byHand = false) }
-    UpdateCard(update, vm::install, Modifier.padding(bottom = 12.dp), onAsk = vm::askAgain)
+    val asked by vm.asked.collectAsStateWithLifecycle(null)
+    UpdateCard(asked, vm::install, Modifier.padding(bottom = 12.dp), vm::later, vm::askAgain)
     Group("updates") {
+        // This row is where somebody comes to look, so it may say what goes on. Everywhere else a download is quiet.
+        val u = update
+        val left = u is UpdateState.Ready && asked == null
         ListRow(
-            when (val u = update) {
+            when (u) {
                 UpdateState.Checking -> "Asking GitHub…"
                 is UpdateState.Current -> if (u.checked == 0L) "Look for a newer version" else "You have the newest version"
                 is UpdateState.Failed -> if (u.release == null) u.why else "Look again"
-                else -> "A newer version is out"
+                is UpdateState.Loading -> "Downloading a new update"
+                is UpdateState.Ready -> if (left) "Update now" else "A new update is ready"
+                is UpdateState.Installing -> "Installing…"
             },
-            subtitle = when (val u = update) {
+            subtitle = when (u) {
                 is UpdateState.Current -> if (u.checked == 0L) null else "Checked ${Time.short(u.checked)}. ${Device.TAP} to look again"
-                is UpdateState.Failed, is UpdateState.Ready -> "${Device.TAP} to look again"
+                is UpdateState.Failed -> if (u.silent) u.why else "${Device.TAP} to look again"
+                is UpdateState.Loading -> "${(u.done * 100).toInt()} %. Fetch asks you when it is ready"
+                is UpdateState.Ready -> if (left) "It is downloaded and ready" else null
                 else -> null
             },
-            icon = FetchIcons.Download, onClick = { vm.lookForUpdate(byHand = true) },
+            icon = FetchIcons.Download, onClick = { if (left) vm.install() else vm.lookForUpdate(byHand = true) },
         )
-        Toggle("Look by itself", "When you open Fetch and every few hours. GitHub then sees your IP address, nothing else", s.checkUpdates, { v -> vm.update { it.copy(checkUpdates = v) } })
+        Toggle("Look by itself", "When you open Fetch and every few hours. A new version downloads quietly. GitHub then sees your IP address, nothing else", s.checkUpdates, { v -> vm.update { it.copy(checkUpdates = v) } })
+        Text("After \"$UPDATE_LATER\" ask again in", style = Fetch.type.body, color = c.text, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
+        val times = mapOf(15 to "15 min", 30 to "30 min", 60 to "1 h", 180 to "3 h", 1440 to "1 day")
+        Choices(times.keys.toList(), s.updateAgain, { times.getValue(it) }, { m -> vm.update { it.copy(updateAgain = m) } }, Modifier.padding(horizontal = 16.dp))
     }
     Group("how it works") {
         Spec("identity", "Ed25519 + X25519 + secp256k1, generated on this ${Device.NAME}")

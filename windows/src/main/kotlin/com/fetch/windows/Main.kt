@@ -86,12 +86,16 @@ fun main(args: Array<String>) {
         LaunchedEffect(shown) {
             while (true) {
                 val a = desk.accounts.value.firstOrNull { it.parts.settings.current().checkUpdates }
-                if (a != null) {
-                    a.parts.updates.check(now = false, if (shown) Releases.WHEN_OPENED else Releases.IN_BACKGROUND)
-                    // In front of somebody the list of chats says it.
-                    if (!desk.isFront) a.parts.updates.unannounced()?.let { r -> news.update(desk.current.value?.id ?: a.id, r.version); a.parts.updates.announced(r.version) }
-                }
+                a?.parts?.updates?.check(now = false, if (shown) Releases.WHEN_OPENED else Releases.IN_BACKGROUND)
                 kotlinx.coroutines.delay(3_600_000)
+            }
+        }
+        // In front of somebody the list of chats asks, otherwise a card in the corner.
+        LaunchedEffect(Unit) {
+            while (true) {
+                val a = desk.current.value ?: desk.accounts.value.firstOrNull()
+                if (a != null && !desk.isFront && a.parts.updates.due() && news.update(a.id)) a.parts.updates.told()
+                kotlinx.coroutines.delay(20_000)
             }
         }
         // Not while somebody is waiting for the window.

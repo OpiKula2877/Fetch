@@ -94,6 +94,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             shareOnWifi = p[SHARE_ON_WIFI] ?: d.shareOnWifi,
             linkPreviews = p[LINK_PREVIEWS] ?: d.linkPreviews,
             checkUpdates = p[CHECK_UPDATES] ?: d.checkUpdates,
+            updateAgain = p[UPDATE_AGAIN] ?: d.updateAgain,
             entrance = p[ENTRANCE] ?: d.entrance,
             hearEntrances = p[HEAR_ENTRANCES] ?: d.hearEntrances,
             hearBoard = p[HEAR_BOARD] ?: d.hearBoard,
@@ -146,6 +147,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         p[SHARE_ON_WIFI] = s.shareOnWifi
         p[LINK_PREVIEWS] = s.linkPreviews
         p[CHECK_UPDATES] = s.checkUpdates
+        p[UPDATE_AGAIN] = s.updateAgain
         p[ENTRANCE] = s.entrance
         p[HEAR_ENTRANCES] = s.hearEntrances
         p[HEAR_BOARD] = s.hearBoard
@@ -203,6 +205,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val SHARE_ON_WIFI = booleanPreferencesKey("share_on_wifi")
         val LINK_PREVIEWS = booleanPreferencesKey("link_previews")
         val CHECK_UPDATES = booleanPreferencesKey("check_updates")
+        val UPDATE_AGAIN = intPreferencesKey("update_again")
         val ENTRANCE = stringPreferencesKey("entrance")
         val HEAR_ENTRANCES = booleanPreferencesKey("hear_entrances")
         val HEAR_BOARD = booleanPreferencesKey("hear_board")

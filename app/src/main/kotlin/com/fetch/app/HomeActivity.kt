@@ -130,6 +130,7 @@ class HomeActivity : FragmentActivity() {
                         onRestart = { FetchApp.restart(this@HomeActivity) },
                         onPreviewIntro = { previewIntro = true },
                         onOpenCall = ::openCall,
+                        onUpdate = { app.updates.install() },
                     ) }
                     }
                     }

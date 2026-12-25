@@ -307,7 +307,7 @@ private fun Columns(
                 }
                 is Goal.Server -> showServer(to.id)
                 Goal.Contacts -> nav.show(Paths.ADD_CONTACT)
-                Goal.Update -> nav.show(Paths.settings(SettingsPage.ABOUT))
+                Goal.Update -> showList()
                 is Goal.Story -> { showList(); account.parts.stories.wanted.value = to.id }
             }
         }

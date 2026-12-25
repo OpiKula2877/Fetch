@@ -58,8 +58,11 @@ import com.fetch.core.data.Notifier
 import com.fetch.core.data.PlannedEvent
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.IconBtn
+import com.fetch.core.designsystem.UPDATE_LATER
+import com.fetch.core.designsystem.UPDATE_READY
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,16 +85,20 @@ class News(private val tones: Tones, private val free: () -> Boolean = Win::undi
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items.asStateFlow()
 
-    fun tell(i: Item) {
+    fun tell(i: Item) { show(i) }
+
+    /** False when nobody could see it right now. */
+    private fun show(i: Item): Boolean {
         val ways = Computer.ways.value
         // A game, a film or a talk on the whole screen isn't covered. What came waits in the app.
-        if (!ways.popups || !free()) return
+        if (!ways.popups || !free()) return false
         _items.update { all ->
             val before = all.firstOrNull { it.account == i.account && it.key == i.key }
             val now = if (before != null && i.chat != null) i.copy(lines = (before.lines - i.lines.toSet() + i.lines).takeLast(3)) else i
             (all.filter { it !== before } + now).takeLast(MOST)
         }
         if (ways.sound) tones.ping()
+        return true
     }
 
     fun drop(account: String, key: String) = _items.update { all -> all.filterNot { it.account == account && it.key == key } }
@@ -117,7 +124,8 @@ class News(private val tones: Tones, private val free: () -> Boolean = Win::undi
         tell(Item(account, "event:${e.messageId}", if (secret) "An event" else e.event.title, listOf(if (secret || e.event.place.isBlank()) starts else "$starts · ${e.event.place}"), null, Goal.Chat(e.conversationId)))
     }
 
-    fun update(account: String, version: String) = tell(Item(account, "update", "Fetch $version is out", listOf("Click to see what is new"), null, Goal.Update))
+    /** A new version lies here ready. The card has two buttons, see [Card]. */
+    fun update(account: String): Boolean = show(Item(account, "update", UPDATE_READY, emptyList(), null, Goal.Update))
 
     private companion object { const val MOST = 3 }
 }
@@ -166,7 +174,7 @@ private fun Card(i: Item, account: Account, several: Boolean, news: News, onType
     var reply by remember { mutableStateOf<String?>(null) }
     fun away() { onType(false); news.drop(i.account, i.key) }
     // The time starts again with every new line, and stands still under the mouse or while a reply is written.
-    LaunchedEffect(i.at, over, reply != null) { if (!over && reply == null) { delay(7_000); away() } }
+    LaunchedEffect(i.at, over, reply != null) { if (!over && reply == null) { delay(if (i.goal == Goal.Update) 20_000 else 7_000); away() } }
     val come = remember { MutableTransitionState(false).apply { targetState = true } }
     val shape = RoundedCornerShape(16.dp)
     AnimatedVisibility(come, enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { it / 5 }, exit = fadeOut(tween(120))) {
@@ -176,16 +184,22 @@ private fun Card(i: Item, account: Account, several: Boolean, news: News, onType
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 Row(Modifier.weight(1f).padding(top = 7.dp)) {
-                    Avatar(i.title, i.avatar, size = 36.dp)
-                    Spacer(Modifier.width(12.dp))
+                    if (i.goal != Goal.Update) {
+                        Avatar(i.title, i.avatar, size = 36.dp)
+                        Spacer(Modifier.width(12.dp))
+                    }
                     Column {
                         Text(i.title, style = Fetch.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         i.lines.forEach { Text(it, style = Fetch.type.small, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        if (several) account.parts.identity.identity.value?.profile?.displayName?.let { Text("for $it", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 3.dp)) }
+                        if (several && i.goal != Goal.Update) account.parts.identity.identity.value?.profile?.displayName?.let { Text("for $it", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 3.dp)) }
                     }
                 }
                 if (i.chat != null && reply == null) IconBtn(FetchIcons.Reply, "Reply", { reply = ""; onType(true) }, size = 30.dp, iconSize = 15.dp)
-                IconBtn(FetchIcons.Close, "Dismiss", ::away, size = 30.dp, iconSize = 14.dp)
+                if (i.goal != Goal.Update) IconBtn(FetchIcons.Close, "Dismiss", ::away, size = 30.dp, iconSize = 14.dp)
+            }
+            if (i.goal == Goal.Update) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FetchButton("Update", { away(); account.parts.updates.install() })
+                FetchButton(UPDATE_LATER, { away(); account.parts.updates.askLater() }, secondary = true)
             }
             val r = reply
             if (r != null && i.chat != null) {

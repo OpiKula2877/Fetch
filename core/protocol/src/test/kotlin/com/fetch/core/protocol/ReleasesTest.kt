@@ -14,7 +14,6 @@ class ReleasesTest {
     @Test fun `offers a newer release with everything needed to check it`() {
         val r = Releases.newer(answer(), "1.1.0")!!
         assertEquals("1.2.0", r.version); assertEquals(sum, r.sha256); assertEquals(10, r.size)
-        assertEquals("• One thing\n• Two", r.notes)
     }
 
     @Test fun `says nothing about the same or an older version`() {

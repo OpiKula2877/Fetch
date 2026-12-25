@@ -23,6 +23,7 @@ import com.fetch.core.data.StoryRepository
 import kotlinx.coroutines.flow.collectLatest
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.datastore.SettingsStore
+import com.fetch.core.model.UpdateState
 import com.fetch.core.model.ConnectionMode
 import com.fetch.core.model.Conversation
 import com.fetch.core.model.ConversationType
@@ -116,6 +117,7 @@ class FetchApp : Application() {
             // This timer stands still while the phone sleeps, so it never wakes the phone just to ask.
             while (true) { lookForUpdate(Releases.IN_BACKGROUND); kotlinx.coroutines.delay(3_600_000) }
         }
+        scope.launch { updates.shown.collect(::askAboutUpdate) }
         // A look without a connection finds nothing out, so it is made up for as soon as there is one.
         scope.launch { engine.connected.collect { if (it) lookForUpdate(Releases.IN_BACKGROUND) } }
         scope.launch {
@@ -218,15 +220,16 @@ class FetchApp : Application() {
             .forEach { (_, e) -> notifier.event(e, now, secret = !s.notificationPreview) }
     }
 
-    /** Looks for a newer version unless the last look is fresh. Inside the app a card tells about it, outside a notification, once. */
-    suspend fun lookForUpdate(atLeast: Long) {
-        updates.check(now = false, atLeast)
-        val s = settings.current()
-        val r = updates.unannounced() ?: return
-        if (!s.checkUpdates || !s.notificationsEnabled || !notifier.manager.areNotificationsEnabled()) return
+    /** Looks for a newer version unless the last look is fresh, and loads it. Nobody hears of it before it is ready. */
+    suspend fun lookForUpdate(atLeast: Long) = updates.check(now = false, atLeast)
+
+    /** The question about an update that lies here ready. Inside the app a card asks, outside a notification. */
+    private suspend fun askAboutUpdate(s: UpdateState?) {
+        val r = (s as? UpdateState.Ready)?.release ?: return
+        if (!updates.untold(r) || !settings.current().notificationsEnabled || !notifier.manager.areNotificationsEnabled()) return
         if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
-        updates.announced(r.version)
-        notifier.available(r.version)
+        updates.told(r)
+        notifier.available()
     }
 
     /** A new version has just taken over. The old one was on screen a moment ago, so say where it went. */

@@ -94,6 +94,7 @@ fun FetchNavHost(
     onRestart: () -> Unit,
     onPreviewIntro: () -> Unit,
     onOpenCall: () -> Unit,
+    onUpdate: () -> Unit,
     nav: NavHostController = rememberNavController(),
 ) {
     LaunchedEffect(hasIdentity) {
@@ -119,7 +120,9 @@ fun FetchNavHost(
         pendingUpdate.collect { asked ->
             if (asked) {
                 pendingUpdate.value = false
-                nav.navigate(Routes.settings(SettingsPage.ABOUT)) { launchSingleTop = true }
+                // The card above the chats shows how it goes.
+                nav.popBackStack(Routes.HOME, inclusive = false)
+                onUpdate()
             }
         }
     }

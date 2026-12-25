@@ -80,7 +80,7 @@ On a computer, Fetch can have accounts of its own, several in one window, or be 
 
 ## Install
 
-Everything is in the [latest release](https://github.com/OpiKula2877/Fetch/releases/latest). Later versions come through **Update** in Settings, About.
+Everything is in the [latest release](https://github.com/OpiKula2877/Fetch/releases/latest). Later versions download quietly. Once one is ready, Fetch asks with two buttons, **Update** and **Next time**.
 
 ### Android
 

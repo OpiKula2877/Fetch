@@ -30,6 +30,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -98,20 +99,24 @@ interface WorkerEntryPoint {
 
 /** Economy mode: wake up every ~15 minutes, collect what's waiting, flush the outbox, sleep. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = coroutineScope {
         val ep = EntryPointAccessors.fromApplication(applicationContext, WorkerEntryPoint::class.java)
-        if (!ep.identity().hasIdentity) return Result.success()
+        if (!ep.identity().hasIdentity) return@coroutineScope Result.success()
         val engine = ep.engine()
         engine.start()
         withTimeoutOrNull(20_000) { engine.connected.first { it } }
         // The phone is awake and online anyway. Most of the time this finds the last look fresh enough and asks nobody.
-        (applicationContext as? FetchApp)?.lookForUpdate(Releases.IN_BACKGROUND)
+        // A newer version is loaded meanwhile. That may take longer than the messages do.
+        val look = (applicationContext as? FetchApp)?.let { launch { it.lookForUpdate(Releases.IN_BACKGROUND) } }
         delay(15_000)
         val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         // Somebody may have called just while we looked.
         ep.calls().state.first { it == null }
         if (!foreground && (applicationContext as? FetchApp)?.connectionMode() == ConnectionMode.ECONOMY) engine.stop()
-        return Result.success()
+        // Android gives a worker ten minutes. What is missing then is loaded next time.
+        withTimeoutOrNull(8 * 60_000L) { look?.join() }
+        look?.cancel()
+        Result.success()
     }
 
     companion object {

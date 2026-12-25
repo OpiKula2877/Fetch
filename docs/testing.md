@@ -337,6 +337,18 @@ Not verified: a real phone, the two notifications coming by themselves at 20:00 
 
 Not verified: a real phone, screenshots on phones of different makers, and a server that is off for days.
 
+## Version 1.4.1, quiet updates (2026-12-25)
+
+- **Quiet download**: a stand-in for GitHub sent the file slowly and broke the connection in the middle. In the app and in the notifications there was nothing about it, only the row in Settings, About says that something downloads. The next try asked for the missing half only.
+- **The question**: once the file was complete and checked, one line with the buttons Update and Next time came. In the app it is a card above the chats, otherwise a notification on the phone and a card in the corner on Windows. The card in the corner goes away by itself and comes again after the chosen time.
+- **Next time**: the card and the notification went away. After the emulator's clock was moved by 31 minutes it asked again without loading anything. The time can be changed, holds over a restart, and a clock that was moved back doesn't keep it quiet for ever.
+- **Update**: from the card and from the notification the new version was installed over the old one without another download, and the account stayed.
+- **Update from 1.4.0**: the released 1.4.0 in the emulator with an account, then the release build of 1.4.1 over it. The account stayed.
+- **Files that aren't right**: a foreign signature, an old installer, a missing signature and another file than announced are refused without a word, and aren't loaded over and over. An installer that was changed after the download isn't run.
+- **All tests**: 245 unit tests, 20 of the interface and calls in the emulator, 19 of the data layer in the emulator, 110 on Windows.
+
+Not verified: a real phone, and a download over a real mobile network.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

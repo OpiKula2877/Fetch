@@ -24,7 +24,7 @@ import com.fetch.core.protocol.StreakW
 import com.fetch.core.protocol.Streaks
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import com.fetch.core.model.Release
+import kotlinx.coroutines.flow.Flow
 import com.fetch.core.model.UpdateState
 import com.fetch.core.data.LockRepository
 import com.fetch.core.database.ClipEntity
@@ -98,7 +98,9 @@ class SettingsViewModel @Inject constructor(
     val update: StateFlow<UpdateState> = updates.state
     val version: String get() = updates.installed
     fun askAgain() = updates.ask()
-    fun install(r: Release) = viewModelScope.launch { updates.install(r) }
+    fun install() { updates.install() }
+    fun later() = updates.askLater()
+    val asked: Flow<UpdateState?> = updates.shown
     fun lookForUpdate(byHand: Boolean) = viewModelScope.launch {
         val busy = update.value is UpdateState.Loading || update.value is UpdateState.Installing
         if (!busy && (byHand || store.current().checkUpdates && update.value !is UpdateState.Ready)) updates.check(now = true)

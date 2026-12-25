@@ -24,7 +24,6 @@ import com.fetch.core.model.ContactState
 import com.fetch.core.model.Conversation
 import com.fetch.core.model.PresenceStatus
 import com.fetch.core.model.RelayState
-import com.fetch.core.model.Release
 import com.fetch.core.model.UpdateState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -76,11 +75,11 @@ class HomeViewModel @Inject constructor(
         )
     }.state(HomeState())
 
-    /** A newer version, unless it was left for later. */
-    val update: StateFlow<UpdateState> = combine(updates.state, updates.later) { s, later -> if (s is UpdateState.Ready && s.release.version == later || s is UpdateState.Failed && (s.release == null || s.release?.version == later)) UpdateState.Current() else s }.state(UpdateState.Current())
-    fun later(r: Release) = updates.leaveForLater(r.version)
+    /** A new version that lies here ready, unless it was left for next time. */
+    val update: StateFlow<UpdateState?> = updates.shown.state(null)
+    fun later() = updates.askLater()
     fun askAgain() = updates.ask()
-    fun install(r: Release) { viewModelScope.launch { updates.install(r) } }
+    fun install() { updates.install() }
 
     /** Servers we're on, for the strip at the left of a computer. */
     val servers: StateFlow<List<ServerSummary>> = serverList.servers().map { l -> l.filter { it.status == ServerStatus.ACTIVE } }.state(emptyList())

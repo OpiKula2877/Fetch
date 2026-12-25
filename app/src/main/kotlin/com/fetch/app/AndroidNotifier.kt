@@ -19,6 +19,9 @@ import androidx.core.app.RemoteInput
 import androidx.core.graphics.drawable.IconCompat
 import com.fetch.core.data.Notifier
 import com.fetch.core.data.PlannedEvent
+import com.fetch.core.data.UpdateRepository
+import com.fetch.core.designsystem.UPDATE_LATER
+import com.fetch.core.designsystem.UPDATE_READY
 import com.fetch.core.data.engine.MessagingEngine
 import dagger.Binds
 import dagger.Module
@@ -65,13 +68,20 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
     }
 
     /** A newer version waits. The tap leads to its button. */
-    fun available(version: String) {
-        val intent = Intent(context, HomeActivity::class.java)
+    fun available() {
+        val go = Intent(context, HomeActivity::class.java)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(HomeActivity.EXTRA_UPDATE, true)
-        val open = PendingIntent.getActivity(context, UPDATE.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch $version is out")
-            .setContentText("Tap to update").setContentIntent(open).setAutoCancel(true).build()
+        // Android asks its own question only over an app that is open, so this button opens Fetch.
+        val update = PendingIntent.getActivity(context, UPDATE.hashCode(), go, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val later = PendingIntent.getBroadcast(context, UPDATE.hashCode(), Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_NEXT_TIME), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle(UPDATE_READY)
+            .setContentIntent(openApp(null)).setAutoCancel(true)
+            // Wiping it away is "Next time" too.
+            .setDeleteIntent(later)
+            .addAction(R.drawable.ic_stat_fetch, "Update", update)
+            .addAction(R.drawable.ic_stat_fetch, UPDATE_LATER, later)
+            .build()
         runCatching { manager.notify(UPDATE, 0, n) }
     }
 
@@ -230,6 +240,7 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
         const val CHANNEL_IN_CALL = "in_call"
         const val ACTION_REPLY = "com.fetch.app.REPLY"
         const val ACTION_READ = "com.fetch.app.READ"
+        const val ACTION_NEXT_TIME = "com.fetch.app.NEXT_TIME"
         const val KEY_REPLY = "reply"
     }
 }
@@ -245,8 +256,10 @@ abstract class AppModule {
 class NotificationActionReceiver : BroadcastReceiver() {
     @Inject lateinit var engine: MessagingEngine
     @Inject lateinit var notifier: AndroidNotifier
+    @Inject lateinit var updates: UpdateRepository
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == AndroidNotifier.ACTION_NEXT_TIME) { updates.askLater(); notifier.cancelAvailable(); return }
         val id = intent.getStringExtra(HomeActivity.EXTRA_CONVERSATION) ?: return
         val pending = goAsync()
         scope.launch {
