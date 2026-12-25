@@ -17,7 +17,6 @@ class FxTest {
 
     @Test fun everyKind_survivesTheWire() {
         val text = listOf(
-            Fx.Bomb("boo", now), Fx.Capsule("later", now), Fx.Burn("gone", 10), Fx.Quake, Fx.Nuke(now), Fx.Sweep(listOf("a", "b")),
             Fx.Event("Party", now, "Here", "Bring snacks"), Fx.Game(Games.HANGMAN, "ab"), Fx.Move("g", 3, "7"), Fx.Theme("fetch-theme:x"),
         )
         text.forEach { assertEquals(it, roundTrip(Body.Text("x", fxw = it.wire())).fx) }
@@ -38,25 +37,21 @@ class FxTest {
 
     @Test fun version100_readsTheFallback_andNeverTheSecret() {
         val old = Json { ignoreUnknownKeys = true }
-        val fx = Fx.Capsule("the surprise", now)
+        val fx = Sealing.seal("the surprise", "melon")
         val wire = WireJson.encodeToString(Body.serializer(), Body.Text(Fx.fallback(fx), "r1", fxw = fx.wire()))
         val read = old.decodeFromString(OldText.serializer(), wire)
-        assertEquals("Time capsule", read.text)
+        assertEquals(Fx.fallback(fx), read.text)
         assertEquals("r1", read.replyTo)
-        listOf(Fx.Bomb("the surprise", now), fx, Fx.Burn("the surprise")).forEach {
-            assertTrue(it.secret)
-            assertFalse(Fx.fallback(it).contains("surprise"))
-        }
+        assertTrue(fx.secret)
+        assertFalse(wire.contains("surprise"))
     }
 
     @Test fun unknownOrBrokenKinds_areJustText() {
         assertNull(roundTrip(Body.Text("hi", fxw = FxW("hologram", "{}"))).fx)
-        // Older versions still send it.
-        assertNull(roundTrip(Body.Text("hi", fxw = FxW(Fx.INK))).fx)
-        assertNull(roundTrip(Body.Text("hi", fxw = FxW(Fx.NUKE, "not json"))).fx)
-        // A sticker needs a picture and a nuke needs none: neither works on the other's kind of message.
+        assertNull(roundTrip(Body.Text("hi", fxw = FxW(Fx.EVENT, "not json"))).fx)
+        // A sticker needs a picture and an event needs none: neither works on the other's kind of message.
         assertNull(Body.Text("hi", fxw = Fx.Sticker("x", 100).wire()).fx)
-        assertNull(Body.Media("image/png", 1, fxw = Fx.Nuke(now).wire()).fx)
+        assertNull(Body.Media("image/png", 1, fxw = Fx.Event("Party", now).wire()).fx)
         assertNull(Body.Delete("x").fx)
     }
 
@@ -71,38 +66,19 @@ class FxTest {
         assertFalse(WireJson.encodeToString(Fx.Sealed.serializer(), s).contains("nine"))
     }
 
-    @Test fun nukeCommand_isReadFromTheWholeMessageOnly() {
-        assertEquals(Blasts.Command.Nuke(null), Blasts.command(" <NUKE> "))
-        assertEquals(Blasts.Command.Nuke(30_000), Blasts.command("<NUKE 30s>"))
-        assertEquals(Blasts.Command.Nuke(6 * 86_400_000L), Blasts.command("<nuke 6d>"))
-        assertEquals(Blasts.Command.Nuke(90 * 60_000L), Blasts.command("<NUKE 90 m>"))
-        assertEquals(Blasts.Command.Nuke(Fx.MIN_FUSE), Blasts.command("<NUKE 1s>"))
-        assertEquals(Blasts.Command.Nuke(Fx.MAX_FUSE), Blasts.command("<NUKE 9999d>"))
-        assertEquals(Blasts.Command.Sweep, Blasts.command("<SWEEP_TIME>"))
-        assertNull(Blasts.command("type <NUKE> to win"))
-        assertNull(Blasts.command("<NUKE soon>"))
-    }
-
-    @Test fun nuke_coversOlderMessages_untilTimeIsSweptBack_inAnyOrder() {
-        val nukes = listOf(Triple("n1", now + 5_000, now))
-        val armed = Blasts.settle(nukes, emptyList())
-        assertTrue(armed.single().ticking(now + 4_999))
-        assertEquals(0, Blasts.gone(armed, now + 4_999))
-        assertEquals(now + 5_000, Blasts.gone(armed, now + 5_000))
-        // The sweep is known before the nuke it belongs to: the set decides, not the order.
-        val swept = Blasts.settle(nukes, listOf(Fx.Sweep(listOf("n1"))))
-        assertFalse(swept.single().ticking(now))
-        assertEquals(0, Blasts.gone(swept, now + 60_000))
-        // A second nuke stays when only the first was swept.
-        val two = Blasts.settle(nukes + Triple("n2", now + 9_000, now), listOf(Fx.Sweep(listOf("n1"))))
-        assertEquals(now + 9_000, Blasts.gone(two, now + 60_000))
-    }
-
-    @Test fun nukeClock_mustMakeSense() {
-        assertTrue(Blasts.plausible(now + 5_000, now))
-        assertTrue(Blasts.plausible(now + Fx.MAX_FUSE, now))
-        assertFalse(Blasts.plausible(now - 1, now))
-        assertFalse(Blasts.plausible(now + 2 * Fx.MAX_FUSE, now))
+    /** Friends with 1.3.2 and older chats still have them. */
+    @Test fun kindsThatAreNoMore_areTheirWords() {
+        fun text(kind: String, data: String = "") = roundTrip(Body.Text("in short", fxw = FxW(kind, data))) as Body.Text
+        assertEquals("tick", text("bomb", """{"text":"tick","at":$now}""").plain().text)
+        assertEquals(now, Retired.of(FxW("bomb", """{"text":"tick","at":$now}"""))!!.until)
+        assertEquals("later", text("capsule", """{"text":"later","at":$now}""").plain().text)
+        assertEquals("gone", text("burn", """{"text":"gone","seconds":10}""").plain().text)
+        assertTrue(Retired.of(FxW("burn", """{"text":"gone"}"""))!!.seconds > 0)
+        listOf("ink", "quake", "nuke", "sweep").forEach { assertEquals("in short", text(it).plain().text) }
+        assertEquals("in short", text("bomb", "not json").plain().text)
+        (Retired.kinds + "bomb").forEach { assertNull(it, text(it, "{}").fx); assertNull(text(it, "{}").plain().fxw) }
+        assertNull(Retired.of(FxW(Fx.LINK, "{}")))
+        assertNull(Retired.of(null))
     }
 
     @Test fun versions_compareByNumber() {

@@ -269,7 +269,7 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
         }
         when {
             m.deleted -> Text(
-                m.burnedAt?.let { "burned after reading · ${Time.clock(it)}" } ?: "message deleted",
+                "message deleted",
                 style = Fetch.type.small.copy(fontStyle = FontStyle.Italic),
                 color = c.textMuted,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -325,11 +325,7 @@ private fun ColumnScope.TextWithMeta(text: String?, card: Fx.Link?, m: Message, 
 @Composable
 private fun Meta(m: Message, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (m.effect == Fx.Quake) {
-            Icon(FetchIcons.Quake, "Earthquake", tint = color, modifier = Modifier.size(11.dp))
-            Spacer(Modifier.width(3.dp))
-        }
-        if (m.expiresAt != null && m.effect !is Fx.Bomb && m.effect !is Fx.Burn) {
+        if (m.expiresAt != null) {
             Icon(FetchIcons.Timer, "Disappearing", tint = color, modifier = Modifier.size(10.dp))
             Spacer(Modifier.width(3.dp))
         }
@@ -547,7 +543,7 @@ fun SystemLine(m: Message) {
 }
 
 /** Whether a message's effect replaces its words, rather than dressing them. */
-private val Fx.drawn: Boolean get() = secret || this is Fx.Nuke || this is Fx.Sweep || this is Fx.Event || this is Fx.Game || this is Fx.Theme
+private val Fx.drawn: Boolean get() = secret || this is Fx.Event || this is Fx.Game || this is Fx.Theme
 
 @Composable
 fun DaySeparator(ts: Long) {

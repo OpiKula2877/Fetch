@@ -7,7 +7,10 @@ import com.fetch.core.data.ChatRepository
 import com.fetch.core.data.ConversationDetail
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.LocalIdentity
+import com.fetch.core.data.StoryRepository
 import com.fetch.core.data.engine.MessagingEngine
+import com.fetch.core.protocol.StreakW
+import com.fetch.core.protocol.Streaks
 import com.fetch.core.model.Contact
 import com.fetch.core.model.ContactState
 import com.fetch.core.model.GroupMember
@@ -131,8 +134,12 @@ class ContactDetailViewModel @Inject constructor(
     savedState: SavedStateHandle,
     private val chats: ChatRepository,
     private val engine: MessagingEngine,
+    private val stories: StoryRepository,
 ) : ViewModel() {
     private val id: String = checkNotNull(savedState["contactId"])
+    /** Their days with a photo. Null if they never took part. */
+    val run: StateFlow<StreakW?> = stories.run(id).state(this, null)
+    fun current(s: StreakW): Int = stories.today().let { Streaks.current(s, it.number, it.hour) }
     val contact: StateFlow<Contact?> = chats.contact(id).state(this, null)
     private val _opened = Channel<String>(Channel.BUFFERED)
     val opened = _opened.receiveAsFlow()

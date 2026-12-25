@@ -41,7 +41,9 @@ import com.fetch.feature.servers.ServerSettingsScreen
 import com.fetch.feature.servers.ServersTab
 import com.fetch.feature.settings.SettingsPage
 import com.fetch.feature.settings.SettingsScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 internal object Routes {
     const val ONBOARDING = "onboarding"
@@ -85,6 +87,8 @@ fun FetchNavHost(
     pendingConversation: MutableStateFlow<String?>,
     pendingServer: MutableStateFlow<String?>,
     pendingUpdate: MutableStateFlow<Boolean>,
+    /** The stories above the chats take it from there. */
+    pendingStory: StateFlow<String?>,
     isForum: suspend (conversationId: String) -> Boolean,
     onIdentityReady: () -> Unit,
     onRestart: () -> Unit,
@@ -119,6 +123,7 @@ fun FetchNavHost(
             }
         }
     }
+    LaunchedEffect(hasIdentity) { if (hasIdentity) pendingStory.collect { if (it != null) nav.popBackStack(Routes.HOME, inclusive = false) } }
     // Taps that land while a screen is already sliding away must not close the one below it, let alone the last one.
     fun back() {
         val settled = nav.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
@@ -176,6 +181,7 @@ fun FetchNavHost(
                     )
                 },
                 stories = { StoriesRow(onOpenConversation = { nav.navigate(Routes.conversation(it)) }) },
+                toMessages = pendingStory.collectAsStateWithLifecycle().value != null,
                 serversTab = { show ->
                     ServersTab(
                         onOpen = { nav.navigate(Routes.server(it)) },

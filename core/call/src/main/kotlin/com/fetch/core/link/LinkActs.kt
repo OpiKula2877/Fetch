@@ -64,7 +64,8 @@ class LinkActs @Inject constructor(
             is Act.DeleteForAll -> engine.deleteForEveryone(a.message)
             is Act.DeleteForMe -> engine.deleteForMe(a.message)
             is Act.React -> engine.toggleReaction(a.message, a.emoji, a.on)
-            is Act.OpenBurning -> engine.openBurning(a.message)
+            // Messages that burned are gone. A computer with an older version may still open one.
+            is Act.OpenBurning -> Unit
             is Act.Read -> engine.markRead(a.conversation, a.until)
             is Act.Later -> later.put(ScheduledEntity(a.id, a.conversation, a.text, a.fx, a.replyTo, a.threadRoot, a.at, a.createdAt))
             is Act.DropLater -> later.drop(a.id)
@@ -100,6 +101,10 @@ class LinkActs @Inject constructor(
             is Act.PostStory -> engine.postStory(a.story, a.hidden)
             is Act.DropStory -> engine.dropStory(a.id)
             is Act.SeenStory -> engine.seenStory(a.id)
+            is Act.LikeStory -> engine.likeStory(a.id, a.on)
+            is Act.Comment -> engine.comment(a.story, a.text, a.id)
+            is Act.DropComment -> engine.dropComment(a.id)
+            is Act.Spin -> return if (engine.spin(a.red)) "won" else ""
 
             is Act.KeepSticker -> library.keepSticker(a.name, a.data, a.sheet, a.source, a.origin)
             is Act.Favourite -> library.setFavourite(a.id, a.on)

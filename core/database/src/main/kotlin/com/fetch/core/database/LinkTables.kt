@@ -50,13 +50,15 @@ object LinkTables {
         part("contacts", "id", "banner motion", "contacts.more", "contacts"),
         part("stickers", "id", "name data sheet source origin favourite addedAt usedAt"),
         part("clips", "id", "name mime data durationMs source favourite addedAt"),
-        part("stories", "id", "authorId mine at until seen gone hidden body"),
-        part("story_views", "storyId viewerId", "at"),
+        part("stories", "id", "authorId mine at until seen gone hidden body liked"),
+        part("story_views", "storyId viewerId", "at liked"),
+        part("story_notes", "id", "storyId authorId byId name at text gone"),
+        part("streaks", "id", "fromDay log best seen"),
     )
 
     /** Keys, the state of encrypted chats, and what only means something on the phone itself. "*" is the whole table. */
     val NEVER: Map<String, Set<String>> = mapOf(
-        "contacts" to setOf("pendingEphemeral", "theirEphemeral"),
+        "contacts" to setOf("pendingEphemeral", "theirEphemeral", "speaks"),
         "conversations" to setOf("draft"),
         "servers" to setOf("secretsJson", "inviteCode"),
         "sessions" to setOf("*"), "sender_chains" to setOf("*"), "server_keys" to setOf("*"), "server_log" to setOf("*"),

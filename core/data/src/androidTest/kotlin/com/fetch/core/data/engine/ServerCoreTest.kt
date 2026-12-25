@@ -22,6 +22,7 @@ import com.fetch.core.protocol.Envelope
 import com.fetch.core.protocol.Frame
 import com.fetch.core.protocol.wire
 import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.FxW
 import com.fetch.core.protocol.HostPrivateW
 import com.fetch.core.protocol.IdentityW
 import com.fetch.core.protocol.LocalKeys
@@ -585,21 +586,15 @@ class ServerCoreTest {
         until("catches up", 20_000) { bruno.texts(room).last() == "still here?" }
     }
 
-    @Test fun bombs_leaveTheLog_nukesNeedARight_andLevelsCount() = runBlocking {
+    @Test fun whatHasRunOut_leavesTheLog_andLevelsCount() = runBlocking {
         val ada = Phone("Ada").apply { online() }
         val bruno = Phone("Bruno").apply { online() }
         val server = ada.core.create("Den", 0)
         joinAll(ada, server, bruno)
         val room = ada.general(server)
         val at = SystemClock.now() + 6_000
-        val bomb = bruno.core.post(room, Body.Text("Message with a timer", fxw = Fx.Bomb("tick tock", at).wire()))
-        until("both see it") { ada.log(room).any { it.id == bomb && it.fx == Fx.BOMB } && bruno.log(room).any { it.id == bomb } }
-        bruno.core.post(room, Body.Text("<NUKE>", fxw = Fx.Nuke(SystemClock.now() + 10_000).wire()))
-        until("refused") { bruno.errors.isNotEmpty() }
-        ada.core.admin(server, ServerOp.SetPerms(bruno.id, allow = com.fetch.core.protocol.Perm.NUKE, deny = 0))
-        until("may now") { bruno.core.mayBlast(room) }
-        val nuke = bruno.core.post(room, Body.Text("<NUKE>", fxw = Fx.Nuke(SystemClock.now() + 10_000).wire()))
-        until("ticks at Ada's") { ada.db.messages().get(nuke)?.fx == Fx.NUKE }
+        val bomb = bruno.core.post(room, Body.Text("Message with a timer", fxw = FxW("bomb", """{"text":"tick tock","at":$at}""")))
+        until("both see it") { ada.log(room).any { it.id == bomb && it.fx == null && it.body == "tick tock" } && bruno.log(room).any { it.id == bomb } }
         until("gone everywhere") { listOf(ada, bruno).all { p -> p.db.messages().get(bomb)!!.let { it.deleted && it.extraJson == null } } }
         until("and from the log") { listOf(ada, bruno).all { p -> p.db.servers().logByOp(server, bomb)!!.body.isEmpty() } }
         until("points are out") { bruno.db.servers().asset(server, com.fetch.core.protocol.ServerRules.SCORES) != null }

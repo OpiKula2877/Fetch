@@ -231,7 +231,7 @@ internal class ServerCore(
         val botRoles = mutableMapOf<String, ArrayDeque<Long>>()
         var own: LocalKeys? = null
         /** When the next bomb in one of the rooms goes off. */
-        var nextBomb: Long? = null
+        var nextEnd: Long? = null
         /** Points per member while we host, and what of it hasn't been published. */
         var scores: MutableMap<String, Long>? = null
         var scoresDirty = false
@@ -287,7 +287,7 @@ internal class ServerCore(
 
     private suspend fun load() {
         if (!self.ready) return
-        dao.all().forEach { row -> if (row.id !in live) live[row.id] = Live(row).also { loadKeys(it); it.nextBomb = messages.nextBlowIn(it.id) } }
+        dao.all().forEach { row -> if (row.id !in live) live[row.id] = Live(row).also { loadKeys(it); it.nextEnd = messages.nextEndIn(it.id) } }
     }
 
     private suspend fun loadKeys(l: Live) {
@@ -300,7 +300,7 @@ internal class ServerCore(
 
     private suspend fun server(id: String): Live {
         live[id]?.let { return it }
-        return dao.get(id)?.let { Live(it).also { l -> loadKeys(l); l.nextBomb = messages.nextBlowIn(l.id); live[id] = l } } ?: throw FetchException("Server not found")
+        return dao.get(id)?.let { Live(it).also { l -> loadKeys(l); l.nextEnd = messages.nextEndIn(l.id); live[id] = l } } ?: throw FetchException("Server not found")
     }
 
     private suspend fun onConnected() {
@@ -370,7 +370,7 @@ internal class ServerCore(
         val now = clock.now()
         _nextBotRun.value = live.values.filter { it.serving && it.row.status == ACTIVE }.flatMap { it.private.bots }.flatMap { it.rules }
             .filter { it.enabled }.mapNotNull { BotClock.next(it.on, it.since, now) }
-            .plus(live.values.filter { it.serving && it.row.status == ACTIVE }.mapNotNull { it.nextBomb }).minOrNull()
+            .plus(live.values.filter { it.serving && it.row.status == ACTIVE }.mapNotNull { it.nextEnd }).minOrNull()
     }
 
     private fun mayHost(l: Live): Boolean {
@@ -957,16 +957,13 @@ internal class ServerCore(
         // Whatever was said before we came isn't news.
         val old = e.at < l.row.joinedAt
         val s = l.state
-        val m = entity(e.opId, convId, e.author, e.authorName, mine, body, e.at, if (mine) DeliveryState.DELIVERED else DeliveryState.RECEIVED) { f ->
-            // Checked here too: a host on an older version lets anything through.
-            when (f) { is Fx.Nuke, is Fx.Sweep -> s != null && ServerRules.can(s, e.author, Perm.NUKE); is Fx.Burn -> false; else -> true }
-        }.copy(seq = e.seq, readAt = if (old || mine || body is Body.Notice) e.at else null)
+        val m = entity(e.opId, convId, e.author, e.authorName, mine, body, e.at, if (mine) DeliveryState.DELIVERED else DeliveryState.RECEIVED).copy(seq = e.seq, readAt = if (old || mine || body is Body.Notice) e.at else null)
         if (messages.insert(m) == -1L) return
         if (body is Body.Notice || body == null) return
-        if (m.fx == Fx.BOMB) {
-            // It went off while we were away: we hear about it, but not what it said.
-            if ((m.fxAt ?: 0) <= clock.now()) { if (l.secrets == null) messages.blowUp(m.id); return }
-            l.nextBomb = minOf(l.nextBomb ?: Long.MAX_VALUE, m.expiresAt!!)
+        // From an older version, and meant to be gone by then.
+        m.expiresAt?.let { until ->
+            if (until <= clock.now()) { if (l.secrets == null) messages.end(m.id); return }
+            l.nextEnd = minOf(l.nextEnd ?: Long.MAX_VALUE, until)
         }
         conversations.touch(convId, e.at)
         if (mine || old) return
@@ -991,7 +988,7 @@ internal class ServerCore(
         return text.contains("@everyone") && (s.bot(e.author) != null || ServerRules.canIn(s, e.author, r, Perm.MENTION_ALL))
     }
 
-    private fun entity(id: String, convId: String, author: String, name: String, mine: Boolean, body: Body?, at: Long, state: DeliveryState, may: (Fx) -> Boolean = { true }): MessageEntity {
+    private fun entity(id: String, convId: String, author: String, name: String, mine: Boolean, body: Body?, at: Long, state: DeliveryState): MessageEntity {
         val base = MessageEntity(
             id = id, conversationId = convId, senderId = author, mine = mine, kind = MessageKind.TEXT.name, body = "",
             createdAt = at, receivedAt = clock.now(), state = state.name, senderName = name,
@@ -1013,7 +1010,7 @@ internal class ServerCore(
             is Body.Notice -> base.copy(kind = MessageKind.SYSTEM.name, body = body.text, system = SystemEvent.entries.firstOrNull { it.name == body.event }?.name)
             else -> base.copy(deleted = true)
         }
-        return m.effects(body, may)
+        return m.effects(body)
     }
 
     // ───────────────────────── posting ─────────────────────────
@@ -1042,7 +1039,6 @@ internal class ServerCore(
         val text = WireJson.encodeToString(Body.serializer(), body)
         val sig = ServerCrypto.signEntry(keysOf(l).signPrivate, l.id, room, opId, text)
         if (l.serving) {
-            (body.fx as? Fx.Bomb)?.let { l.nextBomb = minOf(l.nextBomb ?: Long.MAX_VALUE, it.at + AFTERGLOW) }
             try { hostPost(l, l.me, opId, room, text, sig, clock.now()) } catch (e: Denied) { rejected(l, opId, e.message ?: "Not allowed") }
         } else {
             up(l, UpW(opId, ServerOp.Post(room, text, sig)))
@@ -1108,11 +1104,6 @@ internal class ServerCore(
     /** Our keys on the server a room belongs to. */
     suspend fun keysIn(conversationId: String): LocalKeys? = mutex.withLock {
         parseRoom(conversationId)?.let { live[it.first] }?.let(::keysOf)
-    }
-
-    suspend fun mayBlast(conversationId: String): Boolean = mutex.withLock {
-        val l = parseRoom(conversationId)?.let { live[it.first] } ?: return@withLock false
-        l.state?.let { ServerRules.can(it, l.me, Perm.NUKE) } == true
     }
 
     // ───────────────────────── administration ─────────────────────────
@@ -1337,20 +1328,20 @@ internal class ServerCore(
         else -> null
     }
 
-    // ───────────────────────── bombs and levels ─────────────────────────
+    // ───────────────────────── ends and levels ─────────────────────────
 
-    /** Takes bombs that went off out of the rooms. The host strikes them from the log, so nobody can still download them. */
+    /** Takes messages that have run out from the rooms. The host strikes them from the log, so nobody can still download them. */
     private suspend fun Out.blowUp(l: Live, now: Long) {
-        if ((l.nextBomb ?: return) > now) return
-        messages.blownIn(l.id, now).forEach { m ->
+        if ((l.nextEnd ?: return) > now) return
+        messages.endedIn(l.id, now).forEach { m ->
             val room = parseRoom(m.conversationId)?.second ?: return@forEach
             if (l.serving) {
                 if (dao.logByOp(l.id, m.id)?.body?.isNotEmpty() == true) speak(l, room, Body.Delete(m.id))
-                messages.blowUp(m.id)
-            } else if (l.secrets == null) messages.blowUp(m.id)
+                messages.end(m.id)
+            } else if (l.secrets == null) messages.end(m.id)
             // A phone that may have to host later keeps it on the list until the host has struck it.
         }
-        l.nextBomb = messages.nextBlowIn(l.id)?.let { if (it <= now) now + timing.tick else it }
+        l.nextEnd = messages.nextEndIn(l.id)?.let { if (it <= now) now + timing.tick else it }
     }
 
     /** An entry by the host itself. Members were asked about it by nobody, so it must never carry anybody's words. */

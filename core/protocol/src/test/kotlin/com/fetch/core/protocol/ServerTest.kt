@@ -389,21 +389,6 @@ class ServerTest {
         denied { reduce(o.state.plus(cleo), cleo, ServerOp.OnlyMembers(false), o.private) }
     }
 
-    @Test fun nuke_isARightOfItsOwn_andTheHostChecksIt() {
-        val s = fresh().plus(bruno, fresh().modRole())
-        val room = s.text().id
-        val nuke = Body.Text("<NUKE>", fxw = Fx.Nuke(now + 5_000).wire())
-        val sweep = Body.Text("<SWEEP_TIME>", fxw = Fx.Sweep(listOf("x")).wire())
-        ServerRules.checkPost(s, owner.id, room, nuke, null, null, now)
-        denied { ServerRules.checkPost(s, bruno.id, room, nuke, null, null, now) }
-        denied { ServerRules.checkPost(s, bruno.id, room, sweep, null, null, now) }
-        denied { ServerRules.checkPost(s, owner.id, room, Body.Text("<NUKE>", fxw = Fx.Nuke(now - 90_000).wire()), null, null, now) }
-        denied { ServerRules.checkPost(s, owner.id, room, Body.Text("x", fxw = Fx.Burn("x").wire()), null, null, now) }
-        val given = reduce(s, owner, ServerOp.SetPerms(bruno.id, Perm.NUKE, 0)).state
-        ServerRules.checkPost(given, bruno.id, room, nuke, null, null, now)
-        ServerRules.checkPost(given, bruno.id, room, sweep, null, null, now)
-    }
-
     @Test fun badgesAndRewards_needTheRightToManageRoles() {
         var s = fresh().plus(bruno)
         val badge = BadgeW("badge-001", "Early bird", "\uD83D\uDC26")

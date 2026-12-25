@@ -23,7 +23,7 @@ object Perm {
     const val BAN = 1L shl 18
     const val MANAGE_BOTS = 1L shl 19
 
-    /** Since 1.1: a nuke covers a whole room, so it has to be earned. */
+    /** Up to 1.3.2 there were nukes. Older members still look at this right, so nothing else may take its place. */
     const val NUKE = 1L shl 20
     /** Colours, banner, background and picture, without the right to rename the server. */
     const val CHANGE_LOOK = 1L shl 21

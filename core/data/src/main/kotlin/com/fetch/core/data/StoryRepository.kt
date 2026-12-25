@@ -12,8 +12,12 @@ import com.fetch.core.data.engine.StoryLink
 import com.fetch.core.database.ContactEntity
 import com.fetch.core.database.FetchDatabase
 import com.fetch.core.database.StoryEntity
+import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.ContactState
 import com.fetch.core.protocol.Body
+import com.fetch.core.protocol.MomentW
+import com.fetch.core.protocol.StreakW
+import com.fetch.core.protocol.Streaks
 import com.fetch.core.protocol.WireJson
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -22,7 +26,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -47,8 +55,14 @@ data class Story(
     val small: ByteArray?,
     val soundName: String?,
     val soundMs: Long,
+    /** Its author passes on comments and hearts. */
+    val open: Boolean = false,
+    val liked: Boolean = false,
+    /** A photo of the day, and which day. */
+    val day: Long? = null,
+    val authorId: String = "",
 ) {
-    override fun equals(other: Any?) = other is Story && other.id == id && other.seen == seen && other.until == until
+    override fun equals(other: Any?) = other is Story && other.id == id && other.seen == seen && other.until == until && other.liked == liked && other.open == open
     override fun hashCode() = id.hashCode()
 }
 
@@ -60,7 +74,17 @@ data class StoryRing(val authorId: String, val mine: Boolean, val name: String, 
 }
 
 /** Somebody who can see our stories, or has seen one. */
-class StoryFriend(val id: String, val name: String, val avatar: ByteArray?, val hidden: Boolean = false, val at: Long = 0)
+class StoryFriend(val id: String, val name: String, val avatar: ByteArray?, val hidden: Boolean = false, val at: Long = 0, val liked: Boolean = false)
+
+/** A comment under a story. */
+data class StoryNote(val id: String, val name: String, val avatar: ByteArray?, val mine: Boolean, val text: String, val at: Long, /** We may take it down. */ val droppable: Boolean) {
+    override fun equals(other: Any?) = other is StoryNote && other.id == id && other.name == name
+    override fun hashCode() = id.hashCode()
+}
+
+/** Somebody's photos of the last 24 hours and their days in a row. [run] is null as long as there are none. */
+data class MomentFriend(val ring: StoryRing, val run: StreakW?)
+data class Moments(val mine: MomentFriend, val friends: List<MomentFriend>)
 
 /** Stories and their files: ours on their way out, those of friends on their way in. */
 @Singleton
@@ -70,6 +94,9 @@ class StoryRepository @Inject constructor(
     private val engine: MessagingEngine,
     private val media: MediaRepository,
     private val line: PhoneLine,
+    private val identity: IdentityRepository,
+    private val settings: SettingsStore,
+    private val notifier: Notifier,
 ) {
     private val dao = db.stories()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -81,6 +108,7 @@ class StoryRepository @Inject constructor(
             override fun arrived(id: String) { scope.launch { runCatching { load(id) } } }
             override suspend fun again(story: Body.Story) = runCatching { reship(story) }.getOrNull()
             override fun tidy() { scope.launch { runCatching { clean() } } }
+            override suspend fun askTime() = media.askTime()
         }
     }
 
@@ -89,11 +117,32 @@ class StoryRepository @Inject constructor(
         val known = contacts.associateBy { it.id }
         rows.filter { !it.mine }.groupBy { it.authorId }.mapNotNull { (id, list) ->
             val c = known[id]?.takeIf { it.state == ContactState.ACCEPTED.name } ?: return@mapNotNull null
-            StoryRing(id, false, c.shownName, c.avatar, list.mapNotNull(::story))
+            StoryRing(id, false, c.shownName, c.avatar, list.mapNotNull(::story).filter { it.day == null })
         }.filter { it.stories.isNotEmpty() }.sortedWith(compareByDescending<StoryRing> { it.fresh }.thenByDescending { it.stories.last().at })
     }
 
-    val mine: Flow<List<Story>> = shown { rows, _ -> rows.filter { it.mine }.mapNotNull(::story) }
+    val mine: Flow<List<Story>> = shown { rows, _ -> rows.filter { it.mine }.mapNotNull(::story).filter { it.day == null } }
+
+    /** Photos of the day: ours and those of friends, who has one first. Friends who never took part aren't there. */
+    val moments: Flow<Moments> = combine(shown { rows, contacts -> rows.mapNotNull(::story).filter { it.day != null }.groupBy { it.authorId } to contacts }, dao.observeStreaks(), identity.identity) { (photos, contacts), streaks, who ->
+        val runs = streaks.associate { it.id to StreakW(it.fromDay, it.log, it.best, it.seen) }
+        val me = who?.id.orEmpty()
+        val friends = contacts.filter { it.state == ContactState.ACCEPTED.name && (it.id in photos || it.id in runs) }
+            .map { MomentFriend(StoryRing(it.id, false, it.shownName, it.avatar, photos[it.id].orEmpty()), runs[it.id]) }
+            .sortedWith(compareByDescending<MomentFriend> { it.ring.stories.isNotEmpty() }.thenByDescending { it.ring.fresh }.thenByDescending { it.ring.stories.lastOrNull()?.at ?: 0 }.thenBy { it.ring.name.lowercase() })
+        Moments(MomentFriend(StoryRing(me, true, who?.profile?.displayName.orEmpty(), who?.profile?.avatar, photos[me].orEmpty()), runs[me]), friends)
+    }.distinctUntilChanged()
+
+    /** Where a tapped notification leads: one of our stories, or MessagingEngine.MOMENTS. */
+    val wanted = MutableStateFlow<String?>(null)
+
+    fun today() = engine.today()
+    fun time() = engine.time()
+
+    /** The days of one person, us included. */
+    fun run(id: String): Flow<StreakW?> = dao.observeStreaks().map { all -> all.firstOrNull { it.id == id }?.let { StreakW(it.fromDay, it.log, it.best, it.seen) } }.distinctUntilChanged()
+
+    suspend fun spin(red: Boolean): Boolean = engine.spin(red)
 
     /** A story leaves the screen the moment it is over, not when its row is swept away. */
     private fun <T> shown(make: (List<StoryEntity>, List<ContactEntity>) -> T): Flow<T> =
@@ -108,7 +157,7 @@ class StoryRepository @Inject constructor(
         }.distinctUntilChanged()
 
     private fun story(s: StoryEntity): Story? = body(s)?.let { b ->
-        Story(s.id, s.mine, s.at, s.until, s.seen, b.title, b.about, b.small, b.sound?.let { b.soundName.ifEmpty { "Sound" } }, b.sound?.durationMs ?: 0)
+        Story(s.id, s.mine, s.at, s.until, s.seen, b.title, b.about, b.small, b.sound?.let { b.soundName.ifEmpty { "Sound" } }, b.sound?.durationMs ?: 0, b.notes, s.liked == true, b.moment?.day, s.authorId)
     }
 
     private fun body(s: StoryEntity?): Body.Story? = s?.takeIf { !it.gone }?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it.body) }.getOrNull() } as? Body.Story
@@ -116,8 +165,22 @@ class StoryRepository @Inject constructor(
     /** Who has looked at our story, the last one first. */
     fun viewers(id: String): Flow<List<StoryFriend>> = combine(dao.observeViews(), db.contacts().observeAll()) { views, contacts ->
         val known = contacts.associateBy { it.id }
-        views.filter { it.storyId == id }.sortedByDescending { it.at }.mapNotNull { v -> known[v.viewerId]?.let { StoryFriend(it.id, it.shownName, it.avatar, at = v.at) } }
+        views.filter { it.storyId == id }.sortedByDescending { it.at }.mapNotNull { v -> known[v.viewerId]?.let { StoryFriend(it.id, it.shownName, it.avatar, at = v.at, liked = v.liked == true) } }
     }
+
+    /** What stands under a story, the oldest first. */
+    fun notes(id: String): Flow<List<StoryNote>> = combine(dao.observeNotes(), db.contacts().observeAll(), identity.identity) { all, contacts, who ->
+        val known = contacts.associateBy { it.id }
+        all.filter { it.storyId == id }.map { n ->
+            val mine = n.byId != null && n.byId == who?.id
+            val c = known[n.byId]
+            StoryNote(n.id, if (mine) who?.profile?.displayName ?: "You" else c?.shownName ?: n.name.ifBlank { "Somebody" }, if (mine) who?.profile?.avatar else c?.avatar, mine, n.text, n.at, mine || n.authorId == who?.id)
+        }
+    }.distinctUntilChanged()
+
+    suspend fun comment(id: String, text: String) = engine.comment(id, text)
+    suspend fun dropComment(id: String) = engine.dropComment(id)
+    suspend fun like(id: String, on: Boolean) = engine.likeStory(id, on)
 
     /** Everybody a story can be shown to, and who was left out the last time. */
     suspend fun friends(): List<StoryFriend> {
@@ -129,7 +192,7 @@ class StoryRepository @Inject constructor(
      * Shows a finished picture to friends for [lasting] milliseconds. Returns the story's id once its files are where
      * friends can get them.
      */
-    suspend fun post(jpeg: ByteArray, width: Int, height: Int, title: String, about: String, lasting: Long, hidden: List<String>, sound: Pcm? = null, soundName: String = ""): String = withContext(Dispatchers.IO) {
+    suspend fun post(jpeg: ByteArray, width: Int, height: Int, title: String, about: String, lasting: Long, hidden: List<String>, sound: Pcm? = null, soundName: String = "", moment: Boolean = false): String = withContext(Dispatchers.IO) {
         val id = Rand.bytes(16).toHex()
         busy += id
         try {
@@ -140,7 +203,7 @@ class StoryRepository @Inject constructor(
             val shipped = media.stow(picture.readBytes(), Body.Media(mime = "image/jpeg", size = picture.length(), width = width, height = height))
             val heard = song?.let { media.stow(it.readBytes(), Body.Media(mime = "audio/mp4", size = it.length(), durationMs = sound.durationMs)) }
             val now = SystemClock.now()
-            engine.postStory(Body.Story(id, now, now + lasting, title, about, shipped, small, heard, soundName), hidden)
+            engine.postStory(Body.Story(id, now, now + if (moment) Streaks.DAY else lasting, title, about, shipped, small, heard, soundName, moment = if (moment) MomentW(0, StreakW()) else null), hidden)
             id
         } catch (e: Throwable) {
             home(id, false).delete(); home(id, true).delete()
@@ -164,6 +227,48 @@ class StoryRepository @Inject constructor(
         for (i in 0 until soft) { val k = i.toFloat() / soft; if (fromMs > 0) s[i] = (s[i] * k).toInt().toShort(); s[s.size - 1 - i] = (s[s.size - 1 - i] * k).toInt().toShort() }
         p
     }
+
+    /** Shows [jpeg] as our photo of today, in place of the one there may be. Those left out of stories don't get it either. */
+    suspend fun postMoment(jpeg: ByteArray, width: Int, height: Int, title: String, about: String, sound: Pcm? = null, soundName: String = ""): String =
+        post(jpeg, width, height, title, about, Streaks.DAY, friends().filter { it.hidden }.map { it.id }, sound, soundName, moment = true)
+
+    // ── when a run is about to end ──
+
+    /**
+     * Says once in the evening that today's photo is missing, and once the next morning that the wheel can still save the
+     * run. [onNext] hears when the next one is due.
+     */
+    suspend fun watchRun(onNext: (Long?) -> Unit = {}) = identity.identity.map { it?.id }.distinctUntilChanged().collectLatest { me ->
+        if (me == null || line.phone != null) return@collectLatest
+        run(me).collectLatest { s ->
+            while (true) {
+                remind(s)
+                val next = s?.let { Streaks.nextNotice(it, time(), zone()) }
+                onNext(next)
+                if (next == null) return@collectLatest
+                // In short steps, by the clock on the wall: devices sleep.
+                while (true) { val left = next - time(); if (left <= 0) break; delay(left.coerceAtMost(30_000)) }
+            }
+        }
+    }
+
+    /** An alarm has woken the phone for it. */
+    suspend fun remind() { identity.identity.value?.id?.let { id -> if (line.phone == null) remind(run(id).first()) } }
+
+    private val reminding = Mutex()
+    private suspend fun remind(s: StreakW?) = reminding.withLock {
+        val d = today()
+        val what = Streaks.notice(s ?: return@withLock, d.number, d.hour) ?: return@withLock
+        val key = "${d.number}:$what"
+        if (db.link().state(NOTICE) == key) return@withLock
+        db.link().setState(NOTICE, key)
+        if (!settings.current().notificationsEnabled) return@withLock
+        val days = if (s.count == 1) "1 day" else "${s.count} days"
+        if (what == Streaks.Phase.OPEN) notifier.story(MessagingEngine.MOMENTS, "No photo today yet", "Your streak of $days ends at midnight")
+        else notifier.story(MessagingEngine.MOMENTS, "You missed yesterday", "Red or black: until noon the wheel can save your streak of $days")
+    }
+
+    private fun zone() = java.time.ZoneId.systemDefault()
 
     suspend fun drop(id: String) = engine.dropStory(id)
     suspend fun seen(id: String) = engine.seenStory(id)
@@ -218,6 +323,7 @@ class StoryRepository @Inject constructor(
         /** What a linked computer asks its phone for. */
         const val PICTURE = "story"
         const val SOUND = "storysound"
+        private const val NOTICE = "notice"
         private const val SOUND_BITS = 96_000
         /** The longest sound a story can have. */
         const val MAX_SOUND_MS = 30_000L

@@ -34,10 +34,10 @@ import com.fetch.core.database.PollVoteEntity
 import com.fetch.core.model.Poll
 import com.fetch.core.model.PollOption
 import com.fetch.core.protocol.Act
-import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.ProfileLookW
+import com.fetch.core.protocol.Retired
 import com.fetch.core.protocol.WireJson
 import com.fetch.core.protocol.ChatLook
 import com.fetch.core.protocol.fx
@@ -173,19 +173,12 @@ class ChatRepository @Inject constructor(
 
     private suspend fun alias(conversationId: String): String? = ServerCore.parseRoom(conversationId)?.let { votes.get(it.first)?.myId }
 
-    /** Every nuke of a chat and whether time was turned back since. */
-    fun blasts(conversationId: String): Flow<List<Blasts.Nuke>> = messages.observeBlasts(conversationId).map(MessagingEngine::settle).distinctUntilChanged()
-
     /** Newest first. Hidden words are never found: they aren't stored where this looks. */
     suspend fun search(text: String, conversationId: String? = null): List<FoundMessage> {
         val q = text.trim().takeIf { it.length >= 2 } ?: return emptyList()
         val people = contacts.all().associateBy { it.id }
         val escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        val gone = HashMap<String, Long>()
-        val now = System.currentTimeMillis()
-        return messages.search(escaped, conversationId, 200).filter { m ->
-            m.createdAt > gone.getOrPut(m.conversationId) { Blasts.gone(MessagingEngine.settle(messages.blasts(m.conversationId)), now) } || m.fx == Fx.NUKE
-        }.mapNotNull { m ->
+        return messages.search(escaped, conversationId, 200).mapNotNull { m ->
             val c = conversations.get(m.conversationId) ?: return@mapNotNull null
             val place = when (c.type) {
                 ConversationType.ROOM.name -> "${c.serverId?.let { votes.get(it)?.name }.orEmpty()} · #${c.title}"
@@ -265,6 +258,8 @@ class ChatRepository @Inject constructor(
     ): Message {
         val me = identity.identity.value
         val extra = extraJson?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it) }.getOrNull() }
+        // Copied from a phone with an older version.
+        val was = Retired.of((extra as? Body.Text)?.fxw)
         val reply = replyToId?.let { byId[it] }
         return Message(
             id = id,
@@ -273,7 +268,7 @@ class ChatRepository @Inject constructor(
             senderName = if (mine) (me?.profile?.displayName ?: "You") else senderName ?: names[senderId] ?: "Unknown",
             mine = mine,
             kind = MessageKind.valueOf(kind),
-            body = body,
+            body = was?.text ?: body,
             createdAt = createdAt,
             editedAt = editedAt,
             deleted = deleted,
@@ -303,7 +298,6 @@ class ChatRepository @Inject constructor(
             lastReplyAt = lastReplyAt,
             effect = if (fx != null) extra?.fx else null,
             forwarded = forwarded,
-            burnedAt = fxAt.takeIf { fx == Fx.BURN && extra == null },
         )
     }
 }

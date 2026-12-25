@@ -73,13 +73,12 @@ import kotlin.random.Random
 /** The open chat, for messages that do something. Null where messages are only quoted. */
 val LocalChat = staticCompositionLocalOf<ConversationViewModel?> { null }
 
-/** Flying bits drawn over the whole chat: reactions and small blasts. */
+/** Flying bits drawn over the whole chat: reactions. */
 class Bursts {
-    class Burst(val glyph: String?, val center: Offset, val startedAt: Long, val seed: Int)
+    class Burst(val glyph: String, val center: Offset, val startedAt: Long, val seed: Int)
 
     val live = androidx.compose.runtime.mutableStateListOf<Burst>()
     fun emoji(glyph: String, center: Offset) = add(Burst(glyph, center, System.currentTimeMillis(), Random.nextInt()))
-    fun boom(center: Offset) = add(Burst(null, center, System.currentTimeMillis(), Random.nextInt()))
     private fun add(b: Burst) { if (live.size < 6) live += b }
 }
 
@@ -95,30 +94,15 @@ fun rememberNow(until: Long): State<Long> = produceState(System.currentTimeMilli
     }
 }
 
-/** Digits as on an old clock: the unlit segments show through. */
-@Composable
-fun Led(text: String, color: Color, modifier: Modifier = Modifier, size: Int = 18) {
-    val style = Fetch.type.mono.copy(fontFamily = GeistMono, fontWeight = FontWeight(500), fontSize = size.sp, lineHeight = (size * 1.2).sp, letterSpacing = 1.sp)
-    Box(modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF0A0303)).border(0.5.dp, color.copy(alpha = 0.35f), RoundedCornerShape(6.dp)).padding(horizontal = 9.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
-        Text(text.map { if (it.isDigit()) '8' else it }.joinToString(""), style = style, color = color.copy(alpha = 0.10f))
-        Text(text, style = style, color = color)
-    }
-}
-
 /** What stands in a bubble instead of plain words. */
 @Composable
 fun EffectBody(m: Message, fx: Fx, fg: Color, sub: Color) {
     val inside = Modifier.padding(start = 12.dp, end = 12.dp, top = 9.dp)
     when (fx) {
         is Fx.Sealed -> SealedBody(m, fx, fg, sub, inside)
-        is Fx.Bomb -> BombBody(m, fx, fg, inside)
-        is Fx.Capsule -> CapsuleBody(fx, fg, sub, inside)
-        is Fx.Burn -> BurnBody(m, fx, fg, sub, inside)
-        is Fx.Nuke -> NukeBody(m, fx, fg, sub, inside)
         is Fx.Event -> EventBody(m, fx, fg, sub, inside)
         is Fx.Game -> GameBody(m, fx, fg, sub, inside)
         is Fx.Theme -> ThemeBody(fx, fg, sub, inside)
-        is Fx.Sweep -> Label(FetchIcons.Undo, "<SWEEP_TIME>", "Time turned back", fg, sub, inside)
         else -> RichText(m.body, Fetch.type.body, fg, inside)
     }
 }
@@ -162,138 +146,6 @@ private fun SealedBody(m: Message, fx: Fx.Sealed, fg: Color, sub: Color, modifie
     if (asking && chat != null) UnsealDialog(fx.hint, onTry = { chat.unseal(m, it) }, onDismiss = { asking = false })
 }
 
-// ───────────────────────── bomb ─────────────────────────
-
-@Composable
-private fun BombBody(m: Message, fx: Fx.Bomb, fg: Color, modifier: Modifier) {
-    val now by rememberNow(fx.at)
-    val context = LocalContext.current
-    val bursts = LocalBursts.current
-    var centre by remember { mutableStateOf(Offset.Unspecified) }
-    val left = fx.at - now
-    // Only a bomb seen ticking blows up in front of us.
-    val lit = remember { mutableStateOf(left > 0) }
-    LaunchedEffect(left <= 0) {
-        if (left <= 0 && lit.value && centre.isSpecified) {
-            lit.value = false
-            bursts?.boom(centre)
-            Sfx.play(context, Synth.pop(), Synth.RATE)
-        }
-    }
-    val gone = ((now - fx.at) / 700f).coerceIn(0f, 1f)
-    Column(
-        modifier.onGloballyPositioned { centre = it.boundsInRoot().center }
-            .graphicsLayer { alpha = 1 - gone; scaleX = 1 + gone * 0.12f; scaleY = scaleX; rotationZ = if (left in 1..3_000) sin(now / 40f) * 0.6f else 0f },
-    ) {
-        RichText(fx.text, Fetch.type.body, fg)
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(FetchIcons.Bomb, "Goes off", tint = fg, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(7.dp))
-            val hot = left < 10_000 && (now / 500) % 2 == 0L
-            Led(digits(left), if (hot) Color(0xFFFF8A80) else Color(0xFFFF3B30), size = 15)
-        }
-    }
-}
-
-// ───────────────────────── capsule ─────────────────────────
-
-@Composable
-private fun CapsuleBody(fx: Fx.Capsule, fg: Color, sub: Color, modifier: Modifier) {
-    val now by rememberNow(fx.at)
-    if (now >= fx.at) {
-        Column(modifier) {
-            RichText(fx.text, Fetch.type.body, fg)
-            Text("capsule from the past, opened ${Time.short(fx.at)}", style = Fetch.type.meta, color = sub, modifier = Modifier.padding(top = 3.dp))
-        }
-        return
-    }
-    Column(modifier.width(210.dp)) {
-        Label(FetchIcons.Hourglass, "Time capsule", "opens ${Time.day(fx.at)}, ${Time.clock(fx.at)}", fg, sub)
-        Spacer(Modifier.height(8.dp))
-        Text(digits(fx.at - now), style = Fetch.type.title.copy(fontFamily = GeistMono), color = fg)
-    }
-}
-
-// ───────────────────────── burn ─────────────────────────
-
-@Composable
-private fun BurnBody(m: Message, fx: Fx.Burn, fg: Color, sub: Color, modifier: Modifier) {
-    val chat = LocalChat.current
-    val ends = m.expiresAt
-    when {
-        m.mine -> Column(modifier) {
-            RichText(fx.text, Fetch.type.body, fg)
-            Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(FetchIcons.Flame, null, tint = sub, modifier = Modifier.size(11.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("burns ${fx.seconds} s after they open it", style = Fetch.type.meta, color = sub)
-            }
-        }
-        ends == null -> Column(modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = chat != null) { chat?.openBurning(m) }.padding(end = 6.dp)) {
-            Label(FetchIcons.Flame, "Burns after reading", "${Device.TAP} to open. You get ${fx.seconds} s.", fg, sub)
-        }
-        else -> {
-            NoScreenshots()
-            var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-            LaunchedEffect(ends) { while (now < ends) withFrameMillis { now = System.currentTimeMillis() } }
-            val left = (ends - 1_600 - now).coerceAtLeast(0)
-            val fire = ((now - (ends - 1_600)) / 1_500f).coerceIn(0f, 1f)
-            Column(modifier.burning(fire, m.id.hashCode())) {
-                RichText(fx.text, Fetch.type.body, fg)
-                Row(Modifier.padding(top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Canvas(Modifier.size(12.dp)) { drawArc(fg, -90f, 360f * left / (fx.seconds * 1000f), false, style = Stroke(1.6.dp.toPx())) }
-                    Spacer(Modifier.width(6.dp))
-                    Text("${(left + 999) / 1000} s", style = Fetch.type.meta, color = sub)
-                }
-            }
-        }
-    }
-}
-
-/** Eats the content from below with a ragged, glowing edge. */
-private fun Modifier.burning(progress: Float, seed: Int): Modifier = if (progress <= 0f) this else
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-        drawContent()
-        val r = Random(seed)
-        val steps = 26
-        val edge = size.height * (1.15f - 1.35f * progress)
-        val line = List(steps + 1) { i -> Offset(size.width * i / steps, edge + (r.nextFloat() - 0.5f) * 16.dp.toPx() + sin(i * 0.9f + progress * 9) * 5.dp.toPx()) }
-        val gone = Path().apply { moveTo(0f, size.height + 40); line.forEach { lineTo(it.x, it.y) }; lineTo(size.width, size.height + 40); close() }
-        drawPath(gone, Color.Black, blendMode = BlendMode.Clear)
-        val glow = Path().apply { line.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
-        drawPath(glow, Color(0x55FF6A00), style = Stroke(9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(glow, Color(0xFFFFB347), style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        repeat(16) {
-            val x = r.nextFloat() * size.width
-            val rise = (r.nextFloat() + progress * 1.4f) % 1f
-            drawCircle(Color(0xFFFF9A3C).copy(alpha = (1 - rise) * 0.9f), (0.6f + r.nextFloat()) * 1.4.dp.toPx(), Offset(x + sin(rise * 6 + it) * 6.dp.toPx(), edge - rise * 46.dp.toPx()))
-        }
-    }
-
-// ───────────────────────── nuke ─────────────────────────
-
-@Composable
-private fun NukeBody(m: Message, fx: Fx.Nuke, fg: Color, sub: Color, modifier: Modifier) {
-    val chat = LocalChat.current
-    val swept = chat?.blasts?.collectAsStateWithLifecycle()?.value?.firstOrNull { it.id == m.id }?.swept == true
-    val now by rememberNow(fx.at)
-    val left = fx.at - now
-    Column(modifier.width(196.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(FetchIcons.Nuke, null, tint = if (swept) sub else fg, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("<NUKE>", style = Fetch.type.mono, color = if (swept) sub else fg)
-        }
-        Spacer(Modifier.height(8.dp))
-        Led(if (swept) "--:--" else digits(left), if (swept) Color(0xFF7A4A47) else Color(0xFFFF3B30), Modifier.fillMaxWidth(), size = 26)
-        Text(
-            when { swept -> "time was turned back"; left > 0 -> "goes off ${Time.day(fx.at).lowercase()} at ${Time.clock(fx.at)}"; else -> "went off" },
-            style = Fetch.type.meta, color = sub, modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-        )
-    }
-}
-
 // ───────────────────────── sticker ─────────────────────────
 
 /** A sticker somebody made, as large as they sent it. */
@@ -320,15 +172,13 @@ fun BurstLayer(bursts: Bursts, modifier: Modifier = Modifier) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val style = Fetch.type.display
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val pictures = bursts.live.mapNotNull { it.glyph }.distinct().associateWith { g -> rememberPicture(look?.emoji?.get(g.removeSurrounding(":"))) }
+    val pictures = bursts.live.map { it.glyph }.distinct().associateWith { g -> rememberPicture(look?.emoji?.get(g.removeSurrounding(":"))) }
     Canvas(modifier.onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
         bursts.live.forEach { b ->
             val t = ((now - b.startedAt) / LIFE.toFloat()).coerceIn(0f, 1f)
             val r = Random(b.seed)
             val at = b.center - origin
-            if (b.glyph == null) {
-                boom(at, t, r)
-            } else repeat(13) { i ->
+            repeat(13) { i ->
                 val angle = -PI / 2 + (r.nextFloat() - 0.5f) * PI * 1.35
                 val speed = (90 + r.nextFloat() * 170).dp.toPx()
                 val x = at.x + (kotlin.math.cos(angle) * speed * t).toFloat()
@@ -354,17 +204,3 @@ fun BurstLayer(bursts: Bursts, modifier: Modifier = Modifier) {
 }
 
 private const val LIFE = 1_500L
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.boom(at: Offset, t: Float, r: Random) {
-    val flash = (1 - t * 5).coerceAtLeast(0f)
-    if (flash > 0) drawCircle(Color.White.copy(alpha = flash), 90.dp.toPx() * (0.4f + t * 4), at)
-    drawCircle(Color.White.copy(alpha = (1 - t) * 0.5f), 170.dp.toPx() * (1 - (1 - t) * (1 - t)), at, style = Stroke((1 - t) * 5.dp.toPx() + 0.5f))
-    repeat(46) {
-        val a = r.nextFloat() * 2 * PI
-        val v = (40 + r.nextFloat() * 230).dp.toPx()
-        val ease = 1 - (1 - t) * (1 - t)
-        val p = Offset(at.x + (kotlin.math.cos(a) * v * ease).toFloat(), at.y + (sin(a) * v * ease).toFloat() + 130.dp.toPx() * t * t)
-        val hot = r.nextFloat()
-        drawCircle(androidx.compose.ui.graphics.lerp(Color(0xFFFFD9A0), Color(0xFF6A6A6A), (t * 1.6f + hot * 0.3f).coerceAtMost(1f)).copy(alpha = (1 - t).coerceIn(0f, 1f)), (1 + r.nextFloat() * 3).dp.toPx() * (1 - t * 0.5f), p)
-    }
-}

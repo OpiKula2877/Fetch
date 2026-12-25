@@ -69,7 +69,10 @@ data class Draft(
 
 /** Everything about a story that isn't shared yet. It outlives a turned phone and a locked app. */
 @Stable
-class Making {
+class Making(
+    /** The photo of the day, which always stays for 24 hours. */
+    val moment: Boolean = false,
+) {
     var art by mutableStateOf<Art?>(null)
     var bench by mutableStateOf<Workbench?>(null)
     var finishing by mutableStateOf(false)

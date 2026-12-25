@@ -5,18 +5,19 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.LibraryRepository
 import com.fetch.core.data.LocalIdentity
+import com.fetch.core.data.Moments
 import com.fetch.core.data.Pcm
 import com.fetch.core.data.Story
 import com.fetch.core.data.StoryFriend
 import com.fetch.core.data.StoryRepository
 import com.fetch.core.data.StoryRing
+import com.fetch.core.data.engine.FetchException
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.database.ClipEntity
 import com.fetch.core.database.StickerEntity
@@ -32,6 +33,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -47,6 +51,9 @@ class StoriesViewModel @Inject constructor(
     val me: StateFlow<LocalIdentity?> = identity.identity
     val rings: StateFlow<List<StoryRing>> = stories.rings.state(emptyList())
     val mine: StateFlow<List<Story>> = stories.mine.state(emptyList())
+    val moments: StateFlow<Moments?> = stories.moments.state(null)
+    /** Where a tapped notification leads: one of our stories, or MessagingEngine.MOMENTS. */
+    val wanted = stories.wanted
     val stickers: StateFlow<List<StickerEntity>> = library.stickers.state(emptyList())
     val clips: StateFlow<List<ClipEntity>> = library.clips.state(emptyList())
 
@@ -56,6 +63,13 @@ class StoriesViewModel @Inject constructor(
     suspend fun picture(id: String): File? = runCatching { stories.picture(id) }.getOrNull()
     suspend fun sound(id: String): File? = runCatching { stories.sound(id) }.getOrNull()
     fun viewers(id: String) = stories.viewers(id)
+    fun notes(id: String) = stories.notes(id)
+    suspend fun comment(id: String, text: String) = stories.comment(id, text)
+    fun dropComment(id: String) { viewModelScope.launch { runCatching { stories.dropComment(id) } } }
+    fun like(id: String, on: Boolean, onProblem: (String) -> Unit) { viewModelScope.launch { try { stories.like(id, on) } catch (e: FetchException) { onProblem(e.message.orEmpty()) } } }
+    fun time() = stories.time()
+    fun today() = stories.today().number
+    suspend fun spin(red: Boolean) = stories.spin(red)
     suspend fun friends(): List<StoryFriend> = stories.friends()
     fun seen(id: String) { viewModelScope.launch { runCatching { stories.seen(id) } } }
     fun drop(id: String) { viewModelScope.launch { runCatching { stories.drop(id) } } }
@@ -68,12 +82,19 @@ class StoriesViewModel @Inject constructor(
     var making by mutableStateOf<Making?>(null)
         private set
 
-    fun make(uri: Uri, fonts: FontFamily.Resolver, onProblem: (String) -> Unit) {
-        val m = Making()
+    /** [moment]: it will be our photo of the day. */
+    fun make(uri: Uri, fonts: FontFamily.Resolver, moment: Boolean = false, onProblem: (String) -> Unit) {
+        val m = Making(moment)
         making = m
         viewModelScope.launch {
-            val photo = photo(uri)
+            val bytes = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
+            val taken = if (moment) bytes?.let(::takenOn) else null
+            val photo = bytes?.let { withContext(Dispatchers.IO) { runCatching { decodeUpright(it, TALL.toInt())?.picture() }.getOrNull() } }
             if (making !== m) return@launch
+            if (taken != null && taken.toEpochDay() != today()) {
+                making = null
+                return@launch onProblem("That photo is from ${taken.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH))}. The photo of the day has to be from today")
+            }
             if (photo == null) { making = null; onProblem("Couldn't read that image"); return@launch }
             val art = Art(photo, fonts)
             m.bench = Workbench(Draft(photo = art.start())); m.art = art
@@ -94,10 +115,6 @@ class StoriesViewModel @Inject constructor(
         }
     }
 
-    private suspend fun photo(uri: Uri): ImageBitmap? = withContext(Dispatchers.IO) {
-        runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { decodeUpright(it, TALL.toInt()) }?.picture() }.getOrNull()
-    }
-
     suspend fun samples(c: ClipEntity): Pcm? = library.samples(c.data)
     suspend fun cut(uri: Uri, from: Long, ms: Long): Pcm = stories.cut(uri, from, ms)
 
@@ -108,7 +125,8 @@ class StoriesViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val jpeg = withContext(Dispatchers.Default) { bake(d, art.photo, fonts) }
-                stories.post(jpeg, WIDE.toInt(), TALL.toInt(), m.title.trim(), m.about.trim(), m.lasting, m.hidden.orEmpty().toList(), d.song?.pcm, d.song?.name.orEmpty())
+                if (m.moment) stories.postMoment(jpeg, WIDE.toInt(), TALL.toInt(), m.title.trim(), m.about.trim(), d.song?.pcm, d.song?.name.orEmpty())
+                else stories.post(jpeg, WIDE.toInt(), TALL.toInt(), m.title.trim(), m.about.trim(), m.lasting, m.hidden.orEmpty().toList(), d.song?.pcm, d.song?.name.orEmpty())
                 if (making === m) making = null
             } catch (e: CancellationException) { throw e } catch (e: Exception) { m.problem = e.message ?: "Couldn't share it" }
             m.busy = false
@@ -117,3 +135,9 @@ class StoriesViewModel @Inject constructor(
 
     private companion object { const val FIRST_CUT = 15_000L }
 }
+
+private val DATES = Regex("""(\d{4}):(\d{2}):(\d{2}) \d{2}:\d{2}:\d{2}""")
+
+/** The day a camera wrote into a photo. An edit adds a later one, so the earliest counts. Null for screenshots and the like. */
+fun takenOn(photo: ByteArray): LocalDate? = DATES.findAll(String(photo, 0, minOf(photo.size, 256 * 1024), Charsets.ISO_8859_1))
+    .mapNotNull { m -> runCatching { m.destructured.let { (y, mo, d) -> LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) } }.getOrNull() }.filter { it.year > 1990 }.minOrNull()

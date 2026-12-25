@@ -120,7 +120,7 @@ sealed class LinkMsg {
     /** Something the phone would show a notification for. */
     @Serializable @SerialName("news")
     data class News(@SerialName("k") val kind: Kind, @SerialName("i") val id: String, @SerialName("n") val title: String = "", @SerialName("x") val text: String = "") : LinkMsg() {
-        @Serializable enum class Kind { MESSAGE, CONTACT, JOIN, SERVER, SEEN, SERVER_SEEN }
+        @Serializable enum class Kind { MESSAGE, CONTACT, JOIN, SERVER, SEEN, SERVER_SEEN, /** Since 1.3.3. */ STORY }
     }
 
     // ── calls ──
@@ -219,6 +219,12 @@ sealed class Act {
     @Serializable @SerialName("story") data class PostStory(val story: Body.Story, val hidden: List<String> = emptyList()) : Act()
     @Serializable @SerialName("unstory") data class DropStory(val id: String) : Act()
     @Serializable @SerialName("sawstory") data class SeenStory(val id: String) : Act()
+    // Since 1.3.3. An older phone can't read these, so it has to say its version first.
+    @Serializable @SerialName("likestory") data class LikeStory(val id: String, val on: Boolean) : Act()
+    @Serializable @SerialName("note") data class Comment(val story: String, val id: String, val text: String) : Act()
+    @Serializable @SerialName("unnote") data class DropComment(val id: String) : Act()
+    /** A bet on the wheel. The answer is empty when it was lost. */
+    @Serializable @SerialName("spin") data class Spin(val red: Boolean) : Act()
 
     // things kept
     @Serializable @SerialName("stick") data class KeepSticker(val name: String, val data: Bytes, val sheet: Bytes? = null, val source: String, val origin: String? = null) : Act()

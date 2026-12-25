@@ -153,24 +153,17 @@ private fun Conversation(
     var viewer by remember { mutableStateOf<File?>(null) }
     var highlight by remember { mutableStateOf<String?>(null) }
 
-    val blasts by vm.blasts.collectAsStateWithLifecycle()
-    val scene = rememberBlastScene(blasts, settings.nukeFlash)
     val bursts = remember { Bursts() }
     val stickers by vm.stickers.collectAsStateWithLifecycle()
     val waiting by vm.scheduled.collectAsStateWithLifecycle()
-    val mayBlast by vm.mayBlast.collectAsStateWithLifecycle()
     var panel by remember { mutableStateOf(false) }
     var growing by remember { mutableStateOf<Growing?>(null) }
     var making by remember { mutableStateOf<android.net.Uri?>(null) }
-    var effects by remember { mutableStateOf(false) }
-    var effectStart by remember { mutableStateOf<EffectKind?>(null) }
     var forwarding by remember { mutableStateOf<Message?>(null) }
     var later by remember { mutableStateOf(false) }
     var showWaiting by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
-    val quake = remember { Animatable(0f) }
-    // What a nuke blew away is out of sight and out of reach.
-    val shown = remember(messages, scene.gone) { if (scene.gone < 0) null else messages?.filter { it.createdAt > scene.gone } }
+    val shown = messages
     val visible by androidx.compose.runtime.rememberUpdatedState(shown)
     suspend fun jump(id: String) {
         if (visible?.any { it.id == id } != true) { vm.reach(id); androidx.compose.runtime.withFrameNanos { } }
@@ -183,18 +176,10 @@ private fun Conversation(
     }
 
     LaunchedEffect(Unit) { vm.errors.collect { snackbar.showSnackbar(it) } }
-    LaunchedEffect(Unit) { vm.askFuse.collect { effectStart = EffectKind.NUKE; effects = true } }
     LaunchedEffect(Unit) { vm.startAt?.let { id -> androidx.compose.runtime.snapshotFlow { visible != null }.first { it }; jump(id) } }
     // Older messages load before the end comes into view.
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) >= it.totalItemsCount - 25 && it.totalItemsCount > 100 } }.collect { if (it) vm.older() }
-    }
-    LaunchedEffect(shown?.firstOrNull()?.id) {
-        val m = shown?.firstOrNull { it.effect == Fx.Quake && System.currentTimeMillis() - it.createdAt < 20_000 && it.id !in vm.shaken } ?: return@LaunchedEffect
-        vm.shaken += m.id
-        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-        quake.snapTo(1f)
-        quake.animateTo(0f, tween(1_300, easing = LinearEasing))
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onVisible(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onVisible(false); player.stop() }
@@ -301,17 +286,7 @@ private fun Conversation(
         val shared = server?.state?.look?.backdrop?.takeIf { settings.serverLooks && it.isNotEmpty() }?.let { if (it == SHARED_PICTURE) it else "preset:$it" }
         val own = d?.background
         ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null, dim = d?.look?.dim?.takeIf { own != null })
-        if (scene.gone > 0 && !isThread) Smoke(scene.gone, thin = !shown.isNullOrEmpty(), Modifier.fillMaxSize())
-        Column(Modifier.fillMaxSize().graphicsLayer {
-            // Two waves out of step feel like ground, one would feel like a bell.
-            val force = maxOf(quake.value * quake.value, scene.shake * scene.shake) * 11.dp.toPx()
-            if (force > 0.1f) {
-                val t = System.nanoTime() / 1e6f
-                translationX = kotlin.math.sin(t / 17f) * force
-                translationY = kotlin.math.sin(t / 23f + 1) * force * 0.7f
-                rotationZ = kotlin.math.sin(t / 31f) * force * 0.012f
-            }
-        }) {
+        Column(Modifier.fillMaxSize()) {
             FetchTopBar(
                 title = title,
                 subtitle = subtitle,
@@ -348,7 +323,7 @@ private fun Conversation(
             }
             Box(Modifier.weight(1f)) {
                 val list = shown
-                if (list != null && list.isEmpty() && scene.gone <= 0) {
+                if (list != null && list.isEmpty()) {
                     EmptyConversation(d?.conversation?.title ?: "", isThread, server?.name, room?.room?.topic)
                 }
                 if (list != null) {
@@ -387,9 +362,6 @@ private fun Conversation(
                                 }
                             }
                         }
-                        if (scene.gone > 0 && !isThread) item(key = "aftermath", contentType = "aftermath") {
-                            Aftermath(scene.gone, mayBlast, vm::sweep, Modifier.fillParentMaxHeight(if (list.isEmpty()) 0.97f else 0.6f))
-                        }
                     }
                 }
                 FetchSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
@@ -406,8 +378,6 @@ private fun Conversation(
                 onVoice = vm::sendVoice,
                 onError = { scope.launch { snackbar.showSnackbar(it) } },
                 onPlus = { plus = true },
-                onEffects = { effectStart = null; effects = true },
-                onDisarm = { vm.arm(null) },
                 card = card,
                 onDropCard = vm::dropCard,
                 looking = looking,
@@ -440,7 +410,6 @@ private fun Conversation(
         }
         BurstLayer(bursts, Modifier.fillMaxSize())
         growing?.let { GrowingSticker(it) }
-        BlastLayer(scene, Modifier.fillMaxSize())
         if (searching) SearchOverlay(vm::search, onOpen = { f ->
             searching = false
             if (f.threadRootId != null && !isThread) onOpenThread(vm.conversationId, f.threadRootId!!) else scope.launch { jump(f.id) }
@@ -459,7 +428,6 @@ private fun Conversation(
         if (!vm.isRoom || room?.can(Perm.EVENTS) == true) add(PlusItem("Event", FetchIcons.Calendar) { plus = false; planning = true })
         add(PlusItem("Game", FetchIcons.Game) { plus = false; gaming = true })
         add(PlusItem("My look", FetchIcons.Palette) { plus = false; vm.sendLook() })
-        add(PlusItem("Effect", FetchIcons.Wand) { plus = false; effectStart = null; effects = true })
         add(PlusItem("Sticker", FetchIcons.Smile) { plus = false; panel = true })
     }, onDismiss = { plus = false })
     previewing?.let { uri -> PhotoPreview(uri, composer.text, onSend = { text, shot -> vm.sendImage(shot, text) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { previewing = null }) }
@@ -484,15 +452,6 @@ private fun Conversation(
     if (gaming) GameSheet({ kind, word -> vm.startGame(kind, word); gaming = false }, { gaming = false })
     if (sounding) SoundSheet(vm, room?.server, { scope.launch { snackbar.showSnackbar(it) } }, { sounding = false })
     film?.let { (f, name) -> FilmViewer(f, name) { film = null } }
-    if (effects) EffectsSheet(
-        start = effectStart,
-        offered = EffectKind.entries.filter { e ->
-            when (e) { EffectKind.BURN -> !vm.isRoom && !self; EffectKind.NUKE -> mayBlast && !isThread; else -> true }
-        },
-        onArm = { vm.arm(it); effects = false },
-        onNuke = { vm.nuke(it); effects = false },
-        onDismiss = { effects = false },
-    )
     making?.let { uri -> StickerEditor(uri, onSave = { n, data, sheet -> vm.addSticker(n, data, sheet) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { making = null }) }
     forwarding?.let { m -> ForwardSheet(vm.targets, onSend = { vm.forward(m, it); forwarding = null }, onDismiss = { forwarding = null }) }
     if (later) ScheduleSheet(onPick = { vm.schedule(it); later = false }, onDismiss = { later = false })
@@ -662,7 +621,7 @@ private fun MessageActions(
             if (onCopyOut != null) ListRow("Save a copy", icon = FetchIcons.Download, onClick = onCopyOut)
             if (onForward != null) ListRow("Forward", icon = FetchIcons.Forward, onClick = onForward)
             if (onSave != null) ListRow("Save message", icon = FetchIcons.Bookmark, onClick = onSave)
-            if (m.body.isNotBlank() && (m.effect as? Fx)?.let { !it.secret && it !is Fx.Nuke && it !is Fx.Sweep && !Fx.onMedia(it) } != false) ListRow("Copy text", icon = FetchIcons.Copy, onClick = onCopy)
+            if (m.body.isNotBlank() && (m.effect as? Fx)?.let { !it.secret && !Fx.onMedia(it) } != false) ListRow("Copy text", icon = FetchIcons.Copy, onClick = onCopy)
             if (onPin != null) ListRow(if (m.pinned) "Unpin" else "Pin", icon = FetchIcons.Pin, onClick = onPin)
             if (canEdit) ListRow("Edit", icon = FetchIcons.Edit, onClick = onEdit)
             if (m.state == com.fetch.core.model.DeliveryState.FAILED) ListRow("Retry sending", icon = FetchIcons.Refresh, onClick = onRetry)

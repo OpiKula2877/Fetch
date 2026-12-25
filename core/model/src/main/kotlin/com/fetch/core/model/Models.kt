@@ -152,7 +152,6 @@ data class Message(
     val effect: MessageEffect? = null,
     val forwarded: Boolean = false,
     /** A message that burned after everybody had read it, and when. */
-    val burnedAt: Long? = null,
 )
 
 /** What a message does beyond showing its words. The kinds are in :core:protocol, because they travel. */

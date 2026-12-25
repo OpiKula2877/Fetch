@@ -109,33 +109,6 @@ fun MomentPicker(confirm: String, onPick: (Long) -> Unit, modifier: Modifier = M
     }
 }
 
-private val UNITS = listOf("seconds" to 1_000L, "minutes" to 60_000L, "hours" to 3_600_000L, "days" to 86_400_000L)
-
-/** Picks how long something ticks: 5 seconds to 30 days. */
-@Composable
-fun FusePicker(confirm: String, onPick: (Long) -> Unit, modifier: Modifier = Modifier, destructive: Boolean = false) {
-    var ms by remember { mutableLongStateOf(30_000L) }
-    val unit = UNITS.indices.last { ms >= UNITS[it].second && (it == 0 || ms % UNITS[it].second == 0L) }
-    val counts = when (unit) { 0 -> (5..59).toList(); 1 -> (1..59).toList(); 2 -> (1..23).toList(); else -> (1..30).toList() }
-    val n = (ms / UNITS[unit].second).toInt()
-    Column(modifier) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(5_000L to "5 s", 30_000L to "30 s", 300_000L to "5 min", 3_600_000L to "1 h", 86_400_000L to "1 day", 6 * 86_400_000L to "6 days").forEach { (v, l) -> Pill(l, ms == v, { ms = v }) }
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.runtime.key(unit) {
-                Wheel(counts.map { "$it" }, counts.indexOf(n).coerceAtLeast(0), { i -> ms = counts[i.coerceIn(counts.indices)] * UNITS[unit].second }, "Amount", Modifier.weight(1f))
-            }
-            Wheel(UNITS.map { it.first }, unit, { u ->
-                if (u != unit) ms = n.coerceIn(if (u == 0) 5 else 1, when (u) { 2 -> 23; 3 -> 30; else -> 59 }) * UNITS[u].second
-            }, "Unit", Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(14.dp))
-        FetchButton(confirm, { onPick(ms) }, Modifier.fillMaxWidth(), destructive = destructive)
-    }
-}
-
 /** A countdown as a digital clock would show it. */
 fun digits(ms: Long): String {
     val s = (ms.coerceAtLeast(0) + 999) / 1000

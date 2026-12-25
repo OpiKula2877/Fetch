@@ -141,7 +141,7 @@ class BootReceiver : BroadcastReceiver() {
  * it hosts, a message written for later. A message set for nine comes at nine.
  */
 object WakeAlarm {
-    enum class Kind { BOT, LATER, EVENT, TEND }
+    enum class Kind { BOT, LATER, EVENT, TEND, MOMENT }
 
     /** Long enough to reconnect after a deep sleep and hand the message to the relays. */
     const val AWAKE = 30_000L

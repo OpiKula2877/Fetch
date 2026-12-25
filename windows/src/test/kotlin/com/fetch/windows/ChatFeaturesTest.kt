@@ -14,7 +14,10 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toAwtImage
 import com.fetch.core.model.Message
 import com.fetch.core.model.MessageKind
+import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.FxW
+import com.fetch.core.protocol.WireJson
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
@@ -236,21 +239,28 @@ class ChatFeaturesTest {
         rest(600); shot("chat/stickers")
     }
 
-    @Test fun `message effects`() = chat { t ->
-        press("Message effects"); check(!sees("Invisible ink")); shot("chat/effects"); click("Sealed")
-        fill("At least 4 characters", "melon"); click("Seal the next message"); say("the code is 7")
-        wait("the sealed one") { t.got().any { it.effect is Fx.Sealed } }
-        press("Message effects"); click("Bomb"); rest(200); shot("chat/bomb"); click("Set the bomb"); say("tick tock")
-        press("Message effects"); click("Burns after reading"); say("read once")
-        press("Message effects"); click("Earthquake"); say("shake"); shot("chat/quake")
-        wait("all of them") { t.got().size >= 4 }
-        rest(1500); shot("chat/armed")
+    @Test fun `games, events and the look are in the plus menu, and effects are nowhere`() = chat { t ->
+        say("hello"); assertTrue(!has("Message effects"))
         plus("Game"); shot("chat/games"); click("Five in a row"); rest(900)
+        press("Add to message"); waitText("Event"); assertTrue(!sees("Effect", part = true)); escape()
         plus("Event"); escape(); check(!sees("Plan something")) { "Esc left the sheet open" }
         plus("Event"); fill("Movie night", "Film"); rest(200); shot("chat/event"); click("Plan it"); rest(700)
         plus("My look"); rest(900); shot("chat/cards")
-        press("Message effects"); click("Nuke"); rest(300); shot("chat/nuke"); click("Launch")
-        repeat(38) { rest(500); Thread.sleep(300) }
-        shot("chat/after")
+    }
+
+    @Test fun `messages of kinds that are no more are plain words after the update`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            val chat = befriend(ada, bruno).first
+            val db = ada.parts.database.messages()
+            val ids = listOf("ink", "bomb", "nuke").map { kind -> ada.parts.engine.sendText(chat, "words of $kind").also { id -> 
+                val was = if (kind == "bomb") Body.Text("Something this version can't show", fxw = FxW(kind, """{"text":"words of bomb","at":4000000000000}""")) else Body.Text("words of $kind", fxw = FxW(kind))
+                db.update(listOf(db.get(id)!!.copy(body = was.text, fx = kind, extraJson = WireJson.encodeToString(Body.serializer(), was))))
+            } }
+            w.close("Ada")
+            val updated = w.reopen("Ada")
+            until("they are plain") { ids.all { updated.parts.database.messages().get(it)?.fx == null } }
+            assertEquals(listOf("words of ink", "words of bomb", "words of nuke"), ids.map { updated.parts.database.messages().get(it)!!.body })
+        }
     }
 }

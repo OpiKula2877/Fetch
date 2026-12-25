@@ -13,7 +13,6 @@ import com.fetch.core.database.ScheduledEntity
 import com.fetch.core.database.ClipEntity
 import com.fetch.core.database.StickerEntity
 import com.fetch.core.model.ConversationType
-import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.Sealing
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,21 +80,10 @@ data class ComposerState(
     val editing: Message? = null,
     /** Bumped whenever the text is set from outside the field (draft, edit, send), never by typing. */
     val textVersion: Int = 0,
-    /** What the next message will do. */
-    val armed: Armed? = null,
 )
 
 /** How long a sent message waits for its link preview before it goes without one. */
 private const val PATIENCE = 2_500L
-
-/** An effect picked for the message being written. */
-sealed interface Armed {
-    data class Sealed(val password: String, val hint: String) : Armed
-    data class Bomb(val fuse: Long) : Armed
-    data class Capsule(val at: Long) : Armed
-    data object Burn : Armed
-    data object Quake : Armed
-}
 
 /** Somewhere a message can be sent on to. */
 data class Target(val id: String, val title: String, val place: String?, val avatar: ByteArray?, val type: ConversationType)
@@ -136,8 +124,6 @@ class ConversationViewModel @Inject constructor(
         (if (threadRootId != null) chats.thread(conversationId, threadRootId) else depth.flatMapLatest { chats.timeline(conversationId, it) }).state(null)
     val stickers: StateFlow<List<StickerEntity>> = library.stickers.state(emptyList())
     val scheduled: StateFlow<List<ScheduledEntity>> = schedule.of(conversationId).map { l -> l.filter { it.threadRoot == threadRootId } }.state(emptyList())
-    /** Null until known, so nothing buried shows for a moment. */
-    val blasts: StateFlow<List<Blasts.Nuke>?> = chats.blasts(conversationId).state(null)
     val table: StateFlow<GameTable?> = games.table(conversationId).state(null)
     val myId: String get() = identity.identity.value?.id.orEmpty()
     val targets: Flow<List<Target>> = combine(chats.conversations(), servers.writable()) { list, rooms ->
@@ -148,12 +134,7 @@ class ConversationViewModel @Inject constructor(
     private val _unsealed = MutableStateFlow<Map<String, String>>(emptyMap())
     val unsealed: StateFlow<Map<String, String>> = _unsealed.asStateFlow()
 
-    private val _mayBlast = MutableStateFlow(false)
-    val mayBlast: StateFlow<Boolean> = _mayBlast.asStateFlow()
 
-    /** The screen should let the user pick the nuke's time. */
-    private val _askFuse = Channel<Unit>(Channel.CONFLATED)
-    val askFuse: Flow<Unit> = _askFuse.receiveAsFlow()
     val room: StateFlow<RoomView?> = (if (isRoom) servers.room(conversationId) else flowOf(null)).state(null)
     val pinned: StateFlow<List<Message>> = (if (isRoom) chats.pinned(conversationId) else flowOf(emptyList())).state(emptyList())
     val settings: StateFlow<AppSettings> = store.settings.state(AppSettings())
@@ -174,7 +155,7 @@ class ConversationViewModel @Inject constructor(
 
     private val dropped = MutableStateFlow<Set<String>>(emptySet())
     private fun wants(s: ComposerState, on: Boolean, without: Set<String>): String? =
-        if (!on || s.editing != null || s.armed != null) null else cards.about(s.text)?.takeIf { it !in without }
+        if (!on || s.editing != null) null else cards.about(s.text)?.takeIf { it !in without }
 
     /** The preview of the link in the message being written. */
     val card: StateFlow<Fx.Link?> = combine(_composer, store.settings, dropped) { s, on, without -> wants(s, on.linkPreviews, without) }
@@ -199,7 +180,6 @@ class ConversationViewModel @Inject constructor(
     }
 
     init {
-        viewModelScope.launch { room.collect { _mayBlast.value = engine.mayBlast(conversationId) } }
         viewModelScope.launch {
             detail.map { it?.shared }.distinctUntilChanged().collect { if (it?.startsWith(MessagingEngine.REMOTE) == true) runCatching { media.fetchBackground(conversationId) } }
         }
@@ -240,9 +220,8 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
-    fun arm(a: Armed?) = _composer.update { it.copy(armed = a) }
     fun reply(m: Message) = _composer.update { it.copy(replyTo = m, editing = null) }
-    fun edit(m: Message) = _composer.update { it.copy(editing = m, replyTo = null, armed = null, text = m.body, textVersion = it.textVersion + 1) }
+    fun edit(m: Message) = _composer.update { it.copy(editing = m, replyTo = null, text = m.body, textVersion = it.textVersion + 1) }
     fun cancelContext() = _composer.update {
         if (it.editing != null) ComposerState(textVersion = it.textVersion + 1) else it.copy(replyTo = null)
     }
@@ -260,12 +239,7 @@ class ConversationViewModel @Inject constructor(
     private suspend fun send(s: ComposerState, text: String, without: Set<String>) {
         if (s.editing != null) return engine.editMessage(s.editing.id, text)
         engine.setTyping(conversationId, false)
-        if (s.armed == null) when (val c = Blasts.command(text)) {
-            is Blasts.Command.Nuke -> { c.fuse?.let { engine.nuke(conversationId, it) } ?: _askFuse.send(Unit); return }
-            Blasts.Command.Sweep -> { engine.sweep(conversationId); return }
-            null -> Unit
-        }
-        val fx = s.armed?.let { effect(it, text) } ?: wants(s, store.settings.first().linkPreviews, without)?.let { preview(it) }
+        val fx = wants(s, store.settings.first().linkPreviews, without)?.let { preview(it) }
         engine.sendText(conversationId, text, replyTo = s.replyTo?.id, threadRoot = threadRootId, fx = fx)
     }
 
@@ -275,21 +249,6 @@ class ConversationViewModel @Inject constructor(
         typingJob?.cancel()
     }
 
-    private suspend fun effect(a: Armed, text: String): Fx = when (a) {
-        // Stretching the password takes a moment, on purpose.
-        is Armed.Sealed -> withContext(Dispatchers.Default) { Sealing.seal(text, a.password, a.hint) }
-        is Armed.Bomb -> Fx.Bomb(text, SystemClock.now() + a.fuse)
-        is Armed.Capsule -> Fx.Capsule(text, a.at)
-        Armed.Burn -> Fx.Burn(text)
-        Armed.Quake -> Fx.Quake
-    }
-
-    fun sweep() = launchCatching { engine.sweep(conversationId) }
-    /** Messages that have shaken this chat already. */
-    val shaken = HashSet<String>()
-    fun nuke(fuse: Long) = launchCatching { engine.nuke(conversationId, fuse) }
-    fun openBurning(m: Message) = launchCatching { engine.openBurning(m.id) }
-
     suspend fun unseal(m: Message, password: String): Boolean {
         val s = m.effect as? Fx.Sealed ?: return false
         val text = withContext(Dispatchers.Default) { Sealing.open(s, password) } ?: return false
@@ -298,13 +257,13 @@ class ConversationViewModel @Inject constructor(
     }
     fun reseal(m: Message) = _unsealed.update { it - m.id }
 
-    /** Keeps what is written for later. An effect that counts from sending has to be sent by hand. */
+    /** Keeps what is written for later. */
     fun schedule(at: Long) {
         val s = _composer.value
         val text = s.text.trim()
         if (text.isEmpty() || s.editing != null) return
         launchCatching {
-            schedule.put(conversationId, text, at, s.replyTo?.id, threadRootId, if (s.armed != null) s.armed.takeUnless { it is Armed.Bomb }?.let { effect(it, text) } else wants(s, store.settings.first().linkPreviews, dropped.value)?.let { preview(it) })
+            schedule.put(conversationId, text, at, s.replyTo?.id, threadRootId, wants(s, store.settings.first().linkPreviews, dropped.value)?.let { preview(it) })
             clear()
             chats.setDraft(conversationId, null)
         }
@@ -492,10 +451,10 @@ class ConversationViewModel @Inject constructor(
     fun vote(m: Message, options: List<Int>) = launchCatching { servers.post(conversationId, Body.Vote(m.id, options.sorted())) }
     fun pin(m: Message, on: Boolean) = launchCatching { servers.post(conversationId, Body.Pin(m.id, on)) }
 
-    fun canEdit(m: Message) = m.mine && !m.deleted && m.kind == MessageKind.TEXT && (m.effect == null || m.effect == Fx.Quake || m.effect is Fx.Link)
+    fun canEdit(m: Message) = m.mine && !m.deleted && m.kind == MessageKind.TEXT && (m.effect == null || m.effect is Fx.Link)
     /** Everything but what belongs to its chat, its moment or its reader. The engine checks again. */
     fun canForward(m: Message): Boolean = !m.deleted && m.kind != MessageKind.SYSTEM && m.kind != MessageKind.POLL && (m.kind != MessageKind.STICKER) &&
-        m.effect.let { f -> f !is Fx || !(f.secret || f is Fx.Nuke || f is Fx.Sweep || f is Fx.Game || f is Fx.Move) }
+        m.effect.let { f -> f !is Fx || !(f.secret || f is Fx.Game || f is Fx.Move) }
 
     private fun launchCatching(block: suspend () -> Unit) {
         viewModelScope.launch {

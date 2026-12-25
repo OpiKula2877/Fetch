@@ -33,6 +33,8 @@ data class ContactEntity(
     val nickname: String? = null,
     /** They don't get our stories. Null counts as no: an older version on a linked phone doesn't know it. */
     val noStories: Boolean? = null,
+    /** The Level of the Fetch they use. Null until they say so, which 1.3.3 was the first to do. */
+    val speaks: Int? = null,
 ) {
     val shownName: String get() = nickname ?: displayName
 }
@@ -108,7 +110,7 @@ data class MessageEntity(
     val pinnedAt: Long? = null,
     /** Kind of effect, see Fx in :core:protocol. The rest of it is in [extraJson]. */
     val fx: String? = null,
-    /** When it happens: a bomb, a nuke, a capsule, an event. */
+    /** When an event happens. */
     val fxAt: Long? = null,
     /** The message it belongs to: the game of a move. */
     val fxRef: String? = null,
@@ -393,8 +395,30 @@ data class StoryEntity(
     val hidden: String = "",
     /** Body.Story JSON. */
     val body: String,
+    /** We gave it a heart. Null counts as no, here and below: an older version on a linked phone doesn't know it. */
+    val liked: Boolean? = null,
 )
 
 /** Who looked at one of ours. */
 @Entity(tableName = "story_views", primaryKeys = ["storyId", "viewerId"])
-data class StoryViewEntity(val storyId: String, val viewerId: String, val at: Long)
+data class StoryViewEntity(val storyId: String, val viewerId: String, val at: Long, val liked: Boolean? = null)
+
+/** A comment under a story. Its author keeps them and passes them on. */
+@Entity(tableName = "story_notes", indices = [Index("storyId")])
+data class StoryNoteEntity(
+    @PrimaryKey val id: String,
+    val storyId: String,
+    /** Whose story it is: only they decide what stands under it. */
+    val authorId: String,
+    /** A contact's id or ours. Null: somebody we don't know, who goes by [name]. */
+    val byId: String?,
+    val name: String,
+    val at: Long,
+    val text: String,
+    /** Taken back. The row stays as long as the story, in case the comment itself arrives late. */
+    val gone: Boolean = false,
+)
+
+/** Somebody's days with a photo, see StreakW. [id] is a contact's or ours. */
+@Entity(tableName = "streaks")
+data class StreakEntity(@PrimaryKey val id: String, val fromDay: Long, val log: String, val best: Int, val seen: Int)

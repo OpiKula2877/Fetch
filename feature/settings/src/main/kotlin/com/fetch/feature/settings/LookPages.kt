@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import com.fetch.core.designsystem.Pattern
 import com.fetch.core.designsystem.LocalOpenSides
 import com.fetch.core.designsystem.SpillHost
+import com.fetch.core.designsystem.StreakFigures
 import com.fetch.core.designsystem.spills
 import androidx.compose.foundation.layout.fillMaxSize
 import com.fetch.core.designsystem.BannerScene
@@ -147,6 +148,8 @@ internal fun ProfilePage(vm: SettingsViewModel) {
         ListRow("Save a banner template", subtitle = "A PNG that shows which part is used", icon = FetchIcons.Download, onClick = { template.launch("fetch-banner.png") })
         if (banner != null) ListRow("Remove banner", icon = FetchIcons.Close, onClick = { banner = null })
     }
+    val run by vm.run.collectAsStateWithLifecycle()
+    run?.let { s -> Group("photos of the day") { StreakFigures(vm.current(s), s.most, s.seen, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) } }
     val framed = plated()
     Column(if (framed) Modifier.wide().plate().padding(horizontal = 10.dp, vertical = 12.dp) else Modifier.padding(bottom = 8.dp)) {
         FetchTextField(name, { name = it.take(40) }, label = "Name")
@@ -248,7 +251,6 @@ internal fun AppearancePage(vm: SettingsViewModel, draft: MutableState<Pair<Long
     Group("effects") {
         Toggle("Server looks", "Rooms wear their server's colours and background", s.serverLooks, { v -> vm.update { it.copy(serverLooks = v) } })
         Toggle("Moving profiles", "GIF pictures, frames, banners and effects", s.motion, { v -> vm.update { it.copy(motion = v) } })
-        Toggle("Nuke flash", "A white screen when a nuke goes off. Turn off if flashing light bothers you", s.nukeFlash, { v -> vm.update { it.copy(nukeFlash = v) } })
         Toggle("Film grain", "A faint texture over black", s.grain, { v -> vm.update { it.copy(grain = v) } })
         Toggle("CRT scanlines", "Subtle tube lines over the whole app", s.crtEffect, { v -> vm.update { it.copy(crtEffect = v) } })
     }

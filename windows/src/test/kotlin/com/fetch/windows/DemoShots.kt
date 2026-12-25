@@ -1,8 +1,11 @@
 package com.fetch.windows
 
 import com.fetch.core.database.FetchDatabase
+import com.fetch.core.database.StoryEntity
 import com.fetch.core.model.MessageKind
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.protocol.Body
+import com.fetch.core.protocol.WireJson
 import com.fetch.feature.settings.SettingsPage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -38,6 +41,13 @@ object DemoShots {
                 val file = File(media, name); if (!file.exists()) File(args[3], name).takeIf { it.exists() }?.copyTo(file) ?: file.writeBytes(ByteArray(900))
                 db.messages().setAttachment(m.id, json.replace(Regex("\"localPath\":\"[^\"]*\""), "\"localPath\":\"" + file.path.replace('\\', '/') + "\""))
             } }
+            // Stories aren't in a backup.
+            val people = a.parts.chats.contacts().first().associate { it.displayName to it.id }; val now = System.currentTimeMillis()
+            listOf("QuackOverflow" to false, "TutanLagmun" to false, "Miso" to false, "Kong" to true).forEachIndexed { i, (name, seen) ->
+                val id = "%032x".format(i + 1); val at = now - (i + 1) * 1_500_000L
+                val b = Body.Story(id, at, at + 86_400_000L, name, picture = Body.Media(mime = "image/jpeg", size = 1))
+                db.stories().put(StoryEntity(id, people.getValue(name), false, at, b.until, seen, body = WireJson.encodeToString(Body.serializer(), b)))
+            }
             a.close()
         }
         val desk = Desk(home, { Quiet })

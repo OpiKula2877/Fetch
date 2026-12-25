@@ -7,6 +7,7 @@ import com.fetch.core.database.ScheduledEntity
 import com.fetch.core.protocol.Act
 import com.fetch.core.protocol.Fx
 import com.fetch.core.protocol.FxW
+import com.fetch.core.protocol.Retired
 import com.fetch.core.protocol.WireJson
 import com.fetch.core.protocol.wire
 import kotlinx.coroutines.NonCancellable
@@ -46,8 +47,10 @@ class ScheduleRepository @Inject constructor(db: FetchDatabase, private val engi
                 // Taken off first: a crash in between loses one message instead of sending it twice.
                 // That is also why nobody may cancel this between the two steps.
                 if (dao.drop(s.id) == 0) return@forEach
-                val fx = s.fxJson?.let { runCatching { Fx.of(WireJson.decodeFromString(FxW.serializer(), it)) }.getOrNull() }
-                runCatching { engine.sendText(s.conversationId, s.text, s.replyTo, s.threadRoot, fx) }
+                val w = s.fxJson?.let { runCatching { WireJson.decodeFromString(FxW.serializer(), it) }.getOrNull() }
+                // Written for a kind that is no more: its words go out as they are.
+                val text = Retired.of(w)?.text ?: s.text
+                runCatching { engine.sendText(s.conversationId, text, s.replyTo, s.threadRoot, Fx.of(w)) }
             }
         }
     }

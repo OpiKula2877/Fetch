@@ -27,6 +27,8 @@ class TestRelay : AutoCloseable {
     @Volatile var drop: (JsonObject) -> Boolean = { false }
     /** Lets a test turn new blobs away. */
     @Volatile var full = false
+    /** What time the media server says it is. Null: nothing. */
+    @Volatile var time: (() -> Long)? = null
     val url: String
     val media: String
     val blobs = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -34,7 +36,9 @@ class TestRelay : AutoCloseable {
     init {
         server.dispatcher = object : Dispatcher() {
             // Next to the relay it keeps blobs, the way a Blossom server does.
-            override fun dispatch(request: RecordedRequest): MockResponse = when {
+            override fun dispatch(request: RecordedRequest): MockResponse = answer(request).apply { if (headers["Upgrade"] == null) time?.let { setHeader("Date", java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(it()).atZone(java.time.ZoneOffset.UTC))) } }
+
+            private fun answer(request: RecordedRequest): MockResponse = when {
                 request.method == "PUT" && full -> MockResponse().setResponseCode(507)
                 request.method == "PUT" -> { val at = "blob${blobs.size}"; blobs[at] = request.body.readByteArray(); MockResponse().setBody("""{"url":"$media/$at"}""") }
                 request.getHeader("Upgrade") != null -> MockResponse().withWebSocketUpgrade(Socket())

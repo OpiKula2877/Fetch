@@ -285,10 +285,13 @@ private fun Columns(
         keys.go = { nav.show(it) }
     }
     val state2 by rememberUpdatedState(state)
+    fun showList() {
+        server = null
+        if (single2) nav.popBackStack(Paths.NOTHING, inclusive = false) else if (!state2.left) desk.change { it.copy(left = true) }
+    }
     LaunchedEffect(account) {
         keys.search = {
-            server = null
-            if (single2) nav.popBackStack(Paths.NOTHING, inclusive = false) else if (!state2.left) desk.change { it.copy(left = true) }
+            showList()
             scope.launch { repeat(20) { androidx.compose.runtime.withFrameNanos { }; if (runCatching { searchField.requestFocus() }.isSuccess) return@launch } }
         }
     }
@@ -305,6 +308,7 @@ private fun Columns(
                 is Goal.Server -> showServer(to.id)
                 Goal.Contacts -> nav.show(Paths.ADD_CONTACT)
                 Goal.Update -> nav.show(Paths.settings(SettingsPage.ABOUT))
+                is Goal.Story -> { showList(); account.parts.stories.wanted.value = to.id }
             }
         }
     }
@@ -332,6 +336,7 @@ private fun Columns(
                     onAddContact = { nav.show(Paths.ADD_CONTACT) },
                     onMenu = { nav.go(it) },
                     stories = { StoriesRow(onOpenConversation = { open(it) }) },
+                    toMessages = account.parts.stories.wanted.collectAsStateWithLifecycle().value != null,
                     serversTab = { show -> ServersTab(onOpen = ::showServer, onCreate = { nav.show(Paths.CREATE_SERVER) }, onJoin = { nav.show(Paths.JOIN_SERVER) }, onShowMessage = show) },
                     callsTab = { CallsTab(onCall = call, onOpenConversation = { open(it) }, onNewCall = { nav.show(Paths.pick(PickMode.CALL)) }) },
                     contactsTab = { padding, show -> ContactsTab(onOpenContact = { nav.show(Paths.contact(it)) }, onAdd = { nav.show(Paths.ADD_CONTACT) }, onShowMessage = show, contentPadding = padding) },

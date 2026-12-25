@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -71,6 +72,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
@@ -88,6 +91,7 @@ import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
 import com.fetch.core.designsystem.IconBtn
+import com.fetch.core.designsystem.NoticeDialog
 import com.fetch.core.designsystem.Sfx
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.WholeScreen
@@ -113,18 +117,26 @@ internal fun step(rings: List<StoryRing>, from: Spot, by: Int, live: (String) ->
 
 /** Everybody's stories, starting with those of [start]. */
 @Composable
-internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewModel, onChat: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit) {
+internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewModel, onChat: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit, first: String? = null) {
     val c = Fetch.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var spot by remember { mutableStateOf(Spot(start, rings[start].stories.indexOfFirst { !it.seen }.takeIf { it >= 0 && !rings[start].mine } ?: 0)) }
+    var spot by remember { mutableStateOf(Spot(start, rings[start].stories.indexOfFirst { it.id == first }.takeIf { it >= 0 } ?: rings[start].stories.indexOfFirst { !it.seen }.takeIf { it >= 0 && !rings[start].mine } ?: 0)) }
     val ring = rings[spot.ring]
     val story = ring.stories[spot.story]
     val theirs by vm.rings.collectAsStateWithLifecycle()
     val ours by vm.mine.collectAsStateWithLifecycle()
     val me by vm.me.collectAsStateWithLifecycle()
     val face = if (ring.mine) me?.profile?.displayName.orEmpty() else ring.name
-    fun live(id: String) = ours.any { it.id == id } || theirs.any { r -> r.stories.any { it.id == id } }
+    val daily by vm.moments.collectAsStateWithLifecycle()
+    fun find(id: String): Story? = ours.firstOrNull { it.id == id } ?: theirs.firstNotNullOfOrNull { r -> r.stories.firstOrNull { it.id == id } }
+        ?: daily?.let { d -> (d.friends + d.mine).firstNotNullOfOrNull { f -> f.ring.stories.firstOrNull { it.id == id } } }
+    fun live(id: String) = find(id) != null
+    val latest = find(story.id) ?: story
+    val notes by remember(story.id) { vm.notes(story.id) }.collectAsStateWithLifecycle(emptyList())
+    /** Null while closed. True: with the keyboard. */
+    var comments by remember(story.id) { mutableStateOf(if (first == story.id) false else null) }
+    var problem by remember { mutableStateOf<String?>(null) }
 
     var picture by remember(story.id) { mutableStateOf<ImageBitmap?>(null) }
     var failed by remember(story.id) { mutableStateOf(false) }
@@ -136,7 +148,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     var deleting by remember { mutableStateOf(false) }
     var reading by remember(story.id) { mutableStateOf(false) }
     var quiet by remember { mutableStateOf(!Sfx.loud(context)) }
-    val still = held || away || viewers || deleting || reading
+    val still = held || away || viewers || deleting || reading || comments != null || problem != null
     val tune = remember { Tune(context) }
     var ready by remember(story.id) { mutableStateOf(false) }
     val pull = remember { Animatable(0f) }
@@ -241,22 +253,44 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
                                 val seen by remember(story.id) { vm.viewers(story.id) }.collectAsStateWithLifecycle(emptyList())
                                 Chip(if (seen.isEmpty()) "Nobody has seen it yet" else "Seen by ${seen.size}", FetchIcons.Eye) { viewers = true }
                                 Spacer(Modifier.weight(1f))
-                                IconBtn(FetchIcons.Plus, "Add another", onAdd, tint = Color.White)
+                                if (latest.open) CommentsBtn(notes.size) { comments = false }
+                                if (story.day == null) IconBtn(FetchIcons.Plus, "Add another", onAdd, tint = Color.White)
                                 IconBtn(FetchIcons.Trash, "Delete this story", { deleting = true }, tint = Color.White)
                                 if (viewers) FetchSheet({ viewers = false }) {
                                     Text(if (seen.isEmpty()) "Nobody has seen it yet" else "Seen by ${seen.size}", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                     if (seen.isEmpty()) Text("Friends who turned read receipts off aren't listed.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                                    LazyColumn(Modifier.heightIn(max = 380.dp)) { items(seen, key = { it.id }) { p -> Person(p.name, "${Time.day(p.at)} ${Time.clock(p.at)}", p.avatar) } }
+                                    LazyColumn(Modifier.heightIn(max = 380.dp)) { items(seen, key = { it.id }) { p -> Person(p.name, "${Time.day(p.at)} ${Time.clock(p.at)}", p.avatar, trailing = { if (p.liked) Icon(FetchIcons.HeartFull, "Gave it a heart", tint = c.danger, modifier = Modifier.size(15.dp)) }) } }
                                 }
-                            } else Chip("Message ${ring.name}", FetchIcons.Messages) { onChat(ring.authorId) }
+                            } else if (!latest.open) Chip("Message ${ring.name}", FetchIcons.Messages) { onChat(ring.authorId) }
+                            else {
+                                Text(
+                                    "Add a comment", style = Fetch.type.body, color = Color.White.copy(alpha = 0.8f), maxLines = 1,
+                                    modifier = Modifier.weight(1f).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape).clickable { comments = true }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                IconBtn(if (latest.liked) FetchIcons.HeartFull else FetchIcons.Heart, if (latest.liked) "Take the heart back" else "Give it a heart", { vm.like(story.id, !latest.liked) { problem = it } }, tint = if (latest.liked) c.danger else Color.White)
+                                CommentsBtn(notes.size) { comments = false }
+                                IconBtn(FetchIcons.Send, "Message ${ring.name}", { onChat(ring.authorId) }, tint = Color.White)
+                            }
                         }
                     }
                 }
                 if (wide) IconBtn(FetchIcons.ChevronRight, "Next story", { move(1) }, Modifier.padding(start = 14.dp), tint = c.text)
             }
         }
-        if (deleting) ConfirmDialog("Delete this story?", "It disappears for everybody who could see it.", "Delete", destructive = true, onConfirm = { deleting = false; vm.drop(story.id) }, onDismiss = { deleting = false })
+        if (deleting) ConfirmDialog(if (story.day == null) "Delete this story?" else "Delete this photo?", "It disappears for everybody who could see it." + if (story.day == vm.today()) " Today doesn't count for your streak unless you add another one before midnight." else if (story.day != null) " Its day doesn't count for your streak any more." else "", "Delete", destructive = true, onConfirm = { deleting = false; vm.drop(story.id) }, onDismiss = { deleting = false })
+        comments?.let { typing -> Comments(story, notes, vm, typing) { comments = null } }
+        problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
     }
+}
+
+@Composable
+private fun CommentsBtn(n: Int, onClick: () -> Unit) = Row(
+    Modifier.height(40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 9.dp).semantics(mergeDescendants = true) { contentDescription = if (n == 1) "1 comment" else "$n comments" },
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+) {
+    Icon(FetchIcons.Messages, null, tint = Color.White, modifier = Modifier.size(20.dp))
+    if (n > 0) Text("$n", style = Fetch.type.small, color = Color.White, modifier = Modifier.clearAndSetSemantics { })
 }
 
 @Composable

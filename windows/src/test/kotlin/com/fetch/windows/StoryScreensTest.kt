@@ -75,8 +75,8 @@ class StoryScreensTest {
     private fun Stage.canvas(x: Float, y: Float) { ui.onNodeWithTag("story_canvas").performMouseInput { click(Offset(width * x, height * y)) }; rest(300) }
 
     /** Straight into the field: it has to have the focus by itself. */
-    private fun Stage.words(text: String) {
-        val field = hasSetTextAction() and isFocused() and hasAnyAncestor(hasTestTag("text_panel"))
+    private fun Stage.words(text: String, inside: String = "text_panel") {
+        val field = hasSetTextAction() and isFocused() and hasAnyAncestor(hasTestTag(inside))
         wait("the field") { ui.onAllNodes(field).fetchSemanticsNodes(false).isNotEmpty() }
         ui.onNode(field).performTextInput(text); rest(200)
     }
@@ -109,7 +109,7 @@ class StoryScreensTest {
             wait("no longer new") { has("Bruno, story") && has("Clara, story") }
             shot("stories_rings_seen_pc")
             press("Bruno, story"); waitText("Above the clouds"); escape(); assertFalse(tagged("story_viewer"))
-            press("Clara, story"); click("Message Clara"); wait("her chat") { tagged("composer_input") }
+            press("Clara, story"); press("Message Clara"); wait("her chat") { tagged("composer_input") }
         }
     }
 
@@ -225,5 +225,69 @@ class StoryScreensTest {
                 press("Back to the photo"); press("Undo"); assertTrue(tagged("story_canvas"))
             }
         } finally { Files.picked = null }
+    }
+
+    /** Everything about photos of the day by the clock of a month ahead, see [clock]. */
+    @Test fun `the photo of the day is made, replaced and deleted, and friends have theirs`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno"); val clara = w.account("Clara")
+        val photo = File(w.folder("things").apply { mkdirs() }, "today.jpg").apply { writeBytes(mountains()) }
+        w.clock(15, ada, bruno, clara)
+        runBlocking {
+            befriend(ada, bruno); befriend(ada, clara)
+            until("known") { listOf(ada, bruno, clara).all { a -> a.parts.database.contacts().all().all { it.speaks != null } } }
+            ada.had(6, 1); bruno.had(11, 1); clara.had(3, 1)
+            bruno.parts.stories.postMoment(mountains(1080, 1920), 1080, 1920, "Morning run", "")
+            clara.parts.stories.postMoment(mountains(1080, 1920, Color(20, 60, 90) to Color(190, 220, 220)), 1080, 1920, "", "")
+            until("theirs") { ada.moments().friends.count { it.ring.stories.isNotEmpty() } == 2 }
+        }
+        Files.picked = { photo }
+        stage(desk, 1180, 860) {
+            press("Photos of the day, streak of 6, new photos"); waitText("No photo today yet"); rest(600); shot("moments_open_pc")
+            click("Add a photo"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }; rest(500)
+            click("Next"); waitText("Photo of the day"); assertFalse("it always stays for a day", sees("How long it stays")); shot("moments_details_pc")
+            click("Share"); wait("shared", 30) { runBlocking { ada.moments().mine.ring.stories.size == 1 } }
+            waitText("Today's photo is up"); assertTrue(sees("7")); rest(400); shot("moments_done_pc")
+            last("Bruno"); waitText("Morning run"); rest(700); shot("moments_viewer_pc")
+            press("Give it a heart"); wait("his heart") { runBlocking { bruno.parts.stories.viewers(bruno.moments().mine.ring.stories.single().id).first().any { it.liked } } }
+            click("Add a comment"); waitText("Nobody has written anything yet."); words("Where was that?", "comments"); press("Send the comment")
+            waitText("Where was that?"); rest(500); shot("comments_pc")
+            wait("at Bruno's") { runBlocking { bruno.parts.stories.notes(bruno.moments().mine.ring.stories.single().id).first().size == 1 } }
+            press("Delete this comment"); wait("taken back") { runBlocking { bruno.parts.stories.notes(bruno.moments().mine.ring.stories.single().id).first().isEmpty() } }
+            escape(); escape(); wait("the viewer is closed") { !tagged("story_viewer") }
+            click("Delete"); waitText("Delete today's photo?"); last("Delete")
+            waitText("No photo today yet"); assertEquals(6, runBlocking { ada.runOf(ada.me)!!.count })
+            press("Back from photos of the day"); wait("closed") { !tagged("moments") }
+        }
+    }
+
+    @Test fun `a missed day is bet on red or black`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!
+        w.clock(9, ada)
+        val red = runBlocking { ada.had(6, 2); ada.runOf(ada.me)!!.let { com.fetch.core.protocol.Streaks.red(ada.me, it, it.last + 1) } }
+        stage(desk, 1180, 860) {
+            press("Photos of the day, streak of 6"); waitText("You missed yesterday"); rest(500); shot("moments_rescue_pc")
+            click("Add a photo"); waitText("Start over?"); click("Cancel")
+            click(if (red) "Red" else "Black"); rest(900); shot("moments_wheel_pc")
+            assertFalse("nothing is given away while it turns", sees("Your streak is saved"))
+            wait("it stands still", 25) { rest(300); sees("Your streak is saved") }
+            assertTrue(has("The wheel stopped on ${if (red) "red" else "black"}")); shot("moments_saved_pc")
+            click("Close"); wait("the wheel is gone") { !tagged("rescue") }; assertTrue(sees("6"))
+        }
+    }
+
+    @Test fun `a tapped notification opens the comments of the story, or the photos of the day`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!
+        val id = runBlocking { ada.post("Alps") }
+        stage(desk, 1180, 860) {
+            wait("the ring") { has("Your story") }
+            ada.parts.stories.wanted.value = id
+            waitText("Alps"); waitText("Comments"); escape(); escape(); wait("closed") { !tagged("story_viewer") }
+            ada.parts.stories.wanted.value = com.fetch.core.data.engine.MessagingEngine.MOMENTS
+            waitText("No photo today yet")
+        }
+    }
+
+    @Test fun `the wheel stops on the right colour from anywhere`() {
+        for (from in listOf(0f, 13f, 359f, 4321.5f)) for (red in listOf(true, false)) assertEquals("$from", red, com.fetch.feature.stories.redAt(com.fetch.feature.stories.landing(from, red)))
     }
 }

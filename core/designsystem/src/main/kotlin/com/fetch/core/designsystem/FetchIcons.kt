@@ -13,12 +13,12 @@ import androidx.compose.ui.unit.dp
  * style of Feather/Lucide so every icon shares one weight with Geist.
  */
 object FetchIcons {
-    private fun icon(name: String, vararg paths: String, stroke: Float = 1.5f): ImageVector =
+    private fun icon(name: String, vararg paths: String, stroke: Float = 1.5f, full: Boolean = false): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             paths.forEach { d ->
                 addPath(
                     pathData = addPathNodes(d),
-                    fill = null,
+                    fill = if (full) SolidColor(Color.White) else null,
                     stroke = SolidColor(Color.White),
                     strokeLineWidth = stroke,
                     strokeLineCap = StrokeCap.Round,
@@ -29,11 +29,9 @@ object FetchIcons {
 
     val Star = icon("star", "M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1 5.900L12 16.900l-5.200 2.800 1-5.900-4.300-4.100 5.900-.8z")
     val Calendar = icon("calendar", "M4 6h16v14H4z", "M4 10h16", "M8 3v4", "M16 3v4")
-    val Bomb = icon("bomb", "M10.500 8a6.500 6.500 0 1 0 0 13a6.500 6.500 0 1 0 0-13z", "M15 10l2-2", "M17 8c0-2.500 1.500-4 3.500-4", "M7 14.500a3.500 3.500 0 0 1 3.500-3.500")
+    val Heart = icon("heart", "M12 20.500C5 15.500 3 12 3 8.800A4.800 4.800 0 0 1 12 6.700A4.800 4.800 0 0 1 21 8.800C21 12 19 15.500 12 20.500z")
+    val HeartFull = icon("heart-full", "M12 20.500C5 15.500 3 12 3 8.800A4.800 4.800 0 0 1 12 6.700A4.800 4.800 0 0 1 21 8.800C21 12 19 15.500 12 20.500z", full = true)
     val Flame = icon("flame", "M12 21a6 6 0 0 0 6-6c0-3.500-2.500-5-3-8-2 1-3 2.500-3 4.500C10.500 10.500 10 8.500 10.500 6 8 8 6 11 6 15a6 6 0 0 0 6 6z", "M12 21a2.500 2.500 0 0 0 2.500-2.600c0-1.500-1.500-2.400-2.500-3.900-1 1.500-2.500 2.400-2.500 3.900A2.500 2.500 0 0 0 12 21z")
-    val Hourglass = icon("hourglass", "M7 3h10", "M7 21h10", "M8 3v3c0 3 4 4 4 6s-4 3-4 6v3", "M16 3v3c0 3-4 4-4 6s4 3 4 6v3")
-    val Quake = icon("quake", "M2 12h3l2-5 3.500 11 3-14 3 10 1.500-2H22")
-    val Nuke = icon("nuke", "M12 10.500a1.500 1.500 0 1 0 0 3a1.500 1.500 0 1 0 0-3z", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M10.500 9.400L8.300 5.700a7.300 7.300 0 0 1 7.400 0l-2.200 3.700", "M9 12H4.700a7.300 7.300 0 0 0 3.700 6.300l2.100-3.700", "M15 12h4.300a7.300 7.300 0 0 1-3.700 6.300l-2.100-3.700")
     val Bookmark = icon("bookmark", "M6 4h12v16l-6-4-6 4z")
     val Forward = icon("forward", "M14 7l5 5-5 5", "M19 12H9a5 5 0 0 0-5 5v2")
     val Wand = icon("wand", "M5 19L15 9", "M17 3v4", "M15 5h4", "M20 11v3", "M18.500 12.500h3", "M8 4v3", "M6.500 5.500h3")

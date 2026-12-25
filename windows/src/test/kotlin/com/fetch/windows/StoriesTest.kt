@@ -172,6 +172,42 @@ class StoriesTest {
         }
     }
 
+    @Test fun `a computer that was updated later than the phone catches up on stories`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            befriend(ada, bruno)
+            val pc = w.link(ada)
+            val own = ada.post("From the phone"); val theirs = bruno.post("From Bruno")
+            until("posted on the phone, seen on the computer") { pc.parts.stories.mine.first().map { it.id } == listOf(own) && pc.shows(bruno.me).size == 1 }
+            until("the copy is complete") { pc.parts.database.link().state("back") == "done" }
+            // An older version passes over tables it doesn't know, and never asks for them again.
+            pc.parts.database.stories().delete(listOf(own, theirs))
+            pc.parts.database.link().setState("versions", "1.3.1|1.3.2")
+            w.close("pc")
+            val updated = w.reopen("pc")
+            until("everything that is up is there", 40) { updated.parts.stories.mine.first().map { it.id } == listOf(own) && updated.shows(bruno.me).map { it.id } == listOf(theirs) }
+            assertNotNull(updated.parts.stories.picture(own)); assertNotNull(updated.parts.stories.picture(theirs))
+        }
+    }
+
+    @Test fun `a friend who updates later still gets what is up`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            befriend(ada, bruno)
+            val id = ada.post("Before Bruno's update")
+            until("Bruno has it") { bruno.shows(ada.me).size == 1 }
+            delay(3_000)
+            // An older version takes the message, says it got it and does nothing with it.
+            bruno.parts.database.stories().delete(listOf(id))
+            bruno.parts.database.link().setState("told", "0")
+            ada.parts.database.contacts().setSpeaks(bruno.me, 0)
+            w.close("Bruno")
+            val updated = w.reopen("Bruno")
+            until("Bruno has it after the update") { updated.shows(ada.me).map { it.id } == listOf(id) }
+            assertNotNull(updated.parts.stories.picture(id))
+        }
+    }
+
     @Test fun `a part is cut out of a longer sound`() = World().use { w ->
         runBlocking {
             val ada = w.account("Ada")

@@ -14,6 +14,9 @@ object Quiet : Notifier {
     override fun contactRequest(contactId: String, name: String) = Unit
     override fun joinRequest(serverId: String, serverName: String, name: String) = Unit
     override fun serverNews(serverId: String, title: String, text: String) = Unit
+    /** What was said about stories and photos of the day. */
+    val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+    override fun story(id: String, title: String, text: String) { said += "$title: $text" }
     override fun cancel(conversationId: String) = Unit
     override fun cancelServer(serverId: String) = Unit
 }

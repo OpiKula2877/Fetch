@@ -1,5 +1,9 @@
 package com.fetch.app
 
+import com.fetch.core.database.StreakEntity
+import com.fetch.core.database.StoryNoteEntity
+import com.fetch.core.protocol.StreakW
+import com.fetch.core.protocol.MomentW
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -228,6 +232,27 @@ class DemoData {
         listOf(listOf(dk, kong.id, true, true, "ANSWERED", 60 * 5, 1_934_000L), listOf(dt, tut.id, false, true, "NO_ANSWER", 60 * 9, 0L), listOf(dl, lars.id, true, false, "ANSWERED", 60 * 26, 7_000L)).forEachIndexed { i, c ->
             db.calls().insert(CallEntity("demo$i", c[0] as String, c[1] as String, c[2] as Boolean, c[3] as Boolean, c[4] as String, ago(c[5] as Int), c[6] as Long, true))
         }
+        // ── stories ──
+        suspend fun story(w: Who, picture: String, title: String, about: String, min: Int, hours: Int, seen: Boolean = false, moment: MomentW? = null): String {
+            val id = Rand.bytes(16).toHex(); val f = File(File(ctx.filesDir, "stories").apply { mkdirs() }, "$id.jpg"); f.writeBytes(pic(picture))
+            val b = Body.Story(id, ago(min), ago(min) + hours * 3_600_000L, title, about, Body.Media(mime = "image/jpeg", size = f.length(), width = 1080, height = 1920), notes = true, moment = moment)
+            db.stories().put(StoryEntity(id, w.id, false, b.at, b.until, seen, body = WireJson.encodeToString(Body.serializer(), b)))
+            return id
+        }
+        val lake = story(duck, "s_duck.jpg", "Out of office", "Back when the bread runs out.", 24, 72)
+        story(tut, "s_nile.jpg", "Home", "The neighbours are quiet.", 50, 24); story(tut, "s_nile.jpg", "Still home", "", 41, 24)
+        story(cat, "s_nile.jpg", "Friday", "", 130, 24)
+        story(kong, "s_nile.jpg", "Reviewed", "", 300, 24, seen = true)
+        listOf(Triple(toast, "is the bread okay", 19), Triple(tut, "finally some peace", 12), Triple(kong, "approved", 6)).forEachIndexed { i, (w, text, min) ->
+            db.stories().put(StoryNoteEntity("note$i", lake, duck.id, w.id, w.name, ago(min), text))
+        }
+        // ── photos of the day ──
+        val day = java.time.LocalDate.now().toEpochDay()
+        suspend fun days(id: String, log: String, last: Long, best: Int, seen: Int) = StreakW(last - log.length + 1, log, best, seen).also { db.stories().put(StreakEntity(id, it.from, it.log, it.best, it.seen)) }
+        days(me.id, "p".repeat(12), day - 1, 31, 86)
+        story(duck, "d_duck.jpg", "Still here", "", 12, 24, moment = MomentW(day, days(duck.id, "p".repeat(41), day, 0, 120)))
+        story(tut, "d_nile.jpg", "Day 4 without wifi", "", 95, 24, moment = MomentW(day, days(tut.id, "pppp", day, 19, 64)))
+        days(kong.id, "p".repeat(23), day - 1, 58, 204); days(toast.id, "p".repeat(7), day - 1, 7, 15)
         File(ctx.filesDir, "demo.txt").writeText((listOf(sid) + all.map { it.id }).joinToString("\n"))
         println("SERVER $sid"); InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply { putString("server", sid); putString("kong", kong.id) })
     }

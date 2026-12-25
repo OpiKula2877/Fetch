@@ -3,14 +3,11 @@ package com.fetch.core.data.engine
 import com.fetch.core.common.Markup
 import com.fetch.core.database.MessageEntity
 import com.fetch.core.model.MessageKind
-import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.Fx
+import com.fetch.core.protocol.Retired
 import com.fetch.core.protocol.WireJson
 import com.fetch.core.protocol.fx
-
-/** Time a blown up or burnt message stays, so its end can be seen. */
-internal const val AFTERGLOW = 1_600L
 
 internal fun kindOf(m: Body.Media): MessageKind = when {
     m.fx is Fx.File || m.fx == Fx.Round -> MessageKind.FILE
@@ -19,22 +16,35 @@ internal fun kindOf(m: Body.Media): MessageKind = when {
     else -> MessageKind.FILE
 }
 
-/** Files what [body] does next to what it says. An effect its sender has no right to is left out: the words stay. */
-internal inline fun MessageEntity.effects(body: Body?, may: (Fx) -> Boolean = { true }): MessageEntity {
+/** Files what [body] does next to what it says. */
+internal fun MessageEntity.effects(body: Body?): MessageEntity {
     val base = copy(forwarded = (body as? Body.Text)?.forwarded ?: (body as? Body.Media)?.forwarded ?: false, fxRef = (body as? Body.Media)?.root)
-    val f = body?.fx?.takeIf(may) ?: return base
-    if (f is Fx.Nuke && !Blasts.plausible(f.at, createdAt)) return base
+    (body as? Body.Text)?.let { Retired.of(it.fxw) }?.let { return base.retired(it) }
+    val f = body?.fx ?: return base
     // The bytes of a picture or sound are in a file already.
     val slim = if (body is Body.Media) body.copy(inline = null, waveform = null) else body
     return base.copy(
         fx = (body as? Body.Text)?.fxw?.kind ?: (body as? Body.Media)?.fxw?.kind,
         extraJson = WireJson.encodeToString(Body.serializer(), slim),
-        fxAt = when (f) { is Fx.Nuke -> f.at; is Fx.Bomb -> f.at; is Fx.Capsule -> f.at; is Fx.Event -> f.at; else -> null },
+        fxAt = (f as? Fx.Event)?.at,
         fxRef = when (f) { is Fx.Move -> f.game; is Fx.File -> f.hash; else -> base.fxRef },
-        // These keep their own time. A chat's disappearing timer would take a blast, or a fuse, away too early.
-        expiresIn = if (f is Fx.Bomb || f is Fx.Burn || f is Fx.Nuke || f is Fx.Sweep) 0 else expiresIn,
-        expiresAt = when (f) { is Fx.Bomb -> f.at + AFTERGLOW; is Fx.Burn, is Fx.Nuke, is Fx.Sweep -> null; else -> expiresAt },
     )
+}
+
+/** Only the words of a kind that is no more. What its writer wanted gone still goes. */
+private fun MessageEntity.retired(w: Retired.Was) = copy(
+    body = w.text?.take(MessagingEngine.MAX_TEXT) ?: body, fx = null, fxAt = null,
+    expiresIn = if (w.until != null) 0 else if (w.seconds > 0 && !mine) w.seconds else expiresIn, expiresAt = w.until ?: expiresAt,
+)
+
+/** The same for a message that is in a chat since an older version. */
+internal fun MessageEntity.modern(now: Long): MessageEntity {
+    val was = extraJson?.let { runCatching { WireJson.decodeFromString(Body.serializer(), it) }.getOrNull() } as? Body.Text
+    // Ours that everybody has read: its words are gone for good.
+    val w = Retired.of(was?.fxw) ?: return copy(fx = null, fxAt = null, extraJson = null, deleted = deleted || extraJson == null && fx == "burn")
+    val m = retired(w).copy(extraJson = extraJson.takeIf { was?.title != null })
+    // Seen but never opened: a day to read it.
+    return if (w.seconds > 0 && !mine) m.copy(expiresAt = expiresAt ?: readAt?.let { now + 86_400_000 }) else m.copy(expiresAt = expiresAt)
 }
 
 internal val MessageEntity.effect: Fx?
@@ -43,12 +53,11 @@ internal val MessageEntity.effect: Fx?
 /** Takes no effect along that belongs to its chat, its moment or its reader. */
 internal fun forwardable(m: MessageEntity): Boolean =
     !m.deleted && m.kind != MessageKind.SYSTEM.name && m.kind != MessageKind.POLL.name &&
-        m.fx !in setOf(Fx.SEALED, Fx.BOMB, Fx.CAPSULE, Fx.BURN, Fx.NUKE, Fx.SWEEP, Fx.GAME, Fx.MOVE)
+        m.fx !in setOf(Fx.SEALED, Fx.GAME, Fx.MOVE)
 
 /** One line about a message, for lists, replies and notifications. */
 fun previewOf(kind: String?, body: String?, fx: String?, deleted: Boolean = false): String? = when {
     kind == null -> null
-    fx == Fx.BURN && deleted -> "Burned"
     deleted -> "Message deleted"
     fx == Fx.STICKER -> "Sticker"
     fx == Fx.CLIP -> "Sound"

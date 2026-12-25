@@ -1,6 +1,8 @@
 package com.fetch.core.protocol
 
 import com.fetch.core.crypto.b64
+import com.fetch.core.crypto.sha256
+import com.fetch.core.crypto.toHex
 import com.fetch.core.crypto.unb64
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -213,6 +215,29 @@ data class Content(
     @SerialName("ex") val expiresIn: Long = 0,
 )
 
+/** What a version of Fetch understands, as its version code. It only rises when there is something new to understand. */
+object Level {
+    const val NOW = 13
+    /** Comments, photos of the day. */
+    const val MOMENTS = 13
+}
+
+/** A photo of the day [day], and the run it belongs to. */
+@Serializable
+data class MomentW(@SerialName("d") val day: Long, @SerialName("r") val run: StreakW)
+
+/** A comment as others get it. [by] only tells those who know the writer who it is, see [tag]. */
+@Serializable
+data class NoteW(val id: String, val by: String, @SerialName("n") val name: String, val at: Long, @SerialName("x") val text: String) {
+    companion object {
+        const val MAX = 300
+        /** From one person, and altogether, under one story. */
+        const val EACH = 30
+        const val MOST = 200
+        fun tag(story: String, who: String): String = sha256("fetch-note|$story|$who".toByteArray()).toHex().take(24)
+    }
+}
+
 @Serializable
 sealed class Body {
     @Serializable @SerialName("text")
@@ -289,9 +314,18 @@ sealed class Body {
         }
     }
 
-    /** First message after accepting, so the accepting side's ratchet can start sending. */
+    /**
+     * First message after accepting, so the accepting side's ratchet can start sending. Since 1.3.3 it also says what
+     * its sender understands, and goes out once more after an update: whoever hears of something newer than they knew
+     * sends again what an older version had to pass over.
+     */
     @Serializable @SerialName("hello")
-    data object Hello : Body()
+    data class Hello(
+        /** The [Level] of the sender. Zero before 1.3.3. */
+        val v: Int = 0,
+        /** The level the sender believes the other side has. */
+        @SerialName("k") val known: Int = 0,
+    ) : Body()
 
     @Serializable @SerialName("skd")
     data class SenderKeyDistribution(
@@ -340,12 +374,17 @@ sealed class Body {
         @SerialName("s") val small: Bytes? = null,
         @SerialName("m") val sound: Media? = null,
         @SerialName("mn") val soundName: String = "",
+        /** Since 1.3.3: its author passes on comments. */
+        @SerialName("c") val notes: Boolean = false,
+        /** Since 1.3.3: a photo of the day. Only sent to those who know what that is. */
+        @SerialName("d") val moment: MomentW? = null,
     ) : Body() {
         /** What came from somebody else, cut to size. Null if it can't be a story, or is over at [now]. */
         fun clean(now: Long): Story? {
             if (!id.matches(ID) || until <= now || until > now + LONGEST || until - at !in 1..LONGEST) return null
             fun held(m: Media, kind: String, most: Long) = m.mime.startsWith(kind) && m.size in 1..most && (m.inline != null || m.url?.startsWith("http") == true && m.key != null)
             if (!held(picture, "image/", MAX_PICTURE)) return null
+            if (moment != null && until - at > Streaks.DAY) return null
             return copy(
                 at = minOf(at, now), title = title.trim().take(MAX_TITLE), about = about.trim().take(MAX_ABOUT), small = small?.takeIf { it.size <= MAX_SMALL },
                 sound = sound?.takeIf { held(it, "audio/", MAX_SOUND) }, soundName = soundName.trim().take(MAX_TITLE),
@@ -376,6 +415,23 @@ sealed class Body {
     /** "The media server doesn't have the files of these any more." */
     @Serializable @SerialName("storyask")
     data class StoryAsk(val ids: List<String>) : Body()
+
+    // Since 1.3.3. Comments go to the author of a story, who passes them on: the others don't know each other.
+
+    /** A comment of the sender. Empty when they take it back. */
+    @Serializable @SerialName("storynote")
+    data class StoryNote(@SerialName("s") val story: String, val id: String, val at: Long, @SerialName("x") val text: String = "") : Body()
+
+    /** Comments under a story of the sender. */
+    @Serializable @SerialName("storynotes")
+    data class StoryNotes(@SerialName("s") val story: String, val notes: List<NoteW> = emptyList(), val gone: List<String> = emptyList()) : Body()
+
+    @Serializable @SerialName("storylike")
+    data class StoryLike(@SerialName("s") val story: String, val on: Boolean) : Body()
+
+    /** The sender's days, when they changed without a new photo. */
+    @Serializable @SerialName("streak")
+    data class Streak(val run: StreakW) : Body()
 
     // Server rooms only:
 

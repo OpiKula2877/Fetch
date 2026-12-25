@@ -18,7 +18,12 @@ import com.fetch.core.data.BackupManager
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.LocalIdentity
 import com.fetch.core.data.LibraryRepository
+import com.fetch.core.data.StoryRepository
 import com.fetch.core.data.UpdateRepository
+import com.fetch.core.protocol.StreakW
+import com.fetch.core.protocol.Streaks
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import com.fetch.core.model.Release
 import com.fetch.core.model.UpdateState
 import com.fetch.core.data.LockRepository
@@ -55,7 +60,12 @@ class SettingsViewModel @Inject constructor(
     private val calls: CallManager,
     private val library: LibraryRepository,
     private val updates: UpdateRepository,
+    private val stories: StoryRepository,
 ) : ViewModel() {
+    /** Our days with a photo. */
+    val run: StateFlow<StreakW?> = identity.identity.flatMapLatest { it?.let { me -> stories.run(me.id) } ?: flowOf(null) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    fun current(s: StreakW): Int = stories.today().let { Streaks.current(s, it.number, it.hour) }
+
     val settings: StateFlow<AppSettings> = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val me: StateFlow<LocalIdentity?> = identity.identity
     val relays: StateFlow<List<RelayStatus>> = engine.relayStatus

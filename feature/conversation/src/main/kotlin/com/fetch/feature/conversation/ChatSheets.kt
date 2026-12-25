@@ -55,7 +55,6 @@ import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.FetchSheet
 import com.fetch.core.designsystem.FetchTextField
 import com.fetch.core.designsystem.FoundRow
-import com.fetch.core.designsystem.FusePicker
 import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.MomentPicker
@@ -65,98 +64,6 @@ import com.fetch.core.model.ConversationType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
-
-enum class EffectKind(val label: String, val about: String, val icon: ImageVector) {
-    SEALED("Sealed", "Blacked out. Only a password opens it.", FetchIcons.Lock),
-    BOMB("Bomb", "Ticks in the chat and blows up with the message.", FetchIcons.Bomb),
-    CAPSULE("Time capsule", "Stays shut until the day you pick.", FetchIcons.Hourglass),
-    BURN("Burns after reading", "Ten seconds, then flames.", FetchIcons.Flame),
-    QUAKE("Earthquake", "Shakes the whole chat when it lands.", FetchIcons.Quake),
-    NUKE("Nuke", "Counts down, then burns the whole chat black.", FetchIcons.Nuke),
-}
-
-/** Picks what the next message does, step by step in one sheet. */
-@Composable
-fun EffectsSheet(start: EffectKind?, offered: List<EffectKind>, onArm: (Armed) -> Unit, onNuke: (Long) -> Unit, onDismiss: () -> Unit) {
-    val c = Fetch.colors
-    var kind by remember { mutableStateOf(start) }
-    FetchSheet(onDismiss = onDismiss) {
-        val k = kind
-        if (k == null) {
-            Text("Message effects", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
-                offered.forEach { e ->
-                    ListRow(e.label, subtitle = e.about, icon = e.icon, onClick = {
-                        when (e) {
-                            EffectKind.BURN -> onArm(Armed.Burn)
-                            EffectKind.QUAKE -> onArm(Armed.Quake)
-                            else -> kind = e
-                        }
-                    })
-                }
-            }
-            return@FetchSheet
-        }
-        Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(k.icon, null, tint = c.text, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(k.label, style = Fetch.type.title, color = c.text)
-            }
-            Spacer(Modifier.height(6.dp))
-            when (k) {
-                EffectKind.SEALED -> {
-                    var password by remember { mutableStateOf("") }
-                    var hint by remember { mutableStateOf("") }
-                    Text("The message is encrypted with this password. Nobody can bring it back if it's forgotten, so tell it to them some other way.", style = Fetch.type.small, color = c.textSecondary)
-                    Spacer(Modifier.height(14.dp))
-                    FetchTextField(password, { password = it.take(64) }, label = "Password", placeholder = "At least 4 characters")
-                    Spacer(Modifier.height(12.dp))
-                    FetchTextField(hint, { hint = it.take(60) }, label = "Hint, if you like", placeholder = "Everyone in the chat sees it")
-                    Spacer(Modifier.height(16.dp))
-                    FetchButton("Seal the next message", { onArm(Armed.Sealed(password, hint)) }, Modifier.fillMaxWidth(), enabled = password.trim().length >= 4)
-                }
-                EffectKind.BOMB -> {
-                    Text("Counts from the moment you send it. At zero the message is gone for everyone.", style = Fetch.type.small, color = c.textSecondary)
-                    Spacer(Modifier.height(14.dp))
-                    FusePicker("Set the bomb", { onArm(Armed.Bomb(it)) })
-                }
-                EffectKind.CAPSULE -> {
-                    Text("Fetch keeps it shut until then, on your ${Device.NAME} as well.", style = Fetch.type.small, color = c.textSecondary)
-                    Spacer(Modifier.height(14.dp))
-                    MomentPicker("Lock the capsule", { onArm(Armed.Capsule(it)) })
-                }
-                else -> {
-                    Text("Nothing gets deleted. Everything written before the blast is out of sight until somebody sends <SWEEP_TIME>.", style = Fetch.type.small, color = c.textSecondary)
-                    Spacer(Modifier.height(14.dp))
-                    FusePicker("Launch", onNuke, destructive = true)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
-
-/** What the message being written will do. */
-@Composable
-fun ArmedChip(a: Armed, onClear: () -> Unit) {
-    val c = Fetch.colors
-    val (kind, detail) = when (a) {
-        is Armed.Sealed -> EffectKind.SEALED to "password set"
-        is Armed.Bomb -> EffectKind.BOMB to digits(a.fuse)
-        is Armed.Capsule -> EffectKind.CAPSULE to "${Time.day(a.at)}, ${Time.clock(a.at)}"
-        Armed.Burn -> EffectKind.BURN to null
-        Armed.Quake -> EffectKind.QUAKE to null
-    }
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(kind.icon, null, tint = c.text, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(kind.label, style = Fetch.type.label, color = c.text)
-        if (detail != null) Text(" · $detail", style = Fetch.type.meta, color = c.textSecondary)
-        Spacer(Modifier.weight(1f))
-        IconBtn(FetchIcons.Close, "Send without the effect", onClear, size = 30.dp, iconSize = 14.dp)
-    }
-}
 
 @Composable
 fun UnsealDialog(hint: String, onTry: suspend (String) -> Boolean, onDismiss: () -> Unit) {
@@ -241,7 +148,7 @@ fun ScheduledSheet(items: List<ScheduledEntity>, onEdit: (ScheduledEntity) -> Un
             items.forEach { s ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("${Time.day(s.at)}, ${Time.clock(s.at)}" + if (s.fxJson != null) " · with an effect" else "", style = Fetch.type.meta, color = c.textMuted)
+                        Text("${Time.day(s.at)}, ${Time.clock(s.at)}", style = Fetch.type.meta, color = c.textMuted)
                         Text(s.text, style = Fetch.type.body, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                     IconBtn(FetchIcons.Edit, "Take back and edit", { onEdit(s) }, iconSize = 16.dp)

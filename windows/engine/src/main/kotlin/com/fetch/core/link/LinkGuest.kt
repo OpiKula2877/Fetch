@@ -275,6 +275,7 @@ class LinkGuest @Inject constructor(
             seq.value = dao.state(SEQ)?.toLongOrNull() ?: -1
             back = dao.state(BACK).orEmpty()
             mark = dao.state(MARK).orEmpty()
+            dao.state(VERSIONS)?.substringAfter('|')?.let { phoneVersion.value = it }
             val last = dao.state(SEEN)?.toLongOrNull() ?: now()
             _state.update { it.copy(name = dao.state(NAME).orEmpty(), lastSeen = maxOf(it.lastSeen, last), left = if (back == LinkCopy.DONE) null else dao.state(LEFT)?.toLongOrNull() ?: 0) }
             calls.others = others
@@ -354,6 +355,7 @@ class LinkGuest @Inject constructor(
         val was = there
         heard.value = now()
         phoneBusy = m.busy
+        if (m.version.isNotEmpty()) phoneVersion.value = m.version
         engine.showTyping(m.typing)
         m.online?.let { all -> _online.value = all.mapValues { it.value.toSet() } }
         _state.update { it.copy(there = true, lastSeen = now()) }
@@ -377,11 +379,31 @@ class LinkGuest @Inject constructor(
 
     private val rows = Channel<LinkMsg.Rows>(Channel.UNLIMITED)
     private val again = LinkedHashSet<String>()
+    private val phoneVersion = MutableStateFlow("")
+    override val version: String get() = phoneVersion.value
+
+    /**
+     * Whoever has the older Fetch passes over what it doesn't know. So after an update on either side everything that
+     * came with newer versions is copied once more.
+     */
+    private suspend fun catchUp() {
+        val now = "${updates.installed}|${version.ifEmpty { return }}"
+        if (dao.state(VERSIONS) == now) return
+        val from = LinkTables.PARTS.indexOfFirst { it.name == "stories" }
+        // Still in the middle of the first copy, it gets there anyway.
+        if (back == LinkCopy.DONE || (back.substringBefore(':').toIntOrNull() ?: 0) > from) {
+            back = "$from:${Long.MAX_VALUE}"
+            dao.setState(BACK, back)
+        }
+        dao.setState(VERSIONS, now)
+    }
 
     private suspend fun pull() {
         var ask = now()
         while (true) {
             _state.first { it.there }
+            catchUp()
+            val knew = version
             ask++
             val lost = again.toList()
             val question = LinkMsg.Pull(ask, seq.value, back, lost)
@@ -391,7 +413,7 @@ class LinkGuest @Inject constructor(
                 _state.first { it.there }
                 road?.send(question)
                 answer = withTimeoutOrNull(if (back == LinkCopy.DONE) 40_000 else 20_000) { var r = rows.receive(); while (r.ask != ask) r = rows.receive(); r }
-                if (answer == null && again.size != lost.size) break
+                if (answer == null && (again.size != lost.size || version != knew)) break
             }
             val r = answer ?: continue
             val taken = try {
@@ -490,7 +512,6 @@ class LinkGuest @Inject constructor(
             is Act.Edit -> listOf(row("messages", a.message))
             is Act.DeleteForAll -> listOf(row("messages", a.message))
             is Act.DeleteForMe -> listOf(row("messages", a.message))
-            is Act.OpenBurning -> listOf(row("messages", a.message))
             is Act.React -> listOf(row("reactions", a.message, identity.me.sign, a.emoji))
             is Act.Mute -> listOf(row("conversations", a.conversation))
             is Act.Pin -> listOf(row("conversations", a.conversation))
@@ -507,6 +528,10 @@ class LinkGuest @Inject constructor(
             is Act.DropClip -> listOf(row("clips", a.id))
             is Act.RenameClip -> listOf(row("clips", a.id))
             is Act.ForgetCall -> listOf(row("calls", a.id))
+            is Act.PostStory -> listOf(row("stories", a.story.id))
+            is Act.LikeStory -> listOf(row("stories", a.id))
+            is Act.Comment -> listOf(row("story_notes", a.id))
+            is Act.DropComment -> listOf(row("story_notes", a.id))
             else -> emptyList()
         }
     }
@@ -586,6 +611,7 @@ class LinkGuest @Inject constructor(
             LinkMsg.News.Kind.CONTACT -> notifier.contactRequest(n.id, n.title)
             LinkMsg.News.Kind.JOIN -> notifier.joinRequest(n.id, n.title, n.text)
             LinkMsg.News.Kind.SERVER -> notifier.serverNews(n.id, n.title, n.text)
+            LinkMsg.News.Kind.STORY -> notifier.story(n.id, n.title, if (s.notificationPreview) n.text else "Open Fetch to see it")
             else -> Unit
         }
     }
@@ -617,6 +643,7 @@ class LinkGuest @Inject constructor(
         private const val BACK = "back"
         private const val LEFT = "left"
         private const val MARK = "mark"
+        private const val VERSIONS = "versions"
         private const val PRINT = "print"
         private const val NAME = "name"
         private const val RELAYS = "relays"

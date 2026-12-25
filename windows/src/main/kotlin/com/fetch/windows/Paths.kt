@@ -40,4 +40,6 @@ sealed interface Goal {
     data class Server(val id: String) : Goal
     data object Contacts : Goal
     data object Update : Goal
+    /** One of our stories, or MessagingEngine.MOMENTS. */
+    data class Story(val id: String) : Goal
 }

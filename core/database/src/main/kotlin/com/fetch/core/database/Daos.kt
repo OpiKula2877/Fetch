@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -55,6 +56,9 @@ interface ContactDao {
     /** From now on [hidden] don't get our stories and everybody else does. */
     @Query("UPDATE contacts SET noStories = (id IN (:hidden)) WHERE COALESCE(noStories, 0) != (id IN (:hidden))")
     suspend fun setNoStories(hidden: List<String>)
+
+    @Query("UPDATE contacts SET speaks = :level WHERE id = :id")
+    suspend fun setSpeaks(id: String, level: Int)
 }
 
 @Dao
@@ -271,12 +275,6 @@ interface MessageDao {
 
     // Effects
 
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx IN ('nuke', 'sweep') AND deleted = 0")
-    fun observeBlasts(conversationId: String): Flow<List<MessageEntity>>
-
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx IN ('nuke', 'sweep') AND deleted = 0")
-    suspend fun blasts(conversationId: String): List<MessageEntity>
-
     /** Whether we ever wrote there. */
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE conversationId = :conversationId AND mine = 1 AND kind != 'SYSTEM')")
     suspend fun wroteTo(conversationId: String): Boolean
@@ -293,22 +291,21 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND fx = 'move' AND fxRef = :game AND deleted = 0")
     suspend fun moves(conversationId: String, game: String): List<MessageEntity>
 
-    /** Bombs in a server's rooms that have gone off. */
-    @Query("SELECT * FROM messages WHERE conversationId LIKE 'srv:' || :serverId || ':%' AND fx = 'bomb' AND expiresAt IS NOT NULL AND expiresAt <= :now")
-    suspend fun blownIn(serverId: String, now: Long): List<MessageEntity>
+    @Query("SELECT * FROM messages WHERE fx IN (:kinds) AND deleted = 0")
+    suspend fun ofKinds(kinds: Collection<String>): List<MessageEntity>
 
-    @Query("SELECT MIN(expiresAt) FROM messages WHERE conversationId LIKE 'srv:' || :serverId || ':%' AND fx = 'bomb' AND expiresAt IS NOT NULL")
-    suspend fun nextBlowIn(serverId: String): Long?
+    @Update
+    suspend fun update(all: List<MessageEntity>)
+
+    /** Messages in a server's rooms whose time is over. */
+    @Query("SELECT * FROM messages WHERE conversationId LIKE 'srv:' || :serverId || ':%' AND expiresAt IS NOT NULL AND expiresAt <= :now")
+    suspend fun endedIn(serverId: String, now: Long): List<MessageEntity>
+
+    @Query("SELECT MIN(expiresAt) FROM messages WHERE conversationId LIKE 'srv:' || :serverId || ':%' AND expiresAt IS NOT NULL")
+    suspend fun nextEndIn(serverId: String): Long?
 
     @Query("UPDATE messages SET body = '', deleted = 1, attachmentJson = NULL, extraJson = NULL, pinnedAt = NULL, expiresAt = NULL WHERE id = :id")
-    suspend fun blowUp(id: String)
-
-    @Query("UPDATE messages SET readAt = COALESCE(readAt, :now), expiresAt = :until WHERE id = :id AND expiresAt IS NULL")
-    suspend fun light(id: String, now: Long, until: Long)
-
-    /** Everybody read it: only the fact that it was there remains. */
-    @Query("UPDATE messages SET extraJson = NULL, fxAt = :at WHERE id = :id")
-    suspend fun burnOut(id: String, at: Long)
+    suspend fun end(id: String)
 
     /** Events to come, soonest first. [serverId] limits them to one server. */
     @Query("SELECT * FROM messages WHERE fx = 'event' AND deleted = 0 AND fxAt > :now AND (:serverId IS NULL OR conversationId LIKE 'srv:' || :serverId || ':%') ORDER BY fxAt")
@@ -669,11 +666,58 @@ interface StoryDao {
     @Query("DELETE FROM stories WHERE authorId = :author")
     suspend fun deleteOf(author: String)
 
+    @Query("SELECT * FROM stories WHERE authorId = :author AND gone = 0 AND until > :now ORDER BY at")
+    suspend fun of(author: String, now: Long): List<StoryEntity>
+
+    @Query("UPDATE stories SET liked = :on WHERE id = :id AND COALESCE(liked, 0) != :on")
+    suspend fun like(id: String, on: Boolean): Int
+
+    @Query("UPDATE story_views SET liked = :on WHERE storyId = :id AND viewerId = :who AND COALESCE(liked, 0) != :on")
+    suspend fun liked(id: String, who: String, on: Boolean): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun view(v: StoryViewEntity): Long
 
     @Query("DELETE FROM story_views WHERE storyId IN (:ids)")
     suspend fun deleteViews(ids: List<String>)
+
+    // comments
+
+    @Query("SELECT * FROM story_notes WHERE gone = 0 ORDER BY at, id")
+    fun observeNotes(): Flow<List<StoryNoteEntity>>
+
+    @Query("SELECT * FROM story_notes WHERE id = :id")
+    suspend fun note(id: String): StoryNoteEntity?
+
+    @Query("SELECT * FROM story_notes WHERE storyId = :story ORDER BY at, id")
+    suspend fun notes(story: String): List<StoryNoteEntity>
+
+    @Upsert
+    suspend fun put(n: StoryNoteEntity)
+
+    @Query("DELETE FROM story_notes WHERE storyId IN (:ids)")
+    suspend fun deleteNotes(ids: List<String>)
+
+    @Query("DELETE FROM story_notes WHERE authorId = :author")
+    suspend fun deleteNotesOf(author: String)
+
+    /** Comments can arrive before their story, and stay behind when it never comes. */
+    @Query("DELETE FROM story_notes WHERE at < :before AND storyId NOT IN (SELECT id FROM stories)")
+    suspend fun deleteStrayNotes(before: Long)
+
+    // days with a photo
+
+    @Query("SELECT * FROM streaks")
+    fun observeStreaks(): Flow<List<StreakEntity>>
+
+    @Query("SELECT * FROM streaks WHERE id = :id")
+    suspend fun streak(id: String): StreakEntity?
+
+    @Upsert
+    suspend fun put(s: StreakEntity)
+
+    @Query("DELETE FROM streaks WHERE id = :id")
+    suspend fun deleteStreak(id: String)
 }
 
 @Dao

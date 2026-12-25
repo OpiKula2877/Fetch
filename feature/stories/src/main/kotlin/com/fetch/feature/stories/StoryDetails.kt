@@ -71,7 +71,7 @@ internal fun StoryDetails(m: Making, d: Draft, art: Art, vm: StoriesViewModel, o
     Column(Modifier.fillMaxSize().testTag("story_details"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(FetchIcons.Back, "Back to the photo", onBack, tint = c.text, enabled = !m.busy)
-            Text("New story", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(start = 4.dp))
+            Text(if (m.moment) "Photo of the day" else "New story", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(start = 4.dp))
         }
         Column(Modifier.weight(1f).widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -81,6 +81,13 @@ internal fun StoryDetails(m: Making, d: Draft, art: Art, vm: StoriesViewModel, o
                     FetchTextField(m.about, { m.about = it.take(Body.Story.MAX_ABOUT) }, label = "Description", placeholder = "Optional", singleLine = false, minLines = 3, maxLines = 5)
                 }
             }
+            if (m.moment) {
+                val all = friends.orEmpty(); val sees = all.count { !it.hidden }
+                Text(
+                    "It stays for 24 hours. " + when { all.isEmpty() -> "Friends you add in the meantime will see it."; sees == all.size -> "All your friends see it."; else -> "Friends you left out of stories don't get it: $sees of ${all.size} see it." },
+                    style = Fetch.type.small, color = c.textSecondary,
+                )
+            } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("How long it stays", style = Fetch.type.label, color = c.textSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -111,6 +118,7 @@ internal fun StoryDetails(m: Making, d: Draft, art: Art, vm: StoriesViewModel, o
                     }
                     if (!all.isNullOrEmpty()) Icon(FetchIcons.ChevronRight, null, tint = c.icon, modifier = Modifier.size(14.dp))
                 }
+            }
             }
             Spacer(Modifier.height(4.dp))
         }

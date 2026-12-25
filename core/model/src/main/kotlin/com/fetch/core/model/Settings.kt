@@ -75,8 +75,6 @@ data class AppSettings(
     val turnUser: String = "",
     /** Send calls only through the TURN server, so the other side never sees our address. */
     val hideAddress: Boolean = false,
-    /** White flash and red blinking of a nuke. Off for those whom flashing lights hurt. */
-    val nukeFlash: Boolean = true,
     /** Hand files on to other people in a chat only over Wi-Fi. */
     val shareOnWifi: Boolean = true,
     /** Ask GitHub once a day whether there is a newer version. */

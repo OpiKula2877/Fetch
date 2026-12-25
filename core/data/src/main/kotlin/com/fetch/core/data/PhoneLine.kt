@@ -1,7 +1,9 @@
 package com.fetch.core.data
 
 import com.fetch.core.protocol.Act
+import com.fetch.core.data.engine.FetchException
 import com.fetch.core.protocol.LinkMsg
+import com.fetch.core.protocol.Versions
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,8 +23,15 @@ interface Phone {
     suspend fun load(kind: String, id: String): ByteArray?
     /** Somebody has Fetch open here, so contacts may see them online. */
     fun active(on: Boolean)
+    /** The version of Fetch on the phone. Empty until it has said so. */
+    val version: String
     /** Members seen lately, by server. */
     val online: Flow<Map<String, Set<String>>>
+}
+
+/** An older phone would pass over what it doesn't know, without a word. */
+fun Phone.needs(since: String) {
+    if (version.isEmpty() || Versions.newer(since, version)) throw FetchException("Update Fetch on your phone first")
 }
 
 /** Where a linked computer and its phone hook in. On an account of its own, and one without computers, both are empty. */

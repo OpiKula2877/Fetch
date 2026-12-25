@@ -3,6 +3,7 @@ package com.fetch.feature.contacts
 import com.fetch.core.designsystem.plateAround
 import com.fetch.core.designsystem.spills
 import com.fetch.core.designsystem.SpillHost
+import com.fetch.core.designsystem.StreakFigures
 import com.fetch.core.designsystem.scenery
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.ProfileHeader
@@ -51,6 +52,7 @@ import com.fetch.core.model.ContactState
 @Composable
 fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit, onCall: (contactId: String, video: Boolean) -> Unit, vm: ContactDetailViewModel = hiltViewModel()) {
     val contact by vm.contact.collectAsStateWithLifecycle()
+    val run by vm.run.collectAsStateWithLifecycle()
     val c = Fetch.colors
     var naming by remember { mutableStateOf(false) }
     var confirmBlock by remember { mutableStateOf(false) }
@@ -88,6 +90,13 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
                     color = c.textSecondary,
                 )
                 else -> {}
+            }
+            run?.takeIf { p.state == ContactState.ACCEPTED }?.let { s ->
+                Spacer(Modifier.height(24.dp))
+                Panel { Column(Modifier.padding(16.dp)) {
+                    Text("// photos of the day", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(bottom = 12.dp))
+                    StreakFigures(vm.current(s), s.most, s.seen)
+                } }
             }
             if (p.state == ContactState.ACCEPTED) {
                 Spacer(Modifier.height(24.dp))

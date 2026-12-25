@@ -122,6 +122,17 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
         runCatching { manager.notify(serverId, id, n) }
     }
 
+    override fun story(id: String, title: String, text: String) {
+        val intent = Intent(context, HomeActivity::class.java)
+            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(HomeActivity.EXTRA_STORY, id)
+        val open = PendingIntent.getActivity(context, "story$id".hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle(title)
+            .setContentText(text).setContentIntent(open).setAutoCancel(true).build()
+        // A heart must not push a comment away.
+        runCatching { manager.notify("story", (id + title).hashCode(), n) }
+    }
+
     override fun cancelServer(serverId: String) {
         runCatching { manager.activeNotifications.filter { it.tag == serverId }.forEach { manager.cancel(it.tag, it.id) } }
     }

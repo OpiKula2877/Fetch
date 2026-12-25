@@ -18,33 +18,9 @@ import kotlinx.serialization.Serializable
 data class FxW(@SerialName("k") val kind: String, @SerialName("d") val data: String = "")
 
 sealed interface Fx : MessageEffect {
-    /** Words nobody can read without the password, not even the phone that hosts the server. */
+    /** Words nobody can read without the password, not even the phone that hosts the server. Up to 1.3.2; since then they can only be opened. */
     @Serializable
     data class Sealed(@SerialName("s") val salt: Bytes, @SerialName("d") val data: Bytes, @SerialName("h") val hint: String = "") : Fx
-
-    /** Blows up at [at], on every phone, with the message. */
-    @Serializable
-    data class Bomb(val text: String, val at: Long) : Fx
-
-    /** Opens at [at]. The app keeps it shut; it isn't encrypted against its reader. */
-    @Serializable
-    data class Capsule(val text: String, val at: Long) : Fx
-
-    /** Gone [seconds] after somebody opened it. */
-    @Serializable
-    data class Burn(val text: String, @SerialName("s") val seconds: Int = 10) : Fx
-
-    /** Shakes the chat it lands in. */
-    @Serializable
-    data object Quake : Fx
-
-    /** Blows away everything written before [at]. Nothing is deleted. */
-    @Serializable
-    data class Nuke(val at: Long) : Fx
-
-    /** Takes [targets] back: before the blast it defuses them, afterwards the messages return. */
-    @Serializable
-    data class Sweep(@SerialName("g") val targets: List<String>) : Fx
 
     /** A picture without a bubble. [size] is its side in dp; [sheet] its frames if it moves. */
     @Serializable
@@ -81,18 +57,10 @@ sealed interface Fx : MessageEffect {
     data class Link(@SerialName("u") val url: String, @SerialName("n") val title: String, @SerialName("ab") val about: String = "", @SerialName("p") val picture: Bytes? = null) : Fx
 
     /** Words that must not leak into previews, search, forwards or old versions. */
-    val secret: Boolean get() = this is Sealed || this is Bomb || this is Capsule || this is Burn
+    val secret: Boolean get() = this is Sealed
 
     companion object {
         const val SEALED = "sealed"
-        const val BOMB = "bomb"
-        /** Hid the words until they were rubbed clear, up to 1.2.1. Now they are just words. */
-        const val INK = "ink"
-        const val CAPSULE = "capsule"
-        const val BURN = "burn"
-        const val QUAKE = "quake"
-        const val NUKE = "nuke"
-        const val SWEEP = "sweep"
         const val STICKER = "sticker"
         const val CLIP = "clip"
         const val ROUND = "round"
@@ -103,9 +71,6 @@ sealed interface Fx : MessageEffect {
         const val THEME = "theme"
         const val LINK = "link"
 
-        /** A nuke or a bomb may tick this long. */
-        const val MIN_FUSE = 5_000L
-        const val MAX_FUSE = 30L * 86_400_000
         const val MIN_STICKER = 64
         const val MAX_STICKER = 280
 
@@ -121,11 +86,6 @@ sealed interface Fx : MessageEffect {
         /** What phones without this kind show, and what lists and notifications say. */
         fun fallback(f: Fx, text: String = ""): String = when (f) {
             is Sealed -> "Sealed message"
-            is Bomb -> "Message with a timer"
-            is Capsule -> "Time capsule"
-            is Burn -> "Burns after reading"
-            is Nuke -> "<NUKE>"
-            is Sweep -> "<SWEEP_TIME>"
             is Event -> "Event: ${f.title}"
             is Game -> Games.name(f.game)
             is Move -> "Played a move"
@@ -138,8 +98,7 @@ sealed interface Fx : MessageEffect {
 /** Apart from [Fx], whose own setup must not wait for that of its kinds. */
 private object FxKinds {
     val all: Map<String, KSerializer<out Fx>> = mapOf(
-        Fx.SEALED to Fx.Sealed.serializer(), Fx.BOMB to Fx.Bomb.serializer(), Fx.CAPSULE to Fx.Capsule.serializer(),
-        Fx.BURN to Fx.Burn.serializer(), Fx.QUAKE to Fx.Quake.serializer(), Fx.NUKE to Fx.Nuke.serializer(), Fx.SWEEP to Fx.Sweep.serializer(),
+        Fx.SEALED to Fx.Sealed.serializer(),
         Fx.STICKER to Fx.Sticker.serializer(), Fx.CLIP to Fx.Clip.serializer(), Fx.ROUND to Fx.Round.serializer(), Fx.FILE to Fx.File.serializer(),
         Fx.EVENT to Fx.Event.serializer(), Fx.GAME to Fx.Game.serializer(), Fx.MOVE to Fx.Move.serializer(), Fx.THEME to Fx.Theme.serializer(),
         Fx.LINK to Fx.Link.serializer(),
@@ -148,12 +107,6 @@ private object FxKinds {
 
 fun Fx.wire(): FxW = when (this) {
     is Fx.Sealed -> pack(Fx.SEALED, Fx.Sealed.serializer(), this)
-    is Fx.Bomb -> pack(Fx.BOMB, Fx.Bomb.serializer(), this)
-    is Fx.Capsule -> pack(Fx.CAPSULE, Fx.Capsule.serializer(), this)
-    is Fx.Burn -> pack(Fx.BURN, Fx.Burn.serializer(), this)
-    Fx.Quake -> FxW(Fx.QUAKE)
-    is Fx.Nuke -> pack(Fx.NUKE, Fx.Nuke.serializer(), this)
-    is Fx.Sweep -> pack(Fx.SWEEP, Fx.Sweep.serializer(), this)
     is Fx.Sticker -> pack(Fx.STICKER, Fx.Sticker.serializer(), this)
     is Fx.Clip -> pack(Fx.CLIP, Fx.Clip.serializer(), this)
     Fx.Round -> FxW(Fx.ROUND)
@@ -181,44 +134,37 @@ object Rsvp {
     val all = listOf(YES, MAYBE, NO)
 }
 
-/** Who a message counts on when it changes a whole chat. */
-object Blasts {
-    /** A nuke whose clock makes sense for a message written at [sentAt]. A minute of slack covers clocks that disagree. */
-    fun plausible(at: Long, sentAt: Long) = at >= sentAt && at - sentAt <= Fx.MAX_FUSE + 60_000
+/**
+ * Kinds of messages there were up to 1.3.2: bombs, capsules, messages that burned, earthquakes, nukes and what took
+ * them back. Friends with an older version still send them, and old chats have them. Now they are just their words.
+ */
+object Retired {
+    const val BOMB = "bomb"
+    private const val CAPSULE = "capsule"
+    private const val BURN = "burn"
+    val kinds = setOf(BOMB, CAPSULE, BURN, "ink", "quake", "nuke", "sweep")
 
-    data class Nuke(val id: String, val at: Long, val sentAt: Long, val swept: Boolean) {
-        fun ticking(now: Long) = !swept && now < at
-        fun blown(now: Long) = !swept && now >= at
-    }
+    /** [text] is null when the words stand in the message itself. A bomb is gone at [until]; what burned goes [seconds] after it was read. */
+    class Was(val text: String?, val until: Long? = null, val seconds: Long = 0)
 
-    /** [nukes] as (id, at, sentAt). A sweep may arrive before the nuke it takes back. */
-    fun settle(nukes: List<Triple<String, Long, Long>>, sweeps: List<Fx.Sweep>): List<Nuke> {
-        val swept = sweeps.flatMap { it.targets }.toSet()
-        return nukes.map { (id, at, sent) -> Nuke(id, at, sent, id in swept) }.sortedBy { it.at }
-    }
+    @Serializable
+    private class Inside(val text: String? = null, val at: Long? = null)
 
-    /** Messages written up to this moment are blown away; 0 when nothing was. */
-    fun gone(all: List<Nuke>, now: Long): Long = all.filter { it.blown(now) }.maxOfOrNull { it.at } ?: 0
-
-    private val COMMAND = Regex("""<\s*NUKE(?:\s+(\d{1,7})\s*([smhd]))?\s*>""", RegexOption.IGNORE_CASE)
-    private val SWEEP = Regex("""<\s*SWEEP[_ ]TIME\s*>""", RegexOption.IGNORE_CASE)
-
-    sealed interface Command {
-        /** [fuse] in milliseconds, or null when the time has yet to be picked. */
-        data class Nuke(val fuse: Long?) : Command
-        data object Sweep : Command
-    }
-
-    /** Reads a typed command. Only a message that is nothing else counts. */
-    fun command(text: String): Command? {
-        val t = text.trim()
-        if (SWEEP.matches(t)) return Command.Sweep
-        val m = COMMAND.matchEntire(t) ?: return null
-        val n = m.groupValues[1].toLongOrNull() ?: return Command.Nuke(null)
-        val unit = when (m.groupValues[2].lowercase()) { "s" -> 1_000L; "m" -> 60_000L; "h" -> 3_600_000L; else -> 86_400_000L }
-        return Command.Nuke((n * unit).coerceIn(Fx.MIN_FUSE, Fx.MAX_FUSE))
+    /** What [w] was, or null if it isn't one of these. */
+    fun of(w: FxW?): Was? {
+        if (w == null || w.kind !in kinds) return null
+        val i = runCatching { WireJson.decodeFromString(Inside.serializer(), w.data.ifEmpty { "{}" }) }.getOrNull()
+        return when (w.kind) {
+            BOMB -> Was(i?.text, i?.at)
+            CAPSULE -> Was(i?.text)
+            BURN -> Was(i?.text, seconds = 60)
+            else -> Was(null)
+        }
     }
 }
+
+/** Without a kind that is no more. */
+fun Body.Text.plain(): Body.Text = Retired.of(fxw)?.let { copy(text = it.text ?: text, fxw = null) } ?: this
 
 /** Password-sealed words: Argon2id stretches the password, XChaCha20-Poly1305 locks the text. */
 object Sealing {

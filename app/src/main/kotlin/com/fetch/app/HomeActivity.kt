@@ -68,6 +68,7 @@ class HomeActivity : FragmentActivity() {
     @Inject lateinit var lock: LockRepository
     @Inject lateinit var calls: CallManager
     @Inject lateinit var servers: ServerRepository
+    @Inject lateinit var stories: com.fetch.core.data.StoryRepository
 
     /** Conversation to open, from a notification tap. */
     private val pendingConversation = MutableStateFlow<String?>(null)
@@ -86,6 +87,7 @@ class HomeActivity : FragmentActivity() {
             pendingConversation.value = intent?.getStringExtra(EXTRA_CONVERSATION)
             pendingServer.value = intent?.getStringExtra(EXTRA_SERVER)
             pendingUpdate.value = intent?.getBooleanExtra(EXTRA_UPDATE, false) == true
+            stories.wanted.value = intent?.getStringExtra(EXTRA_STORY)
         }
         val app = application as FetchApp
         val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -122,6 +124,7 @@ class HomeActivity : FragmentActivity() {
                         pendingConversation = pendingConversation,
                         pendingServer = pendingServer,
                         pendingUpdate = pendingUpdate,
+                        pendingStory = stories.wanted,
                         isForum = ::isForum,
                         onIdentityReady = app::onIdentityReady,
                         onRestart = { FetchApp.restart(this@HomeActivity) },
@@ -181,12 +184,14 @@ class HomeActivity : FragmentActivity() {
         intent.getStringExtra(EXTRA_CONVERSATION)?.let { pendingConversation.value = it }
         intent.getStringExtra(EXTRA_SERVER)?.let { pendingServer.value = it }
         if (intent.getBooleanExtra(EXTRA_UPDATE, false)) pendingUpdate.value = true
+        intent.getStringExtra(EXTRA_STORY)?.let { stories.wanted.value = it }
     }
 
     companion object {
         const val EXTRA_CONVERSATION = "conversationId"
         const val EXTRA_SERVER = "serverId"
         const val EXTRA_UPDATE = "update"
+        const val EXTRA_STORY = "story"
     }
 }
 

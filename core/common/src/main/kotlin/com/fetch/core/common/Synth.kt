@@ -22,38 +22,6 @@ object Synth {
 
     private fun tone(f: Double, t: Double) = sin(2 * PI * f * t)
 
-    /** One warning a second, for the last [seconds]. */
-    fun alarm(seconds: Int = 3) = make(seconds.toDouble()) { t ->
-        val b = t % 1.0
-        if (b > 0.42) 0.0 else tanh(2.2 * tone(if (b < 0.21) 932.0 else 698.0, t)) * 0.5
-    }
-
-    /** A blast close to the head: the thump, then only ringing ears. */
-    fun blast(): ShortArray {
-        val r = Random(7)
-        var low = 0.0
-        return make(4.6) { t ->
-            low += (r.nextDouble(-1.0, 1.0) - low) * 0.06
-            val boom = (low * 4 + tone(46 * exp(-t * 1.5) + 24, t)) * exp(-t * 3.2)
-            val ring = (tone(4_180.0, t) * 0.75 + tone(5_230.0, t) * 0.25) * min(1.0, t * 5) * exp(-t * 0.75) * 0.34
-            tanh(boom * 1.6) * 0.8 + ring
-        }
-    }
-
-    /** A small one, for a single message. */
-    fun pop(): ShortArray {
-        val r = Random(3)
-        var low = 0.0
-        return make(0.7) { t -> low += (r.nextDouble(-1.0, 1.0) - low) * 0.22; tanh((low * 3 + tone(90 * exp(-t * 6) + 30, t)) * exp(-t * 7) * 1.4) * 0.7 }
-    }
-
-    /** Everything runs backwards. */
-    fun rewind() = make(1.7) { t ->
-        val k = t / 1.7
-        val f = 160 * 9.0.pow(k)
-        (tone(f, t) * 0.4 + tone(f * 1.5, t) * 0.2) * (0.6 + 0.4 * tone(11 + 20 * k, t)) * k.pow(1.3)
-    }
-
     private fun saw(f: Double, t: Double) = 2 * (f * t - kotlin.math.floor(f * t + 0.5))
 
     /** Notes one after another: frequency, start, length. */

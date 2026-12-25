@@ -102,6 +102,7 @@ class News(private val tones: Tones, private val free: () -> Boolean = Win::undi
         override fun contactRequest(contactId: String, name: String) = tell(Item(account, contactId, "Contact request", listOf("$name wants to connect"), null, Goal.Contacts))
         override fun joinRequest(serverId: String, serverName: String, name: String) = tell(Item(account, serverId, "$name wants to join", listOf(serverName), null, Goal.Server(serverId)))
         override fun serverNews(serverId: String, title: String, text: String) = tell(Item(account, serverId, title, listOf(text), null, Goal.Server(serverId)))
+        override fun story(id: String, title: String, text: String) = tell(Item(account, "story:$id$title", title, listOf(text), null, Goal.Story(id)))
         override fun cancel(conversationId: String) { drop(account, conversationId); drop(account, "missed:$conversationId") }
         override fun cancelServer(serverId: String) = drop(account, serverId)
     }

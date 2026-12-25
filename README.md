@@ -2,7 +2,7 @@
 
 <p align="center">Private messages, calls and servers without a company in the middle.</p>
 
-Fetch is a messenger for Android and Windows that has no central server and needs no phone number, email or sign-up. Messages are end-to-end encrypted on your own device and travel through public Nostr relays, which can't read them. You add people with a code and a password or by scanning a QR code, and a 20-character safety code shows that nobody is listening in. Chats and groups have replies, threads, reactions, photos, voice messages, disappearing messages and a notice when someone takes a screenshot. You can also run a whole server from your own phone or computer, with text, voice and forum rooms, roles, polls, custom emoji and stickers. Private rooms are encrypted with a key of their own that only the chosen members ever get. Voice calls, video calls and screen sharing go straight from one device to the other. Bots you build without code, moving backdrops, profile banners and server themes make the place yours.
+Fetch is a messenger for Android and Windows that has no central server and needs no phone number, email or sign-up. Messages are end-to-end encrypted on your own device and travel through public Nostr relays, which can't read them. You add people with a code and a password or by scanning a QR code, and a 20-character safety code shows that nobody is listening in. Chats and groups have replies, threads, reactions, photos, voice messages, disappearing messages and a notice when someone takes a screenshot. Stories show your friends a photo for anything from an hour to 30 days, with filters, text, stickers and sound. They are encrypted for each friend, and you see who looked, who liked it and what they wrote under it. Once a day you can post a photo of your day and keep a streak going with your friends. You can also run a whole server from your own phone or computer, with text, voice and forum rooms, roles, polls, custom emoji and stickers. Private rooms are encrypted with a key of their own that only the chosen members ever get. Voice calls, video calls and screen sharing go straight from one device to the other. Bots you build without code, moving backdrops, profile banners and server themes make the place yours.
 
 On a computer, Fetch can have accounts of its own, several in one window, or be linked to your phone. A linked computer gets a copy of your chats and sends everything through the phone, so your keys never leave it. The phone has to be on and connected for that.
 
@@ -12,11 +12,11 @@ On a computer, Fetch can have accounts of its own, several in one window, or be 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/windows-chat.webp" alt="Fetch for Windows: chats, an open chat and the profile of the person in it"></td>
+    <td width="50%"><img src="docs/screenshots/windows-chat.webp" alt="Fetch for Windows: stories and chats, an open chat and the profile of the person in it"></td>
     <td width="50%"><img src="docs/screenshots/windows-server.webp" alt="Fetch for Windows: a server room with a poll and the list of members"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Chats, with the other person beside them</sub></td>
+    <td align="center"><sub>Stories and chats, with the other person beside them</sub></td>
     <td align="center"><sub>A server and its members</sub></td>
   </tr>
 </table>
@@ -37,16 +37,28 @@ On a computer, Fetch can have accounts of its own, several in one window, or be 
     <td align="center"><sub>Private room with its own key</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/chats.webp" alt="The list of chats over a moving backdrop"></td>
+    <td><img src="docs/screenshots/chats.webp" alt="Rings of stories above the list of chats, over a moving backdrop"></td>
     <td><img src="docs/screenshots/profile.webp" alt="A profile with a cat that reaches out of its banner, and a safety code"></td>
     <td><img src="docs/screenshots/banners.webp" alt="Choosing colours, a banner and a frame for a profile"></td>
     <td><img src="docs/screenshots/appearance.webp" alt="The Appearance page with its colour fields and backdrops"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Chats, over a moving backdrop</sub></td>
+    <td align="center"><sub>Stories and chats, over a moving backdrop</sub></td>
     <td align="center"><sub>Profile and safety code</sub></td>
     <td align="center"><sub>Colours, banners and frames</sub></td>
     <td align="center"><sub>Any accent, any backdrop</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/moments.webp" alt="Photos of the day: a streak of 12 days, the time left today and the photos of two friends"></td>
+    <td><img src="docs/screenshots/story.webp" alt="A friend's story: a duck on a lake with the words out of office"></td>
+    <td><img src="docs/screenshots/comments.webp" alt="Three comments under a story"></td>
+    <td><img src="docs/screenshots/story-filters.webp" alt="The story editor with a row of filters under a photo of pyramids"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>A photo a day, and your streak</sub></td>
+    <td align="center"><sub>A friend's story</sub></td>
+    <td align="center"><sub>Comments</sub></td>
+    <td align="center"><sub>Filters, text, stickers and sound</sub></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/video-call.webp" alt="A video call with its controls folded into one button"></td>

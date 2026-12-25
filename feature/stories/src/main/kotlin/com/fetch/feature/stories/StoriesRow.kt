@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +52,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fetch.core.data.Moments
 import com.fetch.core.data.StoryRing
+import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
@@ -59,6 +63,7 @@ import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.NoticeDialog
 import com.fetch.core.designsystem.rightClick
+import com.fetch.core.protocol.Streaks
 import com.fetch.feature.conversation.SnapScreen
 
 /** Rings of everybody who shows something, ours first, and everything that opens from them. */
@@ -68,11 +73,18 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     val me by vm.me.collectAsStateWithLifecycle()
     val rings by vm.rings.collectAsStateWithLifecycle()
     val mine by vm.mine.collectAsStateWithLifecycle()
+    val moments by vm.moments.collectAsStateWithLifecycle()
+    val wanted by vm.wanted.collectAsStateWithLifecycle()
+    var daily by remember { mutableStateOf(false) }
+    /** The comments of this one are asked for. */
+    var first by remember { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf(false) }
+    /** What is being added is the photo of the day. */
+    var today by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val fonts = LocalFontFamilyResolver.current
-    fun make(photo: Uri) = vm.make(photo, fonts) { problem = it }
+    fun make(photo: Uri) = vm.make(photo, fonts, today) { problem = it }
     /** What the viewer goes through. It keeps its order while somebody looks. */
     var shown by remember { mutableStateOf<Pair<List<StoryRing>, Int>?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) make(it) }
@@ -81,20 +93,64 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     val own = StoryRing(me?.id.orEmpty(), true, "Your story", me?.profile?.avatar, mine)
     Column(Modifier.background(c.veil).testTag("stories")) {
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { asking = true }) { if (mine.isEmpty()) asking = true else shown = listOf(own) to 0 } }
+            item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { today = false; asking = true }) { if (mine.isEmpty()) { today = false; asking = true } else shown = listOf(own) to 0 } }
+            item(key = "daily") { moments?.let { m -> Daily(m, vm.today()) { daily = true } } }
             items(rings, key = { it.authorId }) { r -> Ring(r, r.name, Modifier.animateItem()) { shown = rings to rings.indexOf(r).coerceAtLeast(0) } }
         }
         Hairline()
     }
 
+    LaunchedEffect(wanted, moments, mine) {
+        val to = wanted ?: return@LaunchedEffect
+        if (moments == null) return@LaunchedEffect
+        if (to == MessagingEngine.MOMENTS) daily = true
+        // It may have ended since.
+        else if (mine.any { it.id == to }) { first = to; shown = listOf(own) to 0 }
+        vm.wanted.value = null
+    }
+
+    if (daily) moments?.let { m ->
+        MomentsScreen(m, vm, onAdd = { today = true; asking = true }, onOpen = { f ->
+            val all = if (f.ring.mine) listOf(f.ring) else m.friends.map { it.ring }.filter { it.stories.isNotEmpty() }
+            shown = all to all.indexOfFirst { it.authorId == f.ring.authorId }.coerceAtLeast(0)
+        }) { daily = false }
+    }
     if (asking) FetchSheet({ asking = false }) {
         ListRow("Take a photo", icon = FetchIcons.Camera, onClick = { asking = false; camera = true })
         ListRow("Choose a photo", icon = FetchIcons.Image, onClick = { asking = false; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
     }
     if (camera) SnapScreen(emptyList(), vm::newPhoto, { camera = false; make(Uri.fromFile(it)) }, {}, { problem = it }, { camera = false })
     vm.making?.let { StoryEditor(it, vm) }
-    shown?.let { (list, at) -> StoryViewer(list, at, vm, onChat = { shown = null; vm.chat(it, onOpenConversation) }, onAdd = { shown = null; asking = true }, onDismiss = { shown = null }) }
+    shown?.let { (list, at) -> StoryViewer(list, at, vm, onChat = { shown = null; first = null; daily = false; vm.chat(it, onOpenConversation) }, onAdd = { shown = null; first = null; today = false; asking = true }, onDismiss = { shown = null; first = null }, first = first) }
     problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
+}
+
+/** The way to the photos of the day, with the run we are in. Bright while friends have one we haven't seen. */
+@Composable
+private fun Daily(m: Moments, today: Long, onClick: () -> Unit) {
+    val c = Fetch.colors
+    val fresh = m.friends.any { it.ring.fresh }
+    val now = Streaks.current(m.mine.run, today, 0)
+    val missing = Streaks.phase(m.mine.run, today, 0) != Streaks.Phase.DONE
+    Column(
+        Modifier.width(70.dp).clearAndSetSemantics {
+            contentDescription = "Photos of the day, streak of $now" + if (fresh) ", new photos" else ""; role = Role.Button
+            onClick { onClick(); true }
+        }.combinedClickable(remember { MutableInteractionSource() }, null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.size(51.dp).clip(CircleShape).background(c.surfaceHigh).border(if (fresh) 2.dp else 0.5.dp, if (fresh) c.accent else c.stroke, CircleShape),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(FetchIcons.Flame, null, tint = if (missing) c.textMuted else c.accent, modifier = Modifier.size(if (now > 0) 17.dp else 21.dp))
+                if (now > 0) Text("$now", style = Fetch.type.label, color = c.text)
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text("Today", style = Fetch.type.label, color = if (fresh) c.text else c.textMuted, maxLines = 1)
+    }
 }
 
 /** A picture with a ring around it, one part for each story. */

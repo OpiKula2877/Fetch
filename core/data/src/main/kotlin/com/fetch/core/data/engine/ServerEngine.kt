@@ -142,11 +142,6 @@ class ServerEngine @Inject constructor(
             override suspend fun typing(conversationId: String, active: Boolean) = core.typing(conversationId, active)
             override suspend fun onProfileChanged() = core.profileChanged()
             override suspend fun myId(conversationId: String) = if (phone == null) core.keysIn(conversationId)?.identity?.sign else copy(conversationId)?.myId
-            override suspend fun mayBlast(conversationId: String): Boolean {
-                if (phone == null) return core.mayBlast(conversationId)
-                val row = copy(conversationId) ?: return false
-                return row.state()?.let { ServerRules.can(it, row.myId ?: identity.me.sign, Perm.NUKE) } == true
-            }
             override suspend fun onPresence(online: Boolean) {
                 core.setForeground(online)
                 core.announce(online)

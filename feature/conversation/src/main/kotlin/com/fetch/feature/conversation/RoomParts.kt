@@ -305,7 +305,7 @@ fun describe(m: Message): String {
         fx is Fx.Clip -> "Sound: ${fx.name}"
         fx is Fx.Round -> "Video message"
         fx is Fx.File -> fx.name
-        fx != null && (fx.secret || fx is Fx.Nuke || fx is Fx.Sweep || fx is Fx.Event || fx is Fx.Game) -> Fx.fallback(fx)
+        fx != null && (fx.secret || fx is Fx.Event || fx is Fx.Game) -> Fx.fallback(fx)
         else -> when (m.kind) {
             com.fetch.core.model.MessageKind.VOICE -> "Voice message"
             com.fetch.core.model.MessageKind.IMAGE -> m.body.ifBlank { "Photo" }

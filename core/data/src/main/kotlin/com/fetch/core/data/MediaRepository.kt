@@ -55,7 +55,10 @@ class MediaRepository @Inject constructor(
     private val db: FetchDatabase,
     private val line: PhoneLine,
 ) {
-    private val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build()
+    private val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).addInterceptor { chain ->
+        // Only servers we chose ourselves are asked for the time. Downloads go wherever somebody's message says.
+        chain.proceed(chain.request()).also { r -> if (r.request.method in OWN) r.headers.getDate("Date")?.let { engine.heard(it.time) } }
+    }.build()
     private val blossom = Blossom(http)
     private val dir: File get() = File(context.filesDir, "media").apply { mkdirs() }
 
@@ -297,6 +300,13 @@ class MediaRepository @Inject constructor(
         conversations.fillShared(conversationId, "image:${file.absolutePath}", conv.sharedAt)
     }
 
+    /** Asks a media server for the time. False if none can be reached. */
+    internal suspend fun askTime(): Boolean = withContext(Dispatchers.IO) {
+        val quick = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+        (listOf(settings.current().blossomServer) + Blossom.SERVERS).filter { it.isNotBlank() }.distinct()
+            .any { runCatching { quick.newCall(Request.Builder().url(it).head().build()).execute().close() }.isSuccess }
+    }
+
     /** Null if the server doesn't have it, or has something else. [most]: the most bytes worth waiting for. */
     internal fun download(url: String, key: ByteArray, hash: String?, most: Long = Long.MAX_VALUE): ByteArray? {
         val cipher = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
@@ -394,6 +404,7 @@ class MediaRepository @Inject constructor(
     }
 
     companion object {
+        private val OWN = setOf("PUT", "HEAD")
         /** Base64 is applied three times on the way out; above this an event would pass the 64 KB many relays allow. */
         const val INLINE_LIMIT = 20 * 1024
         const val MAX_IMAGE = 1600

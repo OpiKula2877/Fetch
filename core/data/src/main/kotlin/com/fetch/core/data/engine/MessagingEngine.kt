@@ -1,5 +1,15 @@
 package com.fetch.core.data.engine
 
+import com.fetch.core.data.needs
+import com.fetch.core.database.StreakEntity
+import com.fetch.core.database.StoryNoteEntity
+import com.fetch.core.protocol.Streaks
+import com.fetch.core.protocol.StreakW
+import com.fetch.core.protocol.NoteW
+import com.fetch.core.protocol.MomentW
+import com.fetch.core.protocol.Level
+import com.fetch.core.protocol.plain
+import com.fetch.core.protocol.Retired
 import com.fetch.core.common.Clock
 import com.fetch.core.common.SystemClock
 import com.fetch.core.common.formatDuration
@@ -49,7 +59,6 @@ import com.fetch.core.nostr.NostrEvent
 import com.fetch.core.nostr.Pace
 import com.fetch.core.nostr.RelayPool
 import com.fetch.core.protocol.Act
-import com.fetch.core.protocol.Blasts
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.ChatLook
 import com.fetch.core.protocol.ContactCode
@@ -126,8 +135,6 @@ internal interface RoomLink {
     suspend fun typing(conversationId: String, active: Boolean)
     suspend fun onProfileChanged()
     suspend fun onPresence(online: Boolean)
-    /** Whether we may set off a nuke in this room. */
-    suspend fun mayBlast(conversationId: String): Boolean
     /** Who we are there: on some servers we go by another id. */
     suspend fun myId(conversationId: String): String?
 }
@@ -150,6 +157,8 @@ interface StoryLink {
     suspend fun again(story: Body.Story): Body.Story?
     /** Some stories are gone; their files may go too. */
     fun tidy()
+    /** Asks a server for the time, see [MessagingEngine.time]. False without a connection. */
+    suspend fun askTime(): Boolean
 }
 
 /**
@@ -216,6 +225,7 @@ class MessagingEngine @Inject constructor(
         if (started || !identity.hasIdentity) return
         started = true
         if (identity.linked) return startLinked()
+        scope.launch { runCatching { modernise() }; runCatching { tellLevel() } }
         scope.launch {
             val s = settings.current()
             pool.start(s.relays)
@@ -257,6 +267,12 @@ class MessagingEngine @Inject constructor(
     fun alsoThrough(relays: List<String>) { extraRelays.value = relays }
 
     /** The phone does the work; here are only the things that happen by themselves as time goes by. */
+    /** What came as a kind that is no more stays as plain words. */
+    private suspend fun modernise() = locked {
+        val old = messages.ofKinds(Retired.kinds)
+        if (old.isNotEmpty()) messages.update(old.map { it.modern(clock.now()) })
+    }
+
     private fun startLinked() {
         jobs = listOf(
             scope.launch { pool.status.map { st -> st.any { it.state == com.fetch.core.model.RelayState.CONNECTED } }.distinctUntilChanged().collect { _connected.value = it } },
@@ -425,6 +441,8 @@ class MessagingEngine @Inject constructor(
         contacts.setState(contactId, ContactState.BLOCKED.name)
         sessions.delete(contactId)
         stories.deleteOf(contactId)
+        stories.deleteNotesOf(contactId)
+        stories.deleteStreak(contactId)
         storyFiles?.tidy()
     }
 
@@ -558,7 +576,7 @@ class MessagingEngine @Inject constructor(
         )
         contacts.upsert(updated)
         // First message lets the accepter's ratchet start sending.
-        val hello = content(dmId(c.id), 0, Body.Hello)
+        val hello = content(dmId(c.id), 0, Body.Hello(Level.NOW, updated.speaks ?: 0))
         val (s2, msg) = DoubleRatchet.encrypt(state, encode(hello))
         state = s2
         saveSession(c.id, state)
@@ -648,7 +666,6 @@ class MessagingEngine @Inject constructor(
             }
             is Body.Burned -> {
                 queueReceipt(sender.id, convId, c.messageId)
-                burned(sender, b.ids)
             }
             is Body.Media -> {
                 val att = AttachmentJ(
@@ -669,6 +686,22 @@ class MessagingEngine @Inject constructor(
             is Body.StorySeen -> {
                 queueReceipt(sender.id, convId, c.messageId)
                 b.ids.take(Body.Story.MOST).forEach { id -> if (shownTo(id, sender.id) != null) stories.view(StoryViewEntity(id, sender.id, clock.now())) }
+            }
+            is Body.StoryNote -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                onNote(sender, b)
+            }
+            is Body.StoryNotes -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                onNotes(sender, b)
+            }
+            is Body.StoryLike -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                onLike(sender, b)
+            }
+            is Body.Streak -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                if (isFriend(sender)) learn(sender.id, b.run)
             }
             is Body.StoryAsk -> b.ids.take(Body.Story.MOST).forEach { id -> if (shownTo(id, sender.id) != null) afterCommit += { storyAgain(id, sender.id) } }
             is Body.Edit -> messages.edit(b.target, sender.id, b.text.take(MAX_TEXT), clock.now())
@@ -718,7 +751,10 @@ class MessagingEngine @Inject constructor(
                 Body.ProfilePart.BANNER -> contacts.setBanner(sender.id, b.data)
                 Body.ProfilePart.MOTION -> contacts.setMotion(sender.id, b.data)
             }
-            is Body.Hello -> queueReceipt(sender.id, convId, c.messageId)
+            is Body.Hello -> {
+                queueReceipt(sender.id, convId, c.messageId)
+                onLevel(sender, b)
+            }
             is Body.SenderKeyDistribution -> {
                 val g = conversations.get(b.groupId)?.groupJson?.let(::decodeGroup)
                 // Relays don't keep order: the key can beat the group state here. Keep it; membership is
@@ -754,9 +790,7 @@ class MessagingEngine @Inject constructor(
                 body = body.take(MAX_TEXT), createdAt = c.sentAt.coerceAtMost(now), receivedAt = now,
                 state = DeliveryState.RECEIVED.name, replyToId = replyTo, threadRootId = threadRoot,
                 expiresIn = c.expiresIn, attachmentJson = attachment, seq = c.seq,
-            ).effects(c.body) { f -> if (f is Fx.Nuke || f is Fx.Sweep) mayBlast(conv, sender.id) else true }
-        // A bomb that went off before it got here: there's nothing left to show.
-        if (m.fx == Fx.BOMB && (m.fxAt ?: 0) <= now) return
+            ).effects(c.body)
         if (messages.insert(m) == -1L) return
         conversations.touch(convId, c.sentAt.coerceAtMost(now))
         _typing.update { all -> all[convId]?.let { all + (convId to (it - sender.shownName)) } ?: all }
@@ -782,59 +816,6 @@ class MessagingEngine @Inject constructor(
         val clean = (if (fx == null) text else Fx.fallback(fx, text)).trim().take(MAX_TEXT)
         if (clean.isEmpty()) throw FetchException("Message is empty")
         return sendMessage(conversationId, MessageKind.TEXT, clean, replyTo, threadRoot, null, Body.Text(clean, replyTo, threadRoot, fxw = fx?.wire(), forwarded = forwarded))
-    }
-
-    // ───────────────────────── effects on a whole chat ─────────────────────────
-
-    /** In a private chat both may; in a group its admins; in a room whoever the server gave the right. */
-    private suspend fun mayBlast(conv: ConversationEntity, who: String): Boolean = when (conv.type) {
-        ConversationType.GROUP.name -> groups.members(conv.id).any { it.memberId == who && it.role in setOf("owner", "admin") }
-        ConversationType.ROOM.name -> rooms?.mayBlast(conv.id) == true
-        else -> true
-    }
-
-    suspend fun mayBlast(conversationId: String): Boolean = conversations.get(conversationId)?.let { mayBlast(it, me) } == true
-
-    private suspend fun blasts(conversationId: String): List<Blasts.Nuke> = settle(messages.blasts(conversationId))
-
-    suspend fun nuke(conversationId: String, fuse: Long): String {
-        if (!mayBlast(conversationId)) throw FetchException("You can't use a nuke here")
-        val now = clock.now()
-        if (blasts(conversationId).any { it.ticking(now) }) throw FetchException("A nuke is already ticking here")
-        return sendText(conversationId, "", fx = Fx.Nuke(now + fuse.coerceIn(Fx.MIN_FUSE, Fx.MAX_FUSE)))
-    }
-
-    /** Takes back every nuke of the chat, ticking or blown. */
-    suspend fun sweep(conversationId: String): String {
-        if (!mayBlast(conversationId)) throw FetchException("You can't turn back time here")
-        val targets = blasts(conversationId).filterNot { it.swept }.map { it.id }
-        if (targets.isEmpty()) throw FetchException("There's nothing to take back")
-        return sendText(conversationId, "", fx = Fx.Sweep(targets))
-    }
-
-    /** Opens a message that burns. From now on it has seconds to live, even if the app is closed. */
-    suspend fun openBurning(messageId: String) = locked {
-        val m = messages.get(messageId) ?: return@locked
-        val f = m.effect as? Fx.Burn ?: return@locked
-        if (m.mine || m.expiresAt != null) return@locked
-        val now = clock.now()
-        messages.light(messageId, now, now + f.seconds.coerceIn(3, 60) * 1000L + AFTERGLOW)
-        phone?.let { it.tell(Act.OpenBurning(messageId)); return@locked }
-        contacts.get(m.senderId)?.let { c ->
-            val told = content(m.conversationId, 0, Body.Burned(listOf(messageId)))
-            sendToContact(c, told, told.messageId)
-        }
-    }
-
-    /** Somebody read what we sent to burn. Our own copy goes once nobody is left to read it. */
-    private suspend fun burned(reader: ContactEntity, ids: List<String>) = ids.take(50).forEach { id ->
-        val m = messages.get(id)?.takeIf { it.mine && it.fx == Fx.BURN } ?: return@forEach
-        val conv = conversations.get(m.conversationId) ?: return@forEach
-        val readers = if (conv.type == ConversationType.GROUP.name) groups.members(conv.id).map { it.memberId } - me else listOfNotNull(conv.peerId)
-        if (reader.id !in readers) return@forEach
-        reactions.upsert(ReactionEntity(id, reader.id, "\uD83D\uDD25", clock.now()))
-        val done = reactions.of(id).filter { it.emoji == "\uD83D\uDD25" }.map { it.senderId }.toSet()
-        if (readers.all { it in done }) messages.burnOut(id, clock.now())
     }
 
     // ───────────────────────── shared background ─────────────────────────
@@ -895,33 +876,70 @@ class MessagingEngine @Inject constructor(
     /** Shows [b] to all friends except [hidden], who are remembered for the next one. */
     suspend fun postStory(b: Body.Story, hidden: List<String> = emptyList()): Unit = locked {
         val now = clock.now()
-        val clean = b.clean(now) ?: throw FetchException("This story can't be shared")
+        var clean = b.clean(now) ?: throw FetchException("This story can't be shared")
         if (stories.get(b.id) != null) return@locked
         if (stories.count(me, now) >= Body.Story.MOST) throw FetchException("${Body.Story.MOST} stories at a time are the most. Delete one first")
+        var before = emptyList<String>()
+        if (clean.moment != null) {
+            phone?.needs(MOMENTS_SINCE)
+            val run = Streaks.posted(streak(me), today().number)
+            // One a day: a second one takes the place of the first.
+            before = stories.of(me, now).filter { story(it)?.moment?.day == run.last }.map { it.id }
+            clean = clean.copy(moment = MomentW(run.last, run))
+            if (phone == null) keep(me, run)
+        }
+        clean = clean.copy(notes = true)
+        forget(before)
         stories.put(StoryEntity(b.id, me, mine = true, at = clean.at, until = clean.until, seen = true, hidden = hidden.joinToString("\n"), body = json(clean)))
         contacts.setNoStories(hidden)
         // Made on a linked computer, its files aren't here yet.
         afterCommit += { storyFiles?.arrived(b.id) }
         phone?.let { it.tell(Act.PostStory(clean, hidden)); return@locked }
-        contacts.accepted().forEach { c -> if (c.id !in hidden && isFriend(c)) sendStory(c, clean) }
+        friends(hidden).forEach { c -> sendStory(c, clean); if (before.isNotEmpty() && c.modern) tellTracked(c, Body.StoryGone(before)) }
     }
 
-    private suspend fun Batch.sendStory(c: ContactEntity, b: Body.Story) = sendToContact(c, Content(b.id, dmId(c.id), 0, clock.now(), b), b.id)
+    private suspend fun friends(hidden: List<String>) = contacts.accepted().filter { it.id !in hidden && isFriend(it) }
+
+    /** They know comments and photos of the day. */
+    private val ContactEntity.modern: Boolean get() = (speaks ?: 0) >= Level.MOMENTS
+
+    private suspend fun Batch.sendStory(c: ContactEntity, b: Body.Story) {
+        // An older version would take it for an ordinary story.
+        if (b.moment == null || c.modern) sendToContact(c, Content(b.id, dmId(c.id), 0, clock.now(), b), b.id)
+    }
+
+    private suspend fun Batch.tellTracked(c: ContactEntity, b: Body) = content(dmId(c.id), 0, b).let { sendToContact(c, it, it.messageId) }
+
+    /** Everything of ours that is up, for somebody new, or somebody whose version can show it only now. */
+    private suspend fun Batch.showAll(c: ContactEntity) {
+        if (!isFriend(c) || c.noStories == true) return
+        stories.mine(clock.now()).forEach { s ->
+            if (c.id in s.hidden.lines()) return@forEach
+            sendStory(c, story(s) ?: return@forEach)
+            if (c.modern) stories.notes(s.id).filter { !it.gone && it.byId != c.id }.chunked(20).forEach { tellTracked(c, Body.StoryNotes(s.id, it.map(::noteW))) }
+        }
+    }
 
     /** Ours goes everywhere it is shown. Somebody else's can only be looked at. */
     suspend fun dropStory(id: String): Unit = locked {
         val s = stories.get(id)?.takeIf { it.mine } ?: return@locked
+        val moment = story(s)?.moment
         forget(listOf(id))
         phone?.let { it.tell(Act.DropStory(id)); return@locked }
-        val hidden = s.hidden.lines()
+        val run = if (moment == null) null else streak(me)?.let { Streaks.withdrawn(it, moment.day, today().number) }?.also { keep(me, it) }
         // Everybody who may have it. Whoever was left out doesn't learn that there was one.
-        contacts.accepted().forEach { c -> if (c.id !in hidden && isFriend(c)) content(dmId(c.id), 0, Body.StoryGone(listOf(id))).let { sendToContact(c, it, it.messageId) } }
+        friends(s.hidden.lines()).forEach { c ->
+            if (moment != null && !c.modern) return@forEach
+            tellTracked(c, Body.StoryGone(listOf(id)))
+            if (run != null) tellTracked(c, Body.Streak(run))
+        }
     }
 
     suspend fun seenStory(id: String): Unit = locked {
         val s = stories.get(id) ?: return@locked
         if (s.mine || stories.saw(id) == 0) return@locked
         phone?.let { it.tell(Act.SeenStory(id)); return@locked }
+        if (story(s)?.moment != null) (streak(me) ?: StreakW()).let { keep(me, it.copy(seen = it.seen + 1)) }
         if (!settings.current().sendReadReceipts) return@locked
         contacts.get(s.authorId)?.let { c -> content(dmId(c.id), 0, Body.StorySeen(listOf(id))).let { sendToContact(c, it, it.messageId) } }
     }
@@ -937,6 +955,14 @@ class MessagingEngine @Inject constructor(
         val now = clock.now()
         if (!isFriend(from)) return
         val clean = b.clean(now) ?: return
+        clean.moment?.let { m ->
+            // One a day, whatever their version says. The later one stays.
+            val others = stories.of(from.id, now).filter { it.id != b.id && story(it)?.moment?.day == m.day }
+            if (others.any { it.at > clean.at }) return
+            others.forEach { stories.put(it.copy(gone = true, body = "")) }
+            stories.deleteNotes(others.map { it.id })
+            learn(from.id, m.run)
+        }
         val had = stories.get(b.id)
         if (had != null) {
             if (had.gone || had.authorId != from.id || had.body == json(clean)) return
@@ -955,6 +981,7 @@ class MessagingEngine @Inject constructor(
         // The story itself may still be on its way.
         if (had == null && stories.count(from.id, clock.now()) >= 2 * Body.Story.MOST) return
         stories.put(StoryEntity(id, from.id, mine = false, at = clock.now(), until = clock.now() + Body.Story.LONGEST, gone = true, body = ""))
+        stories.deleteNotes(listOf(id))
         storyFiles?.tidy()
     }
 
@@ -974,10 +1001,169 @@ class MessagingEngine @Inject constructor(
     }
 
     private suspend fun forget(ids: List<String>) {
+        if (ids.isEmpty()) return
         stories.delete(ids)
         stories.deleteViews(ids)
+        stories.deleteNotes(ids)
+        stories.deleteStrayNotes(clock.now() - 2 * 86_400_000L)
         outbox.deleteForMessages(ids)
         storyFiles?.tidy()
+    }
+
+    // ───────────────────────── what a friend's version knows ─────────────────────────
+
+    /** After an update friends hear once what this version understands. Those who updated earlier then send again what they had to leave out. */
+    private suspend fun tellLevel() = locked {
+        val link = db.link()
+        if (link.state(TOLD) == Level.NOW.toString()) return@locked
+        friends(emptyList()).forEach { hello(it) }
+        link.setState(TOLD, Level.NOW.toString())
+    }
+
+    private suspend fun Batch.hello(c: ContactEntity) = tellTracked(c, Body.Hello(Level.NOW, c.speaks ?: 0))
+
+    private suspend fun Batch.onLevel(from: ContactEntity, b: Body.Hello) {
+        if (b.v <= 0) return
+        val had = from.speaks ?: 0
+        val now = from.copy(speaks = b.v)
+        if (b.v != had) contacts.setSpeaks(from.id, b.v)
+        // They don't know ours yet.
+        if (b.known < Level.NOW && isFriend(now)) hello(now)
+        if (b.v > had) showAll(now)
+    }
+
+    // ───────────────────────── comments ─────────────────────────
+
+    /** Writes under a story. Its author passes it on to everybody else who sees it. */
+    suspend fun comment(storyId: String, text: String, id: String = newId()): Unit = locked {
+        if (stories.note(id) != null) return@locked
+        val now = clock.now()
+        val s = stories.get(storyId)?.takeIf { !it.gone && it.until > now } ?: throw FetchException("It isn't there any more")
+        phone?.needs(MOMENTS_SINCE)
+        if (story(s)?.notes != true) throw FetchException("Comments work once they have updated Fetch")
+        val clean = text.trim().take(NoteW.MAX)
+        if (clean.isEmpty()) return@locked
+        val there = stories.notes(storyId)
+        if (there.count { it.byId == me } >= NoteW.EACH || there.size >= NoteW.MOST) throw FetchException("There is no room for more comments")
+        val n = StoryNoteEntity(id, storyId, s.authorId, me, identity.identity.value?.profile?.displayName.orEmpty(), now, clean)
+        stories.put(n)
+        phone?.let { it.tell(Act.Comment(storyId, id, clean)); return@locked }
+        if (s.mine) pass(s, listOf(n))
+        else contacts.get(s.authorId)?.let { tellTracked(it, Body.StoryNote(storyId, id, now, clean)) }
+    }
+
+    /** Ours, or any under a story of ours. */
+    suspend fun dropComment(id: String): Unit = locked {
+        val n = stories.note(id)?.takeIf { !it.gone } ?: return@locked
+        val own = n.authorId == me
+        if (!own && n.byId != me) return@locked
+        stories.put(n.copy(gone = true, text = ""))
+        phone?.let { it.tell(Act.DropComment(id)); return@locked }
+        if (own) stories.get(n.storyId)?.let { pass(it, gone = listOf(id)) }
+        else contacts.get(n.authorId)?.let { tellTracked(it, Body.StoryNote(n.storyId, id, clock.now())) }
+    }
+
+    suspend fun likeStory(id: String, on: Boolean): Unit = locked {
+        val s = stories.get(id)?.takeIf { !it.mine && !it.gone } ?: return@locked
+        phone?.needs(MOMENTS_SINCE)
+        if (story(s)?.notes != true || stories.like(id, on) == 0) return@locked
+        phone?.let { it.tell(Act.LikeStory(id, on)); return@locked }
+        contacts.get(s.authorId)?.let { tellTracked(it, Body.StoryLike(id, on)) }
+    }
+
+    /** To everybody who sees our story [s], apart from whoever wrote it. */
+    private suspend fun Batch.pass(s: StoryEntity, notes: List<StoryNoteEntity> = emptyList(), gone: List<String> = emptyList(), except: String? = null) =
+        friends(s.hidden.lines()).forEach { c -> if (c.modern && c.id != except) tellTracked(c, Body.StoryNotes(s.id, notes.map(::noteW), gone)) }
+
+    private fun noteW(n: StoryNoteEntity) = NoteW(n.id, n.byId?.let { NoteW.tag(n.storyId, it) }.orEmpty(), n.name, n.at, n.text)
+
+    private suspend fun Batch.onNote(from: ContactEntity, b: Body.StoryNote) {
+        val s = shownTo(b.story, from.id) ?: return
+        val had = stories.note(b.id)
+        if (b.text.isBlank()) {
+            if (had != null && (had.byId != from.id || had.gone)) return
+            // Taken back before it got here.
+            stories.put((had ?: StoryNoteEntity(b.id.take(64), s.id, me, from.id, "", clock.now(), "")).copy(gone = true, text = ""))
+            return pass(s, gone = listOf(b.id), except = from.id)
+        }
+        val there = stories.notes(s.id)
+        if (had != null || b.id.length > 64 || there.count { it.byId == from.id } >= NoteW.EACH || there.size >= NoteW.MOST) return
+        val n = StoryNoteEntity(b.id, s.id, me, from.id, from.displayName, b.at.coerceAtMost(clock.now()), b.text.trim().take(NoteW.MAX))
+        stories.put(n)
+        pass(s, listOf(n), except = from.id)
+        tellAbout(s, "${from.shownName} commented", n.text)
+    }
+
+    private suspend fun onNotes(from: ContactEntity, b: Body.StoryNotes) {
+        if (!isFriend(from) || b.story.length != 32) return
+        // The story may still be on its way. Under one of somebody else's they have no say.
+        if (stories.get(b.story).let { it != null && (it.authorId != from.id || it.gone) }) return
+        val there = stories.notes(b.story).associateBy { it.id }
+        // Who hides behind the marks: only people we know ourselves.
+        val people = if (b.notes.isEmpty()) emptyMap() else (contacts.all().map { it.id } + me).associateBy { NoteW.tag(b.story, it) }
+        b.notes.take(NoteW.MOST - there.size).forEach { n ->
+            if (n.id in there || n.id.length > 64 || n.text.isBlank() || stories.note(n.id) != null) return@forEach
+            stories.put(StoryNoteEntity(n.id, b.story, from.id, people[n.by], n.name.take(64), n.at.coerceAtMost(clock.now()), n.text.take(NoteW.MAX)))
+        }
+        b.gone.take(NoteW.MOST).forEach { id ->
+            val had = stories.note(id)
+            if (had != null && (had.storyId != b.story || had.authorId != from.id) || had == null && (id.length > 64 || there.size > 2 * NoteW.MOST)) return@forEach
+            stories.put((had ?: StoryNoteEntity(id, b.story, from.id, null, "", clock.now(), "")).copy(gone = true, text = ""))
+        }
+    }
+
+    private suspend fun Batch.onLike(from: ContactEntity, b: Body.StoryLike) {
+        val s = shownTo(b.story, from.id) ?: return
+        stories.view(StoryViewEntity(s.id, from.id, clock.now()))
+        if (stories.liked(s.id, from.id, b.on) > 0 && b.on) tellAbout(s, "${from.shownName} gave you a heart", if (story(s)?.moment != null) "For your photo of the day" else "For your story")
+    }
+
+    private suspend fun Batch.tellAbout(s: StoryEntity, title: String, text: String) {
+        val set = settings.current()
+        val moment = story(s)?.moment != null
+        afterCommit += {
+            line.tell(LinkMsg.News.Kind.STORY, if (moment) MOMENTS else s.id, title, text)
+            if (set.notificationsEnabled) notifier.story(if (moment) MOMENTS else s.id, title, if (set.notificationPreview) text else "Open Fetch to see it")
+        }
+    }
+
+    // ───────────────────────── photos of the day ─────────────────────────
+
+    /** What the media server's clock said, and when that was on one of ours that nobody can set. */
+    @Volatile private var heard: Pair<Long, Long>? = null
+    fun heard(time: Long) { heard = time to android.os.SystemClock.elapsedRealtime() }
+
+    /** Days are counted by that clock, so setting the one of the phone back doesn't bring a missed day back. */
+    fun time(): Long = heard?.let { (said, at) -> said + android.os.SystemClock.elapsedRealtime() - at } ?: clock.now()
+
+    /** A day where we are, counted from 1 January 1970, and the hour. */
+    data class Today(val number: Long, val hour: Int)
+    fun today(at: Long = time()): Today = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).let { Today(it.toLocalDate().toEpochDay(), it.hour) }
+
+    private suspend fun streak(who: String): StreakW? = stories.streak(who)?.let { StreakW(it.fromDay, it.log, it.best, it.seen) }
+    private suspend fun keep(who: String, s: StreakW) = stories.put(StreakEntity(who, s.from, s.log, s.best, s.seen))
+
+    /** Takes over what [who] says about their days, as far as it fits what we have seen of them. */
+    private suspend fun learn(who: String, said: StreakW) {
+        Streaks.believe(streak(who)?.takeIf { it.log.isNotEmpty() }, said, who, time() / Streaks.DAY)?.let { keep(who, it) }
+    }
+
+    /**
+     * Bets a missed day on red or black. Friends hear of it before anybody here sees where the wheel stops, so closing
+     * the app or going back to a backup doesn't give a second try.
+     */
+    suspend fun spin(red: Boolean): Boolean {
+        phone?.let { it.needs(MOMENTS_SINCE); return it.ask(Act.Spin(red)).isNotEmpty() }
+        if (storyFiles?.askTime() != true) throw FetchException("The wheel needs a connection")
+        return locked {
+            val day = today()
+            val s = streak(me)
+            if (s == null || Streaks.phase(s, day.number, day.hour) != Streaks.Phase.RESCUE) throw FetchException("There is nothing to save any more")
+            val run = Streaks.spun(s, me, red)
+            keep(me, run)
+            friends(emptyList()).forEach { c -> if (c.modern && c.noStories != true) tellTracked(c, Body.Streak(run)) }
+            !run.lost
+        }
     }
 
     private suspend fun storiesEnd() = stories.observeNextEnd().distinctUntilChanged().collectLatest { at ->
@@ -1031,7 +1217,7 @@ class MessagingEngine @Inject constructor(
         if (messages.get(id) != null) return retry(id)
         if (conversationId == SAVED) openSaved()
         when (body) {
-            is Body.Text -> sendMessage(conversationId, MessageKind.TEXT, body.text.take(MAX_TEXT), body.replyTo, body.threadRoot, null, body, id)
+            is Body.Text -> body.plain().let { sendMessage(conversationId, MessageKind.TEXT, it.text.take(MAX_TEXT), it.replyTo, it.threadRoot, null, it, id) }
             is Body.Media -> sendMedia(conversationId, body, body.inline?.let { mediaSink?.invoke(id, body.mime, it) }, id)
             else -> throw FetchException("This can't be sent")
         }
@@ -1566,7 +1752,8 @@ class MessagingEngine @Inject constructor(
         sendToContact(c, content(dmId(c.id), 0, presenceBody(inForeground || elsewhere)), null)
         sendParts(c, removed = false)
         // A friend from today on still sees what is up.
-        if (isFriend(c) && c.noStories != true) stories.mine(clock.now()).forEach { s -> if (c.id !in s.hidden.lines()) story(s)?.let { sendStory(c, it) } }
+        if (isFriend(c)) hello(c)
+        showAll(c)
         deliverShared()
         // Hand them our sender keys for every group we share.
         conversations.groups().forEach { g ->
@@ -1709,9 +1896,7 @@ class MessagingEngine @Inject constructor(
         val body: Body = when (m.kind) {
             MessageKind.TEXT.name -> if (m.deleted) Body.Delete(m.id) else {
                 val extra = m.body(m.extraJson) as? Body.Text
-                // Burnt: whoever still asks for it learns that it is gone.
-                if (m.fx != null && extra == null) Body.Delete(m.id)
-                else Body.Text(m.body, m.replyToId, m.threadRootId, extra?.title, extra?.fxw, m.forwarded)
+                Body.Text(m.body, m.replyToId, m.threadRootId, extra?.title, extra?.fxw.takeIf { m.fx != null }, m.forwarded)
             }
             MessageKind.VOICE.name, MessageKind.IMAGE.name, MessageKind.FILE.name -> {
                 val a = AttachmentCodec.decode(m.attachmentJson) ?: return null
@@ -1759,6 +1944,11 @@ class MessagingEngine @Inject constructor(
     @Volatile var mediaSink: ((messageId: String, mime: String, bytes: ByteArray) -> String?)? = null
 
     companion object {
+        /** The first version of Fetch with comments and photos of the day. */
+        const val MOMENTS_SINCE = "1.3.3"
+        /** Where news about photos of the day lead. */
+        const val MOMENTS = "moments"
+        private const val TOLD = "told"
         /** A foreground app re-announces itself this often; silence longer than the TTL reads as offline. */
         const val PRESENCE_HEARTBEAT = 4 * 60_000L
         const val PRESENCE_TTL = 9 * 60_000L
@@ -1782,15 +1972,8 @@ class MessagingEngine @Inject constructor(
         const val SAVED = "saved"
         /** A shared background whose picture hasn't been fetched yet; its Body.Media follows. */
         const val REMOTE = "remote:"
-        private val EDITABLE = setOf(Fx.QUAKE, Fx.INK, Fx.LINK)
+        private val EDITABLE = setOf(Fx.LINK)
 
-        internal fun settle(list: List<MessageEntity>): List<Blasts.Nuke> {
-            val live = list.filter { it.state != DeliveryState.FAILED.name }
-            return Blasts.settle(
-                live.filter { it.fx == Fx.NUKE }.map { Triple(it.id, it.fxAt ?: 0, it.createdAt) },
-                live.filter { it.fx == Fx.SWEEP }.mapNotNull { it.effect as? Fx.Sweep },
-            )
-        }
         fun newId(): String = Rand.bytes(16).toHex()
         fun uuid(): String = UUID.randomUUID().toString()
     }

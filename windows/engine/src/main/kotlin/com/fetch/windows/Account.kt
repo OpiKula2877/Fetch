@@ -86,6 +86,7 @@ class Account(val id: String, val folder: File, notifier: Notifier, private val 
                 scope.launch { if (p.identity.hasIdentity) p.later.run() }
             }
         }
+        scope.launch { p.stories.watchRun() }
         scope.launch {
             p.events.reminders.collectLatest { all ->
                 while (true) {

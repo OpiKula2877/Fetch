@@ -91,8 +91,6 @@ fun Composer(
     onVoice: (File, Long, List<Int>) -> Unit,
     onError: (String) -> Unit,
     onPlus: () -> Unit,
-    onEffects: () -> Unit,
-    onDisarm: () -> Unit,
     /** The link preview the message will carry. */
     card: Fx.Link? = null,
     onDropCard: () -> Unit = {},
@@ -153,7 +151,6 @@ fun Composer(
             Spacer(Modifier.width(10.dp))
             Text("Getting the link preview", style = Fetch.type.label, color = c.textSecondary)
         }
-        state.armed?.let { ArmedChip(it, onDisarm) }
         card?.let { OutgoingCard(it, onDropCard) }
         AnimatedVisibility(state.replyTo != null || state.editing != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             val ctx = state.editing ?: state.replyTo
@@ -216,7 +213,6 @@ fun Composer(
                             )
                             }
                             if (enabled && state.editing == null) {
-                                if (state.armed == null) IconBtn(FetchIcons.Wand, "Message effects", onEffects, size = 36.dp, iconSize = 17.dp, modifier = Modifier.padding(vertical = 2.dp))
                                 IconBtn(FetchIcons.Smile, if (stickersOpen) "Close stickers" else "Stickers", {
                                     if (!stickersOpen) { keyboard?.hide(); focusManager.clearFocus() }
                                     onStickers(!stickersOpen)

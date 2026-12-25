@@ -95,7 +95,7 @@ The last full runs passed: 182 unit tests and all 15 `ServerCoreTest` tests. A f
 
 Seen working on the two emulators, over the real relays, in a group and on a server:
 
-- **Message effects**: a sealed message with a wrong and a right password, and locked again after leaving the chat; the bomb; a time capsule that opened on the minute; ink; the earthquake; the nuke with the white flash, the smoke and `<SWEEP_TIME>`; the countdown and burning on the reader's phone.
+- **Message effects** (removed in 1.3.3): a sealed message with a wrong and a right password, and locked again after leaving the chat. The other effects were checked too.
 - **Chat**: a shared background, reaction bursts, saving a sticker from a person and an emoji from a server, a nickname, search, saved messages, five in a row, connect four, rock paper scissors, events and their notification at the start, a look applied from a message.
 - **Files**: a 14 MB file arrived identical, opened in another app and was saved as a copy. A video plays.
 - **Servers**: rights for one member take effect at once, and so does Only members.
@@ -308,6 +308,21 @@ Not verified: the real browser on Windows opening from a click, and a real phone
 - **All tests**: 239 unit tests, 19 in the emulator, 17 of the data layer in the emulator, 88 on Windows.
 
 Not verified: a real phone, two fingers on a real screen (the emulator has one), how the sounds sound, and stories up for longer than the tests run.
+
+## Version 1.3.3, photos of the day and comments (2026-12-25)
+
+- **Stories on a linked computer**: the tests first showed the bug. A computer with an older version passes over stories, and nothing brings them back after its update. Now it copies them again once either side was updated.
+- **A friend who updates later**: the same for a friend. After the update their device says so quietly, and gets the stories, photos and comments that are still up.
+- **Photos of the day**: posting, replacing, deleting, one per day, the streak on both sides, posting from a linked computer, a photo from another day turned down.
+- **The wheel**: a won and a lost bet, no second try, none after noon by the server's clock, none without a missed day, and friends who know the result. 2,000 drawn colours are close to half red.
+- **Cheating**: friends turn down a longer run than they have seen, a day in the future, a lost bet told as won, two saved days in a row and a longest streak out of nowhere.
+- **Comments**: through the author to everybody who sees the story and to nobody else, taken back by their writer, taken down by the author, hearts, and all of it from a linked computer.
+- **Mixed versions**: nothing new is sent to somebody whose version can't read it. An older version reads the new greeting without an error.
+- **Effects that are gone**: messages from an older version turn into plain words, and there is no button or menu for them.
+- **Update from 1.3.2, over the real relays**: the released 1.3.2 in the emulator with an account and a friend who already had 1.3.3. The story arrived, the photo of the day didn't. Ten seconds after the update to 1.3.3 the photo was there. The phone then posted its own with the camera, and the friend's comment and heart came back with notifications.
+- **All tests**: 245 unit tests, 20 of the interface and calls in the emulator, 17 of the data layer in the emulator, 103 on Windows.
+
+Not verified: a real phone, the two notifications coming by themselves at 20:00 and 8:00 on a phone that sleeps, and a day that really passes. The tests move the server's clock instead.
 
 ## Not verified yet
 

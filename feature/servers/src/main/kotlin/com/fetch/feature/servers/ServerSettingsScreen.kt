@@ -361,7 +361,7 @@ internal val STAFF_PERMS = listOf(
     Perm.INVITE to "Create invites", Perm.APPROVE to "Let people in", Perm.KICK to "Remove people", Perm.BAN to "Ban people",
     Perm.MANAGE_MESSAGES to "Delete and pin messages", Perm.MANAGE_ROOMS to "Manage rooms", Perm.MANAGE_ROLES to "Manage roles",
     Perm.MANAGE_EMOJI to "Manage emoji and stickers", Perm.MANAGE_SOUNDS to "Manage sounds", Perm.EVENTS to "Plan events", Perm.MANAGE_BOTS to "Run bots",
-    Perm.CHANGE_LOOK to "Change how it looks", Perm.MANAGE_SERVER to "Change name and rules", Perm.NUKE to "Use the nuke",
+    Perm.CHANGE_LOOK to "Change how it looks", Perm.MANAGE_SERVER to "Change name and rules",
 )
 
 @Composable

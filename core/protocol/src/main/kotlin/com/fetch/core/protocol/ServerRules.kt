@@ -121,16 +121,7 @@ object ServerRules {
                 if (body.text.isBlank()) throw Denied("Message is empty")
                 if (room.kind == RoomKind.FORUM && body.threadRoot == null && body.title.isNullOrBlank()) throw Denied("Posts need a title")
                 if ((body.title?.length ?: 0) > 120) throw Denied("That title is too long")
-                when (val fx = body.fx) {
-                    is Fx.Nuke -> {
-                        need(Perm.NUKE, "You can't use a nuke here")
-                        if (body.threadRoot != null || !Blasts.plausible(fx.at, now)) throw Denied("That nuke's clock is off")
-                    }
-                    is Fx.Sweep -> need(Perm.NUKE, "You can't turn back time here")
-                    is Fx.Event -> need(Perm.EVENTS, "You can't plan events here")
-                    is Fx.Burn -> throw Denied("Messages that burn only work in chats and groups")
-                    else -> Unit
-                }
+                if (body.fx is Fx.Event) need(Perm.EVENTS, "You can't plan events here")
                 if ((body.fxw?.data?.length ?: 0) > MAX_TEXT * 4) throw Denied("That message is too long")
             }
             is Body.Media -> {

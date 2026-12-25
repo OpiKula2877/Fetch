@@ -129,6 +129,8 @@ class FetchApp : Application() {
                 }
             }
         }
+        // The days are counted by the clock of the media server; the alarm goes by the one of the phone.
+        scope.launch { stories.watchRun { at -> WakeAlarm.set(this@FetchApp, WakeAlarm.Kind.MOMENT, at?.let { it - stories.time() + System.currentTimeMillis() }) } }
         scope.launch {
             kotlinx.coroutines.flow.combine(chats.conversations(), settings.settings) { list, s -> list to (s.notificationPreview && !s.appLockEnabled) }.collectLatest { (list, open) ->
                 // Many changes come at once; one drawing is enough.
@@ -184,6 +186,7 @@ class FetchApp : Application() {
                 WakeAlarm.Kind.BOT -> servers.wakeBots()
                 WakeAlarm.Kind.LATER -> sendLater()
                 WakeAlarm.Kind.EVENT -> remind(events.reminders.first())
+                WakeAlarm.Kind.MOMENT -> stories.remind()
             }
         }
     }
