@@ -353,11 +353,11 @@ sealed class ServerDown {
     @Serializable @SerialName("admin")
     data class Admin(val data: HostPrivateW) : ServerDown()
 
-    /** Since 1.4.2, from a member to the stand-in: send me what I lack. [heads]: up to where nothing is missing, per room. */
+    /** Since 1.5.0, from a member to the stand-in: send me what I lack. [heads]: up to where nothing is missing, per room. */
     @Serializable @SerialName("want")
     data class Want(@SerialName("h") val heads: Map<String, Long>) : ServerDown()
 
-    /** Since 1.4.2, the stand-in's answer next to [Log]: posts no host has seen yet. */
+    /** Since 1.5.0, the stand-in's answer next to [Log]: posts no host has seen yet. */
     @Serializable @SerialName("loose")
     data class Loose(@SerialName("r") val room: String, @SerialName("e") val entries: List<LogEntryW>) : ServerDown()
 
@@ -425,7 +425,7 @@ sealed class ServerCast {
     @Serializable @SerialName("probe")
     data object Probe : ServerCast()
 
-    // Since 1.4.2, for the time no host is there. A stand-in decides nothing: members show each other what they write, each
+    // Since 1.5.0, for the time no host is there. A stand-in decides nothing: members show each other what they write, each
     // by their own copy of the rules, and the host files it all once it is back.
 
     /** A member keeps the server going, or stops. Repeated like a beat. [fresh]: just started, so others hear of it. */

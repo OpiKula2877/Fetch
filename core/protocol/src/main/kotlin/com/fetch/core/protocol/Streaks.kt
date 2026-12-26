@@ -114,7 +114,7 @@ object Streaks {
 
     /** Whether it can be true at all on the day [today] of whoever looks. */
     fun possible(s: StreakW, author: String, today: Long): Boolean {
-        // Clocks differ a little, and before 1.4.2 everybody had the days of where they were.
+        // Clocks differ a little, and before 1.5.0 everybody had the days of where they were.
         if (s.from < BIRTH - 1 || s.log.length > 40_000 || s.last > today + 1 || s.best < 0 || s.seen < 0) return false
         s.log.forEachIndexed { i, c ->
             when (c) {

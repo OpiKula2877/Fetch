@@ -72,9 +72,9 @@ data class Story(
     /** A photo of the day, and which day. */
     val day: Long? = null,
     val authorId: String = "",
-    /** How the sound shows on the picture. Null if nobody said, as before 1.4.2. */
+    /** How the sound shows on the picture. Null if nobody said, as before 1.5.0. */
     val song: SongW? = null,
-    /** Where its author was. Null if nobody said, as before 1.4.2. */
+    /** Where its author was. Null if nobody said, as before 1.5.0. */
     val place: PlaceW? = null,
     /** It moves, and this is where. [soundMs] is how long it is then. */
     val film: FilmW? = null,

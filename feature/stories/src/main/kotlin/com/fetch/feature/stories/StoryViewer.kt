@@ -363,7 +363,7 @@ private fun Head(ring: StoryRing, face: String, story: Story, archive: Boolean, 
 @Composable
 private fun Foot(story: Story, reading: Boolean, onRead: () -> Unit, modifier: Modifier, buttons: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
     Column(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (reading) 0.85f else 0.6f)))).padding(start = 14.dp, end = 6.dp, top = 40.dp, bottom = 12.dp)) {
-        // Since 1.4.2 it says so itself, on the photo, or nobody is meant to see it.
+        // Since 1.5.0 it says so itself, on the photo, or nobody is meant to see it.
         story.soundName?.takeIf { story.song == null }?.let { name -> Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(FetchIcons.Music, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(11.dp))
             Spacer(Modifier.width(6.dp))

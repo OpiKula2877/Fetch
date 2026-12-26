@@ -1213,7 +1213,7 @@ class MessagingEngine @Inject constructor(
     }
 
     private suspend fun storiesEnd() {
-        // Before 1.4.2 there was no archive. What is still here goes into it before it is swept away.
+        // Before 1.5.0 there was no archive. What is still here goes into it before it is swept away.
         if (phone == null) runCatching { locked { stories.ours().forEach { s -> story(s)?.let { archive(it) } } } }
         sweep()
     }
@@ -1998,8 +1998,7 @@ class MessagingEngine @Inject constructor(
     companion object {
         /** The first version of Fetch with comments and photos of the day. */
         const val MOMENTS_SINCE = "1.3.3"
-        /** One too early, see ServerEngine.STAND_SINCE. */
-        const val ARCHIVE_SINCE = "1.4.1"
+        const val ARCHIVE_SINCE = "1.5.0"
         /** Where news about photos of the day lead. */
         const val MOMENTS = "moments"
         private const val TOLD = "told"

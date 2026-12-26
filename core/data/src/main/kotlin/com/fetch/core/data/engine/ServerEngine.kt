@@ -196,8 +196,7 @@ class ServerEngine @Inject constructor(
 
     companion object {
         const val PAUSE_SINCE = "1.4.0"
-        /** One too early: builds before the next release still say 1.4.1. A released 1.4.1 doesn't answer, and [Phone.ask] says so. */
-        const val STAND_SINCE = "1.4.1"
+        const val STAND_SINCE = "1.5.0"
         /** Re-encodes a picture so it fits [maxBytes], keeping transparency. Null if it isn't a picture. */
         fun shrink(bytes: ByteArray, maxSide: Int, maxBytes: Int): ByteArray? {
             val src = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null

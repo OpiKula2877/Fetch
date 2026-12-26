@@ -459,11 +459,11 @@ sealed class Body {
         @SerialName("c") val notes: Boolean = false,
         /** Since 1.3.3: a photo of the day. Only sent to those who know what that is. */
         @SerialName("d") val moment: MomentW? = null,
-        /** Since 1.4.2: how the sound shows on the picture. */
+        /** Since 1.5.0: how the sound shows on the picture. */
         @SerialName("sl") val song: SongW? = null,
-        /** Since 1.4.2: where its author was. */
+        /** Since 1.5.0: where its author was. */
         @SerialName("z") val place: PlaceW? = null,
-        /** Since 1.4.2: it moves. The picture shows how it begins, for everybody who doesn't know this. */
+        /** Since 1.5.0: it moves. The picture shows how it begins, for everybody who doesn't know this. */
         @SerialName("f") val film: FilmW? = null,
     ) : Body() {
         /** What came from somebody else, cut to size. Null if it can't be a story, or is over at [now]. */

@@ -256,7 +256,7 @@ class StoryScreensTest {
             val turned = mutableIntStateOf(0)
             stageOf(ada, 411, 860, { key(turned.intValue) { StoriesRow({}) } }) {
                 wait("ring") { has("Bruno, new story") }; rest(700); shot("stories_rings_phone")
-                press("Bruno, new story"); waitText("Above the clouds"); assertTrue("one from before 1.4.2 says what plays", sees("Wind")); rest(700); shot("stories_viewer_phone"); escape()
+                press("Bruno, new story"); waitText("Above the clouds"); assertTrue("one from before 1.5.0 says what plays", sees("Wind")); rest(700); shot("stories_viewer_phone"); escape()
                 press("Add to your story"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }; rest(300); shot("stories_editor_phone")
                 // A tap on the photo writes, another one ends it, and nothing written leaves nothing.
                 canvas(0.4f, 0.6f); assertTrue(writes()); shot("stories_empty_phone"); canvas(0.4f, 0.72f); assertFalse(writes()); assertFalse("nothing stays of it", has("Undo"))

@@ -214,7 +214,7 @@ sealed class Act {
     @Serializable @SerialName("sforget") data class ForgetServer(val server: String) : Act()
     /** Since 1.4.0. */
     @Serializable @SerialName("spause") data class PauseServer(val server: String, val off: Boolean) : Act()
-    /** Since 1.4.2: keep somebody else's server going while its host is away, or stop. */
+    /** Since 1.5.0: keep somebody else's server going while its host is away, or stop. */
     @Serializable @SerialName("sstand") data class StandIn(val server: String, val on: Boolean) : Act()
     @Serializable @SerialName("srefresh") data class Refresh(val server: String) : Act()
 
@@ -227,7 +227,7 @@ sealed class Act {
     @Serializable @SerialName("likestory") data class LikeStory(val id: String, val on: Boolean) : Act()
     @Serializable @SerialName("note") data class Comment(val story: String, val id: String, val text: String, val tags: List<TagW> = emptyList()) : Act()
     @Serializable @SerialName("unnote") data class DropComment(val id: String) : Act()
-    /** Since 1.4.2: takes a photo of the day out of our archive. */
+    /** Since 1.5.0: takes a photo of the day out of our archive. */
     @Serializable @SerialName("unkeep") data class DropKept(val id: String) : Act()
     /** A bet on the wheel. The answer is empty when it was lost. */
     @Serializable @SerialName("spin") data class Spin(val red: Boolean) : Act()

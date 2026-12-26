@@ -349,7 +349,7 @@ Not verified: a real phone, screenshots on phones of different makers, and a ser
 
 Not verified: a real phone, and a download over a real mobile network.
 
-## Not released yet, the story editor (2026-12-25)
+## Version 1.5.0, the story editor (2026-12-25)
 
 - **Emulator**: text with the keyboard open, empty text that leaves nothing, a pen and a neon line, a sound file whose title, artist and cover are read from the file, a photo as a sticker, dragging into the bin, and a shared story in which the record turns.
 - **Windows**: a story with a filter, a frame, text, a drawing, stickers and a song from one account to another. Every way a song can show arrives as it was chosen, and a song that is only heard isn't named.
@@ -357,14 +357,14 @@ Not verified: a real phone, and a download over a real mobile network.
 
 Not verified: a real phone, two fingers on a real screen, and how the sound goes with the moving picture.
 
-## Not released yet, the day of the photo (2026-12-26)
+## Version 1.5.0, the day of the photo (2026-12-26)
 
 - **Windows**: a photo of the day ends at midnight in Prague however late it was taken, by itself while the app is open, and its run still counts for a friend who was offline until after midnight. A friend whose clock differs has their country and local time in the list and in the viewer ("Japan 17:34"). 21 tests of the photo of the day and the story screens.
 - **Unit tests**: midnight in Prague in summer and winter time, countries of time zones, and nothing shown where clocks agree.
 
 Not verified: two real devices in different time zones.
 
-## Not released yet, hosting, video, reactions, mentions, the archive and the backup (2026-12-26)
+## Version 1.5.0, hosting, video, reactions, mentions, the archive and the backup (2026-12-26)
 
 In the emulator, the phone app talked to two accounts on a computer through a relay of its own.
 
@@ -375,6 +375,7 @@ In the emulator, the phone app talked to two accounts on a computer through a re
 - **The archive**: a photo of the day appears in the calendar, replacing it leaves one a day, and it opens from its square. When its day is over only the owner still has it, on the linked computer too (tested on Windows with moved clocks).
 - **Backup**: exported and restored in the emulator through the system's file picker. Chats, streak and the archive came back, and the photo was the same byte for byte. A wrong password, a cut, a changed and a foreign file are refused before anything is touched. A backup made by 1.4.1 restores in the new version, on the phone and on Windows.
 - **Update**: the new version installed over 1.4.1 in the emulator kept everything, and that day's photo moved into the archive.
+- **The files people get**: the released 1.4.1 in the emulator, then the release build of 1.5.0 over it. The account, the streak and the photo stayed. In that build a video story, a backup and its restore, and a new server worked. The program out of the Windows installer started on empty data, and its signature is valid for 1.5.0 only. 49 of the tests on Windows ran once more with the new version number.
 - **All tests**: 331 unit tests, 127 on Windows, 22 of the data layer, 16 of the interface and 4 of calls in the emulator. In the last full run on Windows 124 passed at once. The other three ran out of time on a busy computer and passed when repeated, one of them (recording a video) after the test itself was corrected.
 
 Problems this testing found, now fixed:
