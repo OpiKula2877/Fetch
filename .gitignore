@@ -19,6 +19,7 @@ signing.properties
 # Finished installers
 /windows/dist/
 hs_err_pid*.log
+replay_pid*.log
 
 # Pictures to draw from, other people's work among them
 /svg/
