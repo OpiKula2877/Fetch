@@ -226,9 +226,90 @@ object Level {
 @Serializable
 data class MomentW(@SerialName("d") val day: Long, @SerialName("r") val run: StreakW)
 
+/**
+ * The film of a story and where it lies, in pixels of a picture 1080 wide. [over] lies on top of it: everything that was
+ * put on the film, what is around it, and a hole for it to be seen through.
+ */
+@Serializable
+data class FilmW(
+    @SerialName("f") val film: Body.Media,
+    @SerialName("o") val over: Body.Media,
+    /** The middle of it, its size before it is turned, and by how many degrees it is. */
+    val x: Float, val y: Float, @SerialName("w") val wide: Float, @SerialName("h") val tall: Float, @SerialName("r") val turn: Float = 0f,
+    /** Its filter: four rows of five, what each colour becomes. */
+    @SerialName("t") val tint: List<Float>? = null,
+    /** There is something to hear. */
+    @SerialName("s") val sound: Boolean = true,
+) {
+    /** Null if it can't be shown. */
+    fun clean(): FilmW? {
+        val ok = Body.Story.held(film, "video/", Body.Story.MAX_FILM) && Body.Story.held(over, "image/", Body.Story.MAX_PICTURE) && film.durationMs in 1L..Body.Story.MAX_FILM_MS + 1_000 &&
+            listOf(x, y, wide, tall, turn).all { it.isFinite() } && wide in 1f..MOST && tall in 1f..MOST && x in -MOST..MOST && y in -MOST..MOST
+        return if (ok) copy(turn = turn % 360, tint = tint?.takeIf { t -> t.size == 20 && t.all { it.isFinite() && it in -1_000f..1_000f } }) else null
+    }
+
+    private companion object { const val MOST = 20_000f }
+}
+
+/**
+ * What moves on the picture of a story while its sound plays, in pixels of a picture 1080 wide. The picture already has
+ * all of it, standing still: whoever doesn't know this loses nothing but the movement.
+ */
+@Serializable
+data class SongW(
+    @SerialName("k") val kind: String,
+    /** The middle of it, its size before it is turned, and by how many degrees it is. */
+    val x: Float = 0f, val y: Float = 0f, @SerialName("w") val wide: Float = 0f, @SerialName("h") val tall: Float = 0f, @SerialName("r") val turn: Float = 0f,
+    @SerialName("c") val colour: Long = 0xFFFFFFFF,
+    /** How loud each part of the sound is, 0 to 100. */
+    @SerialName("v") val wave: Bytes? = null,
+) {
+    fun clean(): SongW {
+        val ok = kind in MOVING && listOf(x, y, wide, tall, turn).all { it.isFinite() } && wide in 1f..MOST && tall in 1f..MOST && x in -MOST..MOST && y in -MOST..MOST && (kind != WAVE || wave != null && wave.size in 4..96)
+        return if (ok) copy(turn = turn % 360, wave = wave?.takeIf { kind == WAVE }) else SongW(if (kind == HIDDEN) HIDDEN else STILL)
+    }
+
+    override fun equals(other: Any?) = other is SongW && other.kind == kind && other.x == x && other.y == y && other.wide == wide && other.tall == tall && other.turn == turn && other.colour == colour && other.wave.contentEquals(wave)
+    override fun hashCode() = kind.hashCode() * 31 + x.hashCode()
+
+    companion object {
+        /** Only to be heard. */
+        const val HIDDEN = "none"
+        const val STILL = "still"
+        /** A round part of the picture turns around its middle. */
+        const val SPIN = "spin"
+        /** A few bars that jump. */
+        const val BEAT = "beat"
+        /** Bars that light up one after another. */
+        const val WAVE = "wave"
+        private val MOVING = setOf(SPIN, BEAT, WAVE)
+        private const val MOST = 6_000f
+    }
+}
+
+/**
+ * Somebody who is named in a comment: the letters from [from] up to [to] of it are an @ and their name. [who] is a mark
+ * like that of a writer, see [NoteW.tag]: those who don't know them only see the name.
+ */
+@Serializable
+data class TagW(@SerialName("w") val who: String, @SerialName("a") val from: Int, @SerialName("b") val to: Int) {
+    companion object {
+        const val MOST = 10
+        /** Those of [tags] that fit [text], in order and none over another. */
+        fun clean(text: String, tags: List<TagW>): List<TagW> {
+            var end = 0
+            return tags.take(4 * MOST).sortedBy { it.from }.filter { t ->
+                val ok = t.who.length == 24 && t.from >= end && t.to <= text.length && t.to - t.from >= 2 && text[t.from] == '@'
+                if (ok) end = t.to
+                ok
+            }.take(MOST)
+        }
+    }
+}
+
 /** A comment as others get it. [by] only tells those who know the writer who it is, see [tag]. */
 @Serializable
-data class NoteW(val id: String, val by: String, @SerialName("n") val name: String, val at: Long, @SerialName("x") val text: String) {
+data class NoteW(val id: String, val by: String, @SerialName("n") val name: String, val at: Long, @SerialName("x") val text: String, @SerialName("g") val tags: List<TagW> = emptyList()) {
     companion object {
         const val MAX = 300
         /** From one person, and altogether, under one story. */
@@ -378,16 +459,23 @@ sealed class Body {
         @SerialName("c") val notes: Boolean = false,
         /** Since 1.3.3: a photo of the day. Only sent to those who know what that is. */
         @SerialName("d") val moment: MomentW? = null,
+        /** Since 1.4.2: how the sound shows on the picture. */
+        @SerialName("sl") val song: SongW? = null,
+        /** Since 1.4.2: where its author was. */
+        @SerialName("z") val place: PlaceW? = null,
+        /** Since 1.4.2: it moves. The picture shows how it begins, for everybody who doesn't know this. */
+        @SerialName("f") val film: FilmW? = null,
     ) : Body() {
         /** What came from somebody else, cut to size. Null if it can't be a story, or is over at [now]. */
         fun clean(now: Long): Story? {
             if (!id.matches(ID) || until <= now || until > now + LONGEST || until - at !in 1..LONGEST) return null
-            fun held(m: Media, kind: String, most: Long) = m.mime.startsWith(kind) && m.size in 1..most && (m.inline != null || m.url?.startsWith("http") == true && m.key != null)
             if (!held(picture, "image/", MAX_PICTURE)) return null
             if (moment != null && until - at > Streaks.DAY) return null
             return copy(
                 at = minOf(at, now), title = title.trim().take(MAX_TITLE), about = about.trim().take(MAX_ABOUT), small = small?.takeIf { it.size <= MAX_SMALL },
-                sound = sound?.takeIf { held(it, "audio/", MAX_SOUND) }, soundName = soundName.trim().take(MAX_TITLE),
+                sound = sound?.takeIf { held(it, "audio/", MAX_SOUND) }, soundName = soundName.trim().take(MAX_TITLE), song = song?.clean(), place = place?.clean(),
+                // A photo of the day is a photo.
+                film = film?.takeIf { moment == null }?.clean(),
             )
         }
 
@@ -397,11 +485,15 @@ sealed class Body {
             const val MAX_SMALL = 7 * 1024
             const val MAX_PICTURE = 8L * 1024 * 1024
             const val MAX_SOUND = 3L * 1024 * 1024
+            const val MAX_FILM = 24L * 1024 * 1024
+            /** How long a film may be, and what cutting at whole pictures may add. */
+            const val MAX_FILM_MS = 60_000L
             const val LONGEST = 31 * 86_400_000L
             /** Of one person at a time. */
             const val MOST = 40
             /** It names files, so it may be nothing else. */
             private val ID = Regex("[0-9a-f]{32}")
+            internal fun held(m: Media, kind: String, most: Long) = m.mime.startsWith(kind) && m.size in 1..most && (m.inline != null || m.url?.startsWith("http") == true && m.key != null)
         }
     }
 
@@ -420,7 +512,7 @@ sealed class Body {
 
     /** A comment of the sender. Empty when they take it back. */
     @Serializable @SerialName("storynote")
-    data class StoryNote(@SerialName("s") val story: String, val id: String, val at: Long, @SerialName("x") val text: String = "") : Body()
+    data class StoryNote(@SerialName("s") val story: String, val id: String, val at: Long, @SerialName("x") val text: String = "", @SerialName("g") val tags: List<TagW> = emptyList()) : Body()
 
     /** Comments under a story of the sender. */
     @Serializable @SerialName("storynotes")

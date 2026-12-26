@@ -1,5 +1,6 @@
 package com.fetch.windows
 
+import com.fetch.core.common.bytesOnceFree
 import com.fetch.core.common.takePlaceOf
 import com.fetch.core.crypto.Ed25519
 import com.fetch.core.crypto.hexToBytes
@@ -72,7 +73,7 @@ object Updates {
 
     fun open(home: File) {
         folder = File(home, "updates")
-        file = File(home, "updates.json").also { f -> kept = runCatching { json.decodeFromString(Kept.serializer(), f.readText()) }.getOrDefault(Kept()) }
+        file = File(home, "updates.json").also { f -> kept = runCatching { json.decodeFromString(Kept.serializer(), f.bytesOnceFree()!!.decodeToString()) }.getOrDefault(Kept()) }
         since.value = kept.since
         _state.value = UpdateState.Current(kept.checked)
         // The installer that brought us here has done its work.

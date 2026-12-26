@@ -26,6 +26,8 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchTheme
 import com.fetch.core.designsystem.Preset
@@ -43,6 +45,7 @@ object ArtSheet {
         }
         if (args[0] == "banners") draw("banners", 5 * 400, 2 * 440) { FlowRow { BannerScene.entries.filter { args.size < 2 || it.key in args.drop(1) }.forEach { Head(it.label, ProfileLook(banner = it.key)) } } }
         if (args[0] == "menus") menus()
+        if (args[0] == "reactions") reactions(args.drop(1))
         if (args[0] == "patterns") draw("patterns", 5 * 400, 3 * 440) { FlowRow {
             Pattern.entries.forEach { Head(it.label, ProfileLook(0xFF8AB4FF, 0xFFFF7AA8, banner = it.key)) }
             ProfileEffect.entries.drop(1).forEach { Head(it.name.lowercase(), ProfileLook(0xFFFFB547, 0xFFFF5C5C, effect = it)) }
@@ -66,6 +69,23 @@ object ArtSheet {
     private fun Head(name: String, look: ProfileLook) = SceneHost("space", 100, 100, false, 85, running = false, Modifier.size(400.dp, 440.dp)) {
         SpillHost(Modifier.padding(horizontal = 20.dp).fillMaxSize().scenery(quiet = true)) {
             Column { FetchTopBar(name, onBack = {}); Column(Modifier.spills().fillMaxSize().verticalScroll(rememberScrollState())) { ProfileHeader("ada$name", name, null, look = look, line = "last seen just now", about = "kafe, kód a noční tramvaje") } }
+        }
+    }
+
+    /** What each reaction does, moment by moment: a row of ten for every one. */
+    private fun reactions(which: List<String>) = (which.ifEmpty { listOf("😂", "🔥", "❤️", "👍", "😮", "😢", "👀", "💀", "🍕") }).forEachIndexed { n, g ->
+        val times = when (g) { "🔥" -> listOf(200, 500, 800, 1300, 2000, 2700, 3400, 4100, 4800, 5700); "😢" -> listOf(200, 600, 1100, 1700, 2300, 2800, 3000, 3200, 3700, 4500); else -> List(10) { 150 + it * 390 } }
+        draw("react_$n", 10 * 250, 420) {
+            androidx.compose.foundation.layout.Row { times.forEach { ms ->
+                var now = 0L
+                val b = androidx.compose.runtime.remember { com.fetch.feature.conversation.Bursts { now } }
+                var place = androidx.compose.ui.geometry.Rect.Zero
+                Box(Modifier.size(246.dp, 420.dp).padding(end = 4.dp).background(androidx.compose.ui.graphics.Color(0xFF101013))) {
+                    Text("tak kdy dorazíš?", style = Fetch.type.body, color = Fetch.colors.text, modifier = Modifier.padding(start = 14.dp, top = 250.dp).onGloballyPositioned { place = it.boundsInRoot() }.background(androidx.compose.ui.graphics.Color(0xFF232328), androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp))
+                    androidx.compose.runtime.LaunchedEffect(Unit) { b.react(g, "m") { place }; now = ms.toLong() }
+                    com.fetch.feature.conversation.BurstLayer(b, Modifier.fillMaxSize())
+                }
+            } }
         }
     }
 

@@ -116,7 +116,7 @@ fun rememberLens(onProblem: (String) -> Unit): Lens? {
     return lens
 }
 
-private fun Context.activity(): Activity? = generateSequence(this) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
+internal fun Context.activity(): Activity? = generateSequence(this) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
 
 /** What the camera sees. Two fingers zoom and a touch focuses. */
 @Composable

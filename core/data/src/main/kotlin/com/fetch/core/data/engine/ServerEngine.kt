@@ -171,6 +171,8 @@ class ServerEngine @Inject constructor(
     suspend fun forget(serverId: String) { phone?.ask(Act.ForgetServer(serverId)) ?: core.drop(serverId) }
     /** Our own server, off until we turn it on again. */
     suspend fun pause(serverId: String, off: Boolean) { phone?.let { it.needs(PAUSE_SINCE); it.ask(Act.PauseServer(serverId, off)) } ?: core.pause(serverId, off) }
+    /** Keeps somebody else's server going while no host is there, or stops. */
+    suspend fun stand(serverId: String, on: Boolean) { phone?.let { it.needs(STAND_SINCE); it.ask(Act.StandIn(serverId, on)) } ?: core.stand(serverId, on) }
     fun seen(serverId: String) { notifier.cancelServer(serverId); line.tell(LinkMsg.News.Kind.SERVER_SEEN, serverId) }
 
     suspend fun refresh(serverId: String) {
@@ -194,6 +196,8 @@ class ServerEngine @Inject constructor(
 
     companion object {
         const val PAUSE_SINCE = "1.4.0"
+        /** One too early: builds before the next release still say 1.4.1. A released 1.4.1 doesn't answer, and [Phone.ask] says so. */
+        const val STAND_SINCE = "1.4.1"
         /** Re-encodes a picture so it fits [maxBytes], keeping transparency. Null if it isn't a picture. */
         fun shrink(bytes: ByteArray, maxSide: Int, maxBytes: Int): ByteArray? {
             val src = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null

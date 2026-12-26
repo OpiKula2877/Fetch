@@ -24,6 +24,7 @@ object ActivityResultContracts {
             when (val t = input.type) {
                 ImageOnly -> Files.PICTURES
                 ImageAndVideo -> Files.PICTURES + Files.VIDEOS
+                VideoOnly -> Files.VIDEOS
                 is SingleMimeType -> Files.kinds(listOf(t.mime))
             },
         )?.let(Uri::fromFile)
@@ -31,6 +32,7 @@ object ActivityResultContracts {
         sealed interface VisualMediaType
         data object ImageOnly : VisualMediaType
         data object ImageAndVideo : VisualMediaType
+        data object VideoOnly : VisualMediaType
         data class SingleMimeType(val mime: String) : VisualMediaType
     }
 }

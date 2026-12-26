@@ -59,7 +59,10 @@ class MediaRepository @Inject constructor(
         // Only servers we chose ourselves are asked for the time. Downloads go wherever somebody's message says.
         chain.proceed(chain.request()).also { r -> if (r.request.method in OWN) r.headers.getDate("Date")?.let { engine.heard(it.time) } }
     }.build()
+    /** For what takes longer than a photo. */
+    private val patient = http.newBuilder().callTimeout(10, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS).build()
     private val blossom = Blossom(http)
+    private val heavy = Blossom(patient)
     private val dir: File get() = File(context.filesDir, "media").apply { mkdirs() }
 
     init {
@@ -309,7 +312,7 @@ class MediaRepository @Inject constructor(
 
     /** Null if the server doesn't have it, or has something else. [most]: the most bytes worth waiting for. */
     internal fun download(url: String, key: ByteArray, hash: String?, most: Long = Long.MAX_VALUE): ByteArray? {
-        val cipher = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+        val cipher = (if (most in LARGE..<Long.MAX_VALUE) patient else http).newCall(Request.Builder().url(url).build()).execute().use { r ->
             val b = r.body
             if (!r.isSuccessful || b == null) return null
             if (most == Long.MAX_VALUE) b.bytes() else b.source().run { if (request(most + SEAL + 1)) return null; readByteArray() }
@@ -361,7 +364,7 @@ class MediaRepository @Inject constructor(
         val cipher = XChaCha20Poly1305.seal(key, plain)
         val hash = sha256(cipher).toHex()
         val url = try {
-            blossom.upload(cipher, settings.current().blossomServer)
+            (if (cipher.size > LARGE) heavy else blossom).upload(cipher, settings.current().blossomServer)
         } catch (e: IOException) {
             throw FetchMediaException("Couldn't upload it: ${e.message}. Try again, or set another media server in Settings.")
         }
@@ -408,6 +411,7 @@ class MediaRepository @Inject constructor(
         /** Base64 is applied three times on the way out; above this an event would pass the 64 KB many relays allow. */
         const val INLINE_LIMIT = 20 * 1024
         const val MAX_IMAGE = 1600
+        private const val LARGE = 10L * 1024 * 1024
         /** A background fills a computer's whole window. */
         const val MAX_BACKGROUND = 2560
         /** What a linked computer asks its phone for: the file of a message. */

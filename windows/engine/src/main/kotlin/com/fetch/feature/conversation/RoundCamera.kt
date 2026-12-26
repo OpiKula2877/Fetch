@@ -55,8 +55,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Films with the computer's camera and microphone. */
-class RoundCamera(onPicture: (Bitmap) -> Unit) {
-    private val feed = CameraFeed(WIDTH, HEIGHT, ::write, onPicture)
+class RoundCamera(private val width: Int = 640, private val height: Int = 480, private val bits: Int = 650_000, onPicture: (Bitmap) -> Unit) {
+    private val feed = CameraFeed(width, height, ::write, onPicture)
     private var film: Recorder? = null
     private var microphone: Microphone? = null
     private var target: File? = null
@@ -71,9 +71,9 @@ class RoundCamera(onPicture: (Bitmap) -> Unit) {
         val r = film ?: return
         if (from == 0L) from = f.timestampNs
         val raw = f.buffer.toI420()
-        // The middle in 4:3, all of it that a round picture shows.
-        val w = minOf(raw.width, raw.height * WIDTH / HEIGHT); val h = minOf(raw.height, raw.width * HEIGHT / WIDTH)
-        val cut = raw.cropAndScale((raw.width - w) / 2, (raw.height - h) / 2, w, h, WIDTH, HEIGHT)
+        // The middle of it, in the shape that was asked for.
+        val w = minOf(raw.width, raw.height * width / height); val h = minOf(raw.height, raw.width * height / width)
+        val cut = raw.cropAndScale((raw.width - w) / 2, (raw.height - h) / 2, w, h, width, height)
         val small = cut.toI420()
         runCatching { r.picture(small, (f.timestampNs - from) / 1000) }
         // toI420 hands back the same buffer when it is one already, and that must be let go only once.
@@ -85,7 +85,7 @@ class RoundCamera(onPicture: (Bitmap) -> Unit) {
     @Synchronized
     fun start(file: File): Boolean = runCatching {
         target = file
-        val r = Recorder(file, Recorder.Sound(RATE, 40_000), Recorder.Picture(WIDTH, HEIGHT, 650_000))
+        val r = Recorder(file, Recorder.Sound(RATE, 40_000), Recorder.Picture(width, height, bits))
         film = r
         if (Media.fake) r.sound(ShortArray(RATE)) else microphone = Microphone(RATE, MAX_MS + 1_000, r::sound).also { it.start() }
         from = 0
@@ -119,9 +119,41 @@ class RoundCamera(onPicture: (Bitmap) -> Unit) {
     companion object {
         const val MAX_MS = 60_000L
         private const val RATE = 32_000
-        private const val WIDTH = 640
-        private const val HEIGHT = 480
     }
+}
+
+/** The computer's camera for videos that are seen whole. */
+class Reel internal constructor(private val newFile: () -> File, private val onProblem: (String) -> Unit) {
+    internal var live by mutableStateOf<ImageBitmap?>(null)
+    internal val camera = RoundCamera(1280, 720, 4_000_000) { live = it.asImageBitmap() }
+    val ready: Boolean get() = live != null
+    /** Width to height of what it sees. */
+    val ratio: Float get() = 16 / 9f
+    /** Another one is picked in the settings. */
+    val both = false
+    fun flip() = Unit
+    fun start(): Boolean = camera.start(newFile()).also { if (!it) onProblem("Couldn't use the microphone") }
+    /** Null when there is nothing worth keeping. */
+    fun stop(): File? = camera.stop()?.first
+}
+
+/** The camera; it gets [Reel.ready] with its first picture. */
+@Composable
+fun rememberReel(newFile: () -> File, onProblem: (String) -> Unit): Reel? {
+    var reel by remember { mutableStateOf<Reel?>(null) }
+    LaunchedEffect(Unit) {
+        val made = withContext(Dispatchers.IO) { Reel(newFile, onProblem) }
+        reel = made
+        if (!withContext(Dispatchers.IO) { made.camera.open() }) onProblem(if (Media.pickedCamera() == null) "This computer has no camera" else "The camera isn't available right now")
+    }
+    DisposableEffect(Unit) { onDispose { reel?.let { Thread(it.camera::close, "fetch-camera-off").start() } } }
+    return reel
+}
+
+@Composable
+fun ReelView(reel: Reel, modifier: Modifier) = Canvas(modifier) {
+    // Like a mirror, which is how people know themselves. The film is the way others see them.
+    reel.live?.let { p -> scale(-1f, 1f) { drawImage(p, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Medium) } }
 }
 
 @Composable

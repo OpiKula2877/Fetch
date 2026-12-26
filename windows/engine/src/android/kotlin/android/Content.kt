@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import com.fetch.core.common.bytesOnceFree
 import com.fetch.core.common.takePlaceOf
 import java.io.Closeable
 import java.io.File
@@ -65,8 +66,16 @@ class Context(val root: File) {
 
 /** Small values in a JSON file, written whole each time so a crash never leaves half of one. */
 class SharedPreferences internal constructor(private val file: File) {
-    private var map: Map<String, JsonElement> =
-        runCatching { Json.parseToJsonElement(file.readText()) as JsonObject }.getOrDefault(JsonObject(emptyMap()))
+    private var map: Map<String, JsonElement> = read()
+
+    /** One that can't be read right now must never pass for an empty one: the next write would erase what is in it, the keys of an account too. */
+    private fun read(): Map<String, JsonElement> {
+        val text = file.bytesOnceFree()?.decodeToString() ?: return emptyMap()
+        return try { Json.parseToJsonElement(text) as JsonObject } catch (_: Exception) {
+            file.copyTo(File(file.path + ".broken"), overwrite = true)
+            emptyMap()
+        }
+    }
 
     val all: Map<String, Any?> @Synchronized get() = map.mapValues { (it.value as? JsonPrimitive)?.contentOrNull }
     @Synchronized fun contains(key: String) = key in map

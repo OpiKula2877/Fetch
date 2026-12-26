@@ -188,12 +188,12 @@ class LinkTest {
             val den = ada.parts.servers.create("Den", 0)
             ada.parts.database.useWriterConnection { c ->
                 // They name every column, and are written anew when they differ.
-                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND (name LIKE 'link_conversations%' OR name LIKE 'link_contacts%' OR name LIKE 'link_servers%' OR name LIKE 'link_stor%' OR name LIKE 'link_streaks%')") { q -> buildList { while (q.step()) add(q.getText(0)) } }
+                val triggers = c.usePrepared("SELECT name FROM sqlite_master WHERE type = 'trigger' AND (name LIKE 'link_conversations%' OR name LIKE 'link_contacts%' OR name LIKE 'link_servers%' OR name LIKE 'link_stor%' OR name LIKE 'link_streaks%' OR name LIKE 'link_kept%')") { q -> buildList { while (q.step()) add(q.getText(0)) } }
                 assertTrue(triggers.isNotEmpty()); triggers.forEach { t -> c.usePrepared("DROP TRIGGER `$t`") { it.step() } }
                 listOf("look", "sharedLook", "sharedPicture").forEach { col -> c.usePrepared("ALTER TABLE conversations DROP COLUMN $col") { it.step() } }
                 listOf("noStories", "speaks").forEach { col -> c.usePrepared("ALTER TABLE contacts DROP COLUMN $col") { it.step() } }
-                c.usePrepared("ALTER TABLE servers DROP COLUMN turnedOff") { it.step() }
-                listOf("story_views", "story_notes", "streaks", "stories").forEach { table -> c.usePrepared("DROP TABLE $table") { it.step() } }
+                listOf("turnedOff", "standIn", "standBeat").forEach { col -> c.usePrepared("ALTER TABLE servers DROP COLUMN $col") { it.step() } }
+                listOf("server_waiting", "story_views", "story_notes", "streaks", "stories", "kept_photos").forEach { table -> c.usePrepared("DROP TABLE $table") { it.step() } }
                 c.usePrepared("PRAGMA user_version = 6") { it.step() }
             }
             w.close("Ada")

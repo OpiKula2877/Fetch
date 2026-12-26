@@ -20,14 +20,14 @@ import javax.inject.Singleton
         ContactEntity::class, SessionEntity::class, ConversationEntity::class, MessageEntity::class,
         ReactionEntity::class, OutboxEntity::class, SequenceEntity::class, SenderChainEntity::class,
         GroupMemberEntity::class, ProcessedEventEntity::class, PendingFrameEntity::class,
-        ServerEntity::class, ServerKeyEntity::class, ServerLogEntity::class, ServerAssetEntity::class,
+        ServerEntity::class, ServerKeyEntity::class, ServerLogEntity::class, ServerWaitingEntity::class, ServerAssetEntity::class,
         InviteCodeEntity::class, PollVoteEntity::class, CallEntity::class,
         StickerEntity::class, ClipEntity::class, FileEntity::class, ScheduledEntity::class,
         LinkedComputerEntity::class, LinkChangeEntity::class, LinkDoneEntity::class, LinkWaitingEntity::class, LinkStateEntity::class,
-        StoryEntity::class, StoryViewEntity::class, StoryNoteEntity::class, StreakEntity::class,
+        StoryEntity::class, StoryViewEntity::class, StoryNoteEntity::class, StreakEntity::class, KeptPhotoEntity::class,
     ],
-    version = 10,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10)],
+    version = 11,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11)],
     exportSchema = true,
 )
 abstract class FetchDatabase : RoomDatabase() {

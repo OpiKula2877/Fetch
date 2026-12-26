@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +65,9 @@ import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.NoticeDialog
 import com.fetch.core.designsystem.rightClick
 import com.fetch.core.protocol.Streaks
+import kotlinx.coroutines.delay
+import com.fetch.core.protocol.Body
+import com.fetch.feature.conversation.FilmScreen
 import com.fetch.feature.conversation.SnapScreen
 
 /** Rings of everybody who shows something, ours first, and everything that opens from them. */
@@ -82,9 +86,12 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     /** What is being added is the photo of the day. */
     var today by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
+    var filming by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val fonts = LocalFontFamilyResolver.current
     fun make(photo: Uri) = vm.make(photo, fonts, today) { problem = it }
+    fun film(video: Uri) = vm.makeFilm(video, fonts) { problem = it }
+    val pickFilm = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) film(it) }
     /** What the viewer goes through. It keeps its order while somebody looks. */
     var shown by remember { mutableStateOf<Pair<List<StoryRing>, Int>?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) make(it) }
@@ -94,18 +101,24 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     Column(Modifier.background(c.veil).testTag("stories")) {
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { today = false; asking = true }) { if (mine.isEmpty()) { today = false; asking = true } else shown = listOf(own) to 0 } }
-            item(key = "daily") { moments?.let { m -> Daily(m, vm.today()) { daily = true } } }
+            item(key = "daily") { moments?.let { m -> Daily(m, vm) { daily = true } } }
             items(rings, key = { it.authorId }) { r -> Ring(r, r.name, Modifier.animateItem()) { shown = rings to rings.indexOf(r).coerceAtLeast(0) } }
         }
         Hairline()
     }
 
-    LaunchedEffect(wanted, moments, mine) {
+    LaunchedEffect(wanted, moments, mine, rings) {
         val to = wanted ?: return@LaunchedEffect
         if (moments == null) return@LaunchedEffect
         if (to == MessagingEngine.MOMENTS) daily = true
         // It may have ended since.
         else if (mine.any { it.id == to }) { first = to; shown = listOf(own) to 0 }
+        // Somebody named us under one of a friend's.
+        else {
+            val ring = rings.firstOrNull { r -> r.stories.any { it.id == to } }
+            // Right after the start they may not be read yet, and then this begins anew.
+            if (ring == null) delay(2_000) else { first = to; shown = listOf(ring) to 0 }
+        }
         vm.wanted.value = null
     }
 
@@ -117,9 +130,12 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     }
     if (asking) FetchSheet({ asking = false }) {
         ListRow("Take a photo", icon = FetchIcons.Camera, onClick = { asking = false; camera = true })
+        ListRow("Record a video", icon = FetchIcons.Video, onClick = { asking = false; filming = true })
         ListRow("Choose a photo", icon = FetchIcons.Image, onClick = { asking = false; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+        ListRow("Choose a video", icon = FetchIcons.Film, onClick = { asking = false; pickFilm.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) })
     }
     if (camera) SnapScreen(emptyList(), vm::newPhoto, { camera = false; make(Uri.fromFile(it)) }, {}, { problem = if (today) "$it. The photo of the day can only be taken with a camera" else it }, { camera = false })
+    if (filming) FilmScreen(Body.Story.MAX_FILM_MS, vm::newFilm, { film(Uri.fromFile(it)) }, { problem = it }, { filming = false })
     vm.making?.let { StoryEditor(it, vm) }
     shown?.let { (list, at) -> StoryViewer(list, at, vm, onChat = { shown = null; first = null; daily = false; vm.chat(it, onOpenConversation) }, onAdd = { shown = null; first = null; today = false; asking = true }, onDismiss = { shown = null; first = null }, first = first) }
     problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
@@ -127,7 +143,9 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
 
 /** The way to the photos of the day, with the run we are in. Green while friends have one we haven't seen. */
 @Composable
-private fun Daily(m: Moments, today: Long, onClick: () -> Unit) {
+private fun Daily(m: Moments, vm: StoriesViewModel, onClick: () -> Unit) {
+    // It may stay on screen over midnight.
+    val today by produceState(vm.today()) { while (true) { value = vm.today(); delay(10_000) } }
     val c = Fetch.colors
     val fresh = m.friends.any { it.ring.fresh }
     val now = Streaks.current(m.mine.run, today, 0)

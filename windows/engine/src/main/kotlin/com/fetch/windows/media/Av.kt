@@ -140,10 +140,50 @@ class Painter(private val most: Int = Int.MAX_VALUE) : Closeable {
     override fun close() { sws?.let { swscale.sws_freeContext(it) }; sws = null }
 }
 
+/** Turns decoded pictures into the three planes an encoder wants, [w] to [h] before they are turned upright. */
+class Flat(private val w: Int, private val h: Int, private val rotation: Int) : Closeable {
+    private var sws: SwsContext? = null
+    private val sizes = listOf(w to h, w / 2 to h / 2, w / 2 to h / 2)
+    private val room = sizes.map { (a, b) -> BytePointer(avutil.av_malloc((a.toLong() * b + 64))).capacity(a.toLong() * b) }
+
+    fun of(f: AVFrame): List<ByteArray> {
+        val ctx = swscale.sws_getCachedContext(sws, f.width(), f.height(), f.format(), w, h, avutil.AV_PIX_FMT_YUV420P, swscale.SWS_BILINEAR, null, null, null as DoublePointer?) ?: throw IOException("Unknown kind of picture")
+        sws = ctx
+        val to = PointerPointer<Pointer>(4); room.forEachIndexed { i, p -> to.put(i.toLong(), p) }
+        swscale.sws_scale(ctx, PointerPointer<Pointer>(f), f.linesize(), 0, f.height(), to, IntPointer(w, w / 2, w / 2, 0))
+        return room.mapIndexed { i, p -> val (a, b) = sizes[i]; ByteArray(a * b).also { p.get(it) }.let { turned(it, a, b) } }
+    }
+
+    /** One plane, turned clockwise. */
+    private fun turned(p: ByteArray, a: Int, b: Int): ByteArray = when (rotation) {
+        90 -> ByteArray(p.size).also { o -> for (y in 0 until b) for (x in 0 until a) o[x * b + (b - 1 - y)] = p[y * a + x] }
+        180 -> p.reversedArray()
+        270 -> ByteArray(p.size).also { o -> for (y in 0 until b) for (x in 0 until a) o[(a - 1 - x) * b + y] = p[y * a + x] }
+        else -> p
+    }
+
+    override fun close() { room.forEach { avutil.av_free(it) }; sws?.let { swscale.sws_freeContext(it) }; sws = null }
+}
+
 object Av {
     fun facts(file: File): Facts = runCatching { Decoder(file, sound = false).use { d -> Facts((d.durationUs / 1000).takeIf { it > 0 }, d.context.width(), d.context.height(), d.rotation) } }
         .recoverCatching { Decoder(file, sound = true).use { d -> Facts((d.durationUs / 1000).takeIf { it > 0 }, null, null, 0) } }
         .getOrDefault(Facts(null, null, null, 0))
+
+    /** What a sound file says about itself: its title, who made it, and the picture that came with it. */
+    class Tags(val title: String?, val artist: String?, val cover: ByteArray?)
+    fun tags(file: File): Tags = runCatching {
+        Decoder(file, sound = true).use { d ->
+            // MP3 keeps them with the file, Ogg with the sound.
+            val all = listOf(d.format.metadata()) + (0 until d.format.nb_streams()).map { d.format.streams(it).metadata() }
+            fun tag(key: String) = all.firstNotNullOfOrNull { m -> if (m == null || m.isNull) null else avutil.av_dict_get(m, key, null, 0)?.takeIf { !it.isNull }?.value()?.getString(Charsets.UTF_8) }
+            val cover = (0 until d.format.nb_streams()).map { d.format.streams(it) }.firstOrNull { it.disposition() and avformat.AV_DISPOSITION_ATTACHED_PIC != 0 }?.attached_pic()
+                ?.takeIf { it.size() in 1..COVER }?.let { p -> ByteArray(p.size()).also { out -> p.data().get(out) } }
+            Tags(tag("title"), tag("artist"), cover)
+        }
+    }.getOrDefault(Tags(null, null, null))
+
+    private const val COVER = 16 * 1024 * 1024
 
     /** The picture at [us], the right way up. */
     fun frame(file: File, us: Long): Bitmap? = runCatching {

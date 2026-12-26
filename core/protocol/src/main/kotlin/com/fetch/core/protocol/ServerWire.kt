@@ -353,6 +353,14 @@ sealed class ServerDown {
     @Serializable @SerialName("admin")
     data class Admin(val data: HostPrivateW) : ServerDown()
 
+    /** Since 1.4.2, from a member to the stand-in: send me what I lack. [heads]: up to where nothing is missing, per room. */
+    @Serializable @SerialName("want")
+    data class Want(@SerialName("h") val heads: Map<String, Long>) : ServerDown()
+
+    /** Since 1.4.2, the stand-in's answer next to [Log]: posts no host has seen yet. */
+    @Serializable @SerialName("loose")
+    data class Loose(@SerialName("r") val room: String, @SerialName("e") val entries: List<LogEntryW>) : ServerDown()
+
     /** Everything needed to host: sent to the backup, and back to the owner on hand-over. */
     @Serializable @SerialName("kit")
     data class Kit(
@@ -416,6 +424,25 @@ sealed class ServerCast {
     /** "Who is hosting?" The active host answers with a beat. */
     @Serializable @SerialName("probe")
     data object Probe : ServerCast()
+
+    // Since 1.4.2, for the time no host is there. A stand-in decides nothing: members show each other what they write, each
+    // by their own copy of the rules, and the host files it all once it is back.
+
+    /** A member keeps the server going, or stops. Repeated like a beat. [fresh]: just started, so others hear of it. */
+    @Serializable @SerialName("stand")
+    data class Stand(val on: Boolean, @SerialName("h") val heads: Map<String, Long> = emptyMap(), val fresh: Boolean = false) : ServerCast()
+
+    /** Posts no host has seen yet, signed by their authors and without a place in the log. Kept by relays. */
+    @Serializable @SerialName("loose")
+    data class Loose(@SerialName("r") val room: String, @SerialName("e") val entries: List<LogEntryW>) : ServerCast()
+
+    /** The same for a private room, encrypted again with that room's key. */
+    @Serializable @SerialName("sloose")
+    data class SealedLoose(@SerialName("r") val room: String, @SerialName("d") val data: Bytes) : ServerCast()
+
+    /** The stand-in has these posts. */
+    @Serializable @SerialName("took")
+    data class Took(@SerialName("o") val ops: List<String>) : ServerCast()
 }
 
 @Serializable

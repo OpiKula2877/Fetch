@@ -124,13 +124,13 @@ fun MessageItem(
     val drag = remember { Animatable(0f) }
     var fired by remember { mutableStateOf(false) }
     val threshold = 64f
-    // A reaction that arrives while we watch bursts out of the bubble.
+    // A reaction that arrives while we watch does something to the bubble.
     val bursts = LocalBursts.current
     var place by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     val reactors = m.reactions.flatMap { r -> r.senderIds.map { r.emoji to it } }.toSet()
     val seen = remember { arrayOf(reactors) }
     LaunchedEffect(reactors) {
-        (reactors - seen[0]).map { it.first }.distinct().take(3).forEach { bursts?.emoji(it, androidx.compose.ui.geometry.Offset(place.center.x, place.bottom)) }
+        (reactors - seen[0]).map { it.first }.distinct().take(3).forEach { bursts?.react(it, m.id) { place } }
         seen[0] = reactors
     }
     Box(
@@ -194,7 +194,7 @@ fun MessageItem(
                 Spacer(Modifier.width(4.dp))
                 Text("forwarded", style = Fetch.type.meta, color = c.textMuted)
             }
-            Bubble(m, pos, style, playing, progress, cb, Modifier.onGloballyPositioned { place = it.boundsInRoot() }.combinedClickable(
+            Bubble(m, pos, style, playing, progress, cb, Modifier.offset { bursts?.push(m.id)?.let { IntOffset((it.x * density).roundToInt(), (it.y * density).roundToInt()) } ?: IntOffset.Zero }.onGloballyPositioned { place = it.boundsInRoot() }.combinedClickable(
                 onClick = { if (m.state == DeliveryState.FAILED) cb.onRetry(m) },
                 onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); cb.onLongPress(m) },
             ).rightClick { cb.onLongPress(m) })

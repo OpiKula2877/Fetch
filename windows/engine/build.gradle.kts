@@ -18,6 +18,7 @@ val phoneOnly = listOf(
     "**/core/database/FetchDatabase.kt",
     "**/core/data/KeyVault.kt",
     "**/core/data/AudioFiles.kt",
+    "**/core/data/FilmFiles.kt",
     "**/core/data/UpdateRepository.kt",
     "**/core/designsystem/AppIcons.kt",
     "**/core/designsystem/Fonts.kt",

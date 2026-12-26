@@ -96,14 +96,16 @@ class LinkActs @Inject constructor(
             is Act.Post -> return servers.post(a.conversation, a.body)
             is Act.Notify -> servers.setNotify(a.server, a.level)
             is Act.PauseServer -> servers.pause(a.server, a.off)
+            is Act.StandIn -> servers.stand(a.server, a.on)
             is Act.ForgetServer -> servers.forget(a.server)
             is Act.Refresh -> servers.refresh(a.server)
 
             is Act.PostStory -> engine.postStory(a.story, a.hidden)
             is Act.DropStory -> engine.dropStory(a.id)
+            is Act.DropKept -> engine.dropKept(a.id)
             is Act.SeenStory -> engine.seenStory(a.id)
             is Act.LikeStory -> engine.likeStory(a.id, a.on)
-            is Act.Comment -> engine.comment(a.story, a.text, a.id)
+            is Act.Comment -> engine.comment(a.story, a.text, a.tags, a.id)
             is Act.DropComment -> engine.dropComment(a.id)
             is Act.Spin -> return if (engine.spin(a.red)) "won" else ""
 

@@ -22,4 +22,20 @@ fun File.takePlaceOf(target: File): Boolean {
     return false
 }
 
+/**
+ * What is in this file, or null when there is none. On Windows another program can lock it for a moment. That isn't
+ * the same as an empty one, so it is tried again for a few seconds, and then says so instead of pretending.
+ */
+fun File.bytesOnceFree(): ByteArray? {
+    var n = 0
+    while (true) {
+        try { return readBytes() } catch (e: IOException) {
+            if (!exists()) return null
+            if (++n == PATIENCE) throw e
+            Thread.sleep(minOf(20L + n * 15, 250L))
+        }
+    }
+}
+
 private const val TRIES = 16
+private const val PATIENCE = 40

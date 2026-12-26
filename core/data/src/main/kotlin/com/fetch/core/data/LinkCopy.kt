@@ -100,6 +100,8 @@ class LinkCopy @Inject constructor(private val db: FetchDatabase, private val me
             ?.takeIf { it.startsWith(PICTURE) }?.let { File(it.removePrefix(PICTURE).substringBefore('?')) }
         StoryRepository.PICTURE -> stories.picture(id)
         StoryRepository.SOUND -> stories.sound(id)
+        StoryRepository.FILM -> stories.film(id)
+        StoryRepository.OVER -> stories.over(id)
         else -> null
     }?.takeIf { it.exists() && it.length() <= LARGEST }
 

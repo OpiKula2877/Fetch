@@ -25,6 +25,8 @@ data class AppSettings(
     val textScale: Int = 100,
     /** Moving pictures, frames and effects on profiles. Off means they stand still. */
     val motion: Boolean = true,
+    /** What reactions do to a message in the open chat. Only for those who want it. */
+    val reactionScenes: Boolean = false,
     /** Rooms use their server's colours and background unless we picked our own. */
     val serverLooks: Boolean = true,
     /** What moves behind the whole app, by its key. Percent of its usual strength and speed; no speed means it stands still. */

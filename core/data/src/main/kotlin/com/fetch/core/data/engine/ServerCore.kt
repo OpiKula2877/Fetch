@@ -18,6 +18,7 @@ import com.fetch.core.database.ServerAssetEntity
 import com.fetch.core.database.ServerEntity
 import com.fetch.core.database.ServerKeyEntity
 import com.fetch.core.database.ServerLogEntity
+import com.fetch.core.database.ServerWaitingEntity
 import com.fetch.core.model.ConversationType
 import com.fetch.core.model.DeliveryState
 import com.fetch.core.model.MessageKind
@@ -130,6 +131,10 @@ internal data class ServerTiming(
     val beat: Long = 2 * 60_000L,
     /** Silence after which a standby phone takes over: three missed beats. */
     val takeover: Long = 6 * 60_000L,
+    /** A host or stand-in heard within this time is there. */
+    val alive: Long = 5 * 60_000L,
+    /** Somebody who stands in and was gone for longer, asleep or closed, doesn't go on by themselves. */
+    val nap: Long = 60 * 60_000L,
     /** How long a returning host listens for somebody who took over meanwhile. */
     val check: Long = 8_000L,
     /** Grace for relays delivering out of order before asking for missing entries. */
@@ -150,6 +155,9 @@ internal data class ServerTiming(
  * every request against [ServerRules], gives it a place in the room's log and broadcasts it once to
  * all members under the current epoch key. Members keep the full log, verify it with hashes and
  * fetch only what is missing.
+ *
+ * While no host is there, any member can stand in ([stand]). A stand-in decides nothing and gets no keys: members show
+ * each other what they write, and the host files it when it is back.
  */
 internal class ServerCore(
     private val db: FetchDatabase,
@@ -194,6 +202,8 @@ internal class ServerCore(
         if (!l.row.ownKeys) self.keys else l.own ?: ServerCrypto.ownKeys(self.keys.signPrivate, l.id).also { l.own = it }
 
     private val Live.me: String get() = keysOf(this).identity.sign
+    /** We keep it going for a host that is away. */
+    private val Live.stands: Boolean get() = row.standIn != null && row.status == ACTIVE && row.standIn == me
     private val Live.myName: String get() = row.myName ?: self.name
 
     private class Live(var row: ServerEntity) {
@@ -242,6 +252,16 @@ internal class ServerCore(
         /** Room -> member -> last sign of them sitting there. */
         val voices = mutableMapOf<String, MutableMap<String, Long>>()
         var voicesAt = 0L
+        /** Whether the stand-in was asked for what we lack since we are connected, and how often in a row. */
+        var asked = false
+        var askRound = 0
+        /** Room -> how far the stand-in's copy of the log was looked through. */
+        val reach = mutableMapOf<String, Long>()
+        /** Member -> when we last sent them our copy. */
+        val served = mutableMapOf<String, Long>()
+        /** When somebody was last announced as the stand-in. */
+        var calledAt = 0L
+        var filing: Job? = null
 
         val id get() = row.id
         val epochKeys: KeysW? get() = keys[row.epoch]
@@ -306,7 +326,7 @@ internal class ServerCore(
     }
 
     private suspend fun onConnected() {
-        val ids = mutex.withLock { load(); live.values.filter { it.row.status == ACTIVE }.map { it.id } }
+        val ids = mutex.withLock { load(); live.values.forEach { it.asked = false; it.askRound = 0 }; live.values.filter { it.row.status == ACTIVE }.map { it.id } }
         updateSubscriptions()
         ids.forEach { id ->
             val hosting = mutex.withLock { live[id]?.row?.hosting == true && live[id]?.serving == false }
@@ -338,6 +358,7 @@ internal class ServerCore(
         trace { "hosting ${l.id.take(6)} term=${l.row.term}" }
         after += { updateSubscriptions() }
         beat(l)
+        fileWaiting(l)
     }
 
     /** Looks for due bots right now: the phone's alarm calls this when it slept through the timer. */
@@ -350,6 +371,7 @@ internal class ServerCore(
                 if (l.serving && now - l.lastBeatSent >= timing.beat) beat(l)
                 if (l.serving) { runTimedBots(l, now); countVoices(l, now); publishScores(l, now) }
                 blowUp(l, now)
+                keepStanding(l, now)
                 val since = connectedSince
                 val silent = !l.row.hosting && !(l.row.paused && owns(l)) && l.secrets != null && since > 0 &&
                     now - maxOf(l.row.lastBeat, since) >= timing.takeover
@@ -436,8 +458,7 @@ internal class ServerCore(
         }
 
         /** Host to one member. Bulk pieces go through the paced queue and aren't kept in the outbox. */
-        suspend fun down(l: Live, to: IdentityW, d: ServerDown, id: String? = null, inBulk: Boolean = false) {
-            val keys = hostKeys(l)
+        suspend fun down(l: Live, to: IdentityW, d: ServerDown, id: String? = null, inBulk: Boolean = false, keys: LocalKeys = hostKeys(l)) {
             chunks(l.id, WireJson.encodeToString(ServerDown.serializer(), d)).forEach { f ->
                 val target = Transport.Target(to.sign, to.dh, to.inbox)
                 if (inBulk) bulk.trySend { net.publish(net.wrap(keys, target, f, null, false), null, false) }
@@ -454,8 +475,8 @@ internal class ServerCore(
             publishCast(l, k.signPrivate, k.identity.sign, c, stored)
         }
 
-        /** Typing, presence and probes, signed by ourselves and never stored. */
-        fun memberCast(l: Live, c: ServerCast) = publishCast(l, keysOf(l).signPrivate, l.me, c, stored = false)
+        /** Typing, presence and probes, signed by ourselves and never stored. What was written without a host is [stored]. */
+        fun memberCast(l: Live, c: ServerCast, stored: Boolean = false) = publishCast(l, keysOf(l).signPrivate, l.me, c, stored)
 
         private fun publishCast(l: Live, sign: ByteArray, from: String, c: ServerCast, stored: Boolean) {
             val key = l.epochKeys?.serverKey ?: return
@@ -470,7 +491,7 @@ internal class ServerCore(
 
     private suspend fun <T> locked(block: suspend Out.() -> T): T {
         val out = Out()
-        val result = mutex.withLock { out.block().also { planBots(); hosts = live.values.any { it.row.hosting } } }
+        val result = mutex.withLock { out.block().also { planBots(); hosts = live.values.any { it.row.hosting || it.stands } } }
         out.events.forEach { (ev, id, tracked) -> scope.launch { guard("publish") { net.publish(ev, id, tracked) } } }
         out.after.forEach { guard("after") { it() } }
         return result
@@ -571,6 +592,7 @@ internal class ServerCore(
         if (l.row.status != ACTIVE) return
         when (cast) {
             is ServerCast.Typing, is ServerCast.Here, is ServerCast.Voice, ServerCast.Probe -> return onMemberCast(l, s, f, cast)
+            is ServerCast.Stand, is ServerCast.Loose, is ServerCast.SealedLoose, is ServerCast.Took -> return onStandCast(l, s, epoch, f, cast)
             else -> Unit
         }
         if (!ServerCrypto.isHost(s, f.from)) return
@@ -614,6 +636,7 @@ internal class ServerCore(
             }
             ServerCast.Probe -> {
                 if (l.serving && now - l.lastBeatSent > 2_000) beat(l)
+                if (l.stands && now - l.lastBeatSent > 2_000) sayStanding(l)
                 after += { hooks.voiceProbe(l.id) }
                 if (foreground) after += { scope.launch { delay(500L + Rand.int(2_500)); announceTo(l.id) } }
             }
@@ -642,6 +665,7 @@ internal class ServerCore(
                 activeHost = host ?: activeHost.takeIf { !changed },
             )
         }
+        stepAside(l)
     }
 
     /** A frame from the host to us, handed over by the messaging engine from our own inbox. */
@@ -656,6 +680,7 @@ internal class ServerCore(
                 (d is ServerDown.Welcome && d.state.id == l.id && ServerCrypto.isHost(d.state, from.sign)) ||
                 (d is ServerDown.JoinDenied && ServerCrypto.certified(l.id, from.sign, d.cert))
             if (trusted) onDown(l, from, d)
+            else if (l.row.status == ACTIVE) l.state?.member(from.sign)?.let { onPeer(l, it, d) }
         }
     }
 
@@ -690,6 +715,7 @@ internal class ServerCore(
                 if (l.row.hosting) return
                 val at = clock.now()
                 save(l) { copy(lastBeat = maxOf(lastBeat, at), turnedOff = paused && owns(l)) }
+                stepAside(l)
                 scope.launch { delay(timing.settle); guard("verify") { verify(l.id, d, at) } }
             }
             is ServerDown.BucketHashes -> compareBuckets(l, d)
@@ -698,7 +724,7 @@ internal class ServerCore(
                 if (l.row.status != ACTIVE) return
                 save(l) { copy(status = REMOVED, note = d.reason, hosting = false, secretsJson = null, privateJson = null, stateJson = null) }
                 l.state = null; l.secrets = null; l.serving = false; l.private = HostPrivateW(); l.keys.clear()
-                dao.dropKeys(l.id)
+                dao.dropKeys(l.id); dao.dropAllWaiting(l.id)
                 conversations.closeServer(l.id)
                 if (d.reason.isNotEmpty()) hooks.news(l.row, d.reason)
                 after += { updateSubscriptions() }
@@ -713,6 +739,7 @@ internal class ServerCore(
                 d.data.requests.filter { it.id !in before }.forEach { hooks.joinRequest(l.row, it.name) }
             }
             is ServerDown.Kit -> onKit(l, d)
+            is ServerDown.Want, is ServerDown.Loose -> Unit // between members
         }
     }
 
@@ -787,7 +814,7 @@ internal class ServerCore(
         existing.keys.filter { it !in keep }.forEach { id ->
             messages.clear(id)
             conversations.delete(id)
-            dao.dropRoomLog(l.id, id.substringAfterLast(':'))
+            dao.dropRoomLog(l.id, id.substringAfterLast(':')); dao.dropRoomWaiting(l.id, id.substringAfterLast(':'))
         }
     }
 
@@ -834,7 +861,7 @@ internal class ServerCore(
         val l = live[id] ?: return@locked
         val s = l.state ?: return@locked
         if (l.row.status != ACTIVE || l.row.hosting) return@locked
-        if (l.row.paused && owns(l) && s.backup == null) return@locked // nobody there to answer
+        if (l.row.paused && owns(l) && s.backup == null) { if (probe) memberCast(l, ServerCast.Probe); return@locked } // no host to answer, a stand-in at most
         if (!probe && l.syncOpen && clock.now() - l.lastSyncAsked < timing.settle * 10) {
             l.syncQueued = true
             return@locked
@@ -879,6 +906,7 @@ internal class ServerCore(
             if (!again) {
                 l.syncRound = 0
                 save(l) { copy(syncedAt = answeredAt) }
+                forgetRefused(l)
                 trace { "in sync ${id.take(6)}" }
                 // The owner's phone holds everything again: ask for the wheel.
                 if (owns(l) && !l.row.paused) up(l, UpW(newId(), ServerOp.TakeBack(d.heads.mapValues { it.value.seq })), track = false)
@@ -904,6 +932,7 @@ internal class ServerCore(
     /** An entry the previous host accepted but the current one never saw. Ours is sent again, others' goes. */
     private suspend fun Out.displaced(l: Live, room: String, e: ServerLogEntity) {
         dao.dropLogAt(l.id, room, e.seq)
+        if (dao.logByOp(l.id, e.opId) != null) return // it has its right place already
         val sig = e.signature
         if (e.author == l.me && sig != null && e.body.isNotEmpty()) {
             messages.setState(e.opId, DeliveryState.SENDING.name)
@@ -915,6 +944,7 @@ internal class ServerCore(
 
     private suspend fun rejected(l: Live, opId: String, reason: String) {
         net.forget(listOf(opId))
+        dao.dropWaiting(l.id, opId)
         messages.setState(opId, DeliveryState.FAILED.name)
         trace { "rejected by ${l.id.take(6)}: $reason" }
         hooks.error(reason)
@@ -950,6 +980,7 @@ internal class ServerCore(
     private suspend fun Out.materialize(l: Live, room: String, e: LogEntryW) {
         val body = decode(e.body)
         if (e.author == l.me) net.ack(listOf(e.opId), l.id)
+        dao.dropWaiting(l.id, e.opId)
         if (room == ServerRules.ASSETS) {
             val a = body as? Body.Asset ?: return
             val data = a.data
@@ -960,6 +991,7 @@ internal class ServerCore(
         if (target == null) {
             insert(l, room, e, body)
             dao.logTargeting(l.id, room, e.opId).forEach { apply(it.wire()) }
+            dao.waitingAbout(l.id, room, e.opId).forEach { showWaiting(l, it) }
         } else if (body != null && messages.get(target) != null) {
             val later = dao.logTargeting(l.id, room, target)
             // Something newer about this message is already in: replay in order so the last word wins.
@@ -984,7 +1016,7 @@ internal class ServerCore(
         val mine = e.author == l.me
         if (messages.get(e.opId) != null) {
             // Ours, on the host's clock from now on, even if a bot or moderator removed it before we heard back.
-            if (mine) messages.placed(e.opId, e.seq, e.at)
+            if (e.seq > 0) { if (mine) messages.placed(e.opId, e.seq, e.at) else messages.filed(e.opId, e.seq, e.at) }
             if (body == null) messages.erase(e.opId)
             conversations.touch(convId, e.at)
             return
@@ -1077,6 +1109,9 @@ internal class ServerCore(
             try { hostPost(l, l.me, opId, room, text, sig, clock.now()) } catch (e: Denied) { rejected(l, opId, e.message ?: "Not allowed") }
         } else {
             up(l, UpW(opId, ServerOp.Post(room, text, sig)))
+            if (room == ServerRules.ASSETS) return@locked
+            dao.putWaiting(waiting(l, room, opId, l.me, l.myName, clock.now(), body, text, sig))
+            if (standing(l) != null) sayWaiting(l)
         }
     }
 
@@ -1244,8 +1279,267 @@ internal class ServerCore(
 
     private suspend fun purge(id: String) {
         conversations.ofServer(id).forEach { messages.clear(it.id); conversations.delete(it.id) }
-        dao.dropLog(id); dao.dropAssets(id); dao.dropKeys(id); dao.dropCodes(id); dao.delete(id)
+        dao.dropLog(id); dao.dropAllWaiting(id); dao.dropAssets(id); dao.dropKeys(id); dao.dropCodes(id); dao.delete(id)
         live.remove(id)
+    }
+
+    // ───────────────────────── while no host is there ─────────────────────────
+
+    private fun hostAlive(l: Live) = l.row.hosting || clock.now() - l.row.lastBeat < timing.alive
+
+    /** Who keeps the server going right now, if no host does. */
+    private fun standing(l: Live): String? =
+        l.row.standIn?.takeIf { !hostAlive(l) && (it == l.me || clock.now() - (l.row.standBeat ?: 0L) < timing.alive) }
+
+    /** Keeps somebody else's server going while no host is there, or stops doing so. */
+    suspend fun stand(id: String, on: Boolean) = locked {
+        val l = server(id)
+        if (l.row.status != ACTIVE || l.state == null) throw FetchException("You're not on this server")
+        if (!on) { if (l.stands) stopStanding(l); return@locked }
+        if (owns(l)) throw FetchException("This server is yours, turn it on instead")
+        if (hostAlive(l)) throw FetchException("${l.row.name} is running already")
+        if (!net.connected.value) throw FetchException("You're offline")
+        if (standing(l) != null) return@locked
+        l.calledAt = clock.now()
+        save(l) { copy(standIn = l.me) }
+        trace { "standing in for ${l.id.take(6)}" }
+        sayStanding(l, fresh = true)
+        // If a host is around after all, it answers this and we step aside.
+        memberCast(l, ServerCast.Probe)
+        dao.waiting(l.id).filter { it.author != l.me }.map { it.opId }.chunked(200).forEach { memberCast(l, ServerCast.Took(it), stored = true) }
+        sayWaiting(l)
+    }
+
+    private suspend fun Out.sayStanding(l: Live, fresh: Boolean = false) {
+        val s = l.state ?: return
+        l.lastBeatSent = clock.now()
+        save(l) { copy(standBeat = l.lastBeatSent) }
+        // Whoever comes a little later still hears that somebody started.
+        memberCast(l, ServerCast.Stand(true, s.rooms.filter { ServerRules.isPublic(s, it) }.associate { it.id to dao.head(l.id, it.id) }, fresh), stored = fresh)
+    }
+
+    private suspend fun Out.stopStanding(l: Live) {
+        trace { "no longer standing in for ${l.id.take(6)}" }
+        memberCast(l, ServerCast.Stand(false))
+        save(l) { copy(standIn = null, standBeat = null) }
+    }
+
+    /** A host is there: nobody has to stand in any more. */
+    private suspend fun Out.stepAside(l: Live) {
+        if (l.row.standIn == null || !hostAlive(l)) return
+        if (l.stands) stopStanding(l) else save(l) { copy(standIn = null, standBeat = null) }
+    }
+
+    private suspend fun Out.keepStanding(l: Live, now: Long) {
+        if (!l.stands) return
+        if (hostAlive(l)) return stepAside(l)
+        if (now - (l.row.standBeat ?: 0L) > timing.nap) return stopStanding(l)
+        if (now - l.lastBeatSent >= timing.beat) { sayStanding(l); if (connectedSince > 0) sayWaiting(l) }
+    }
+
+    private suspend fun Out.onStandCast(l: Live, s: ServerStateW, epoch: Long, f: CastFrame, cast: ServerCast) {
+        if (f.from == l.me) return
+        val m = s.member(f.from) ?: return
+        when (cast) {
+            is ServerCast.Stand -> onStand(l, m, f.at, cast)
+            is ServerCast.Loose -> hear(l, cast.room, cast.entries)
+            is ServerCast.SealedLoose -> {
+                val plain = l.keys[epoch]?.roomKeys?.get(cast.room)?.let { ServerCrypto.openForRoom(it, cast.room, cast.data) } ?: return
+                hear(l, cast.room, WireJson.decodeFromString(ListSerializer(LogEntryW.serializer()), plain.decodeToString()))
+            }
+            is ServerCast.Took -> messages.advanceState(cast.ops.take(500), DeliveryState.DELIVERED.name, listOf(DeliveryState.SENDING.name, DeliveryState.SENT.name))
+            else -> Unit
+        }
+    }
+
+    private suspend fun Out.onStand(l: Live, m: MemberW, at: Long, cast: ServerCast.Stand) {
+        val now = clock.now()
+        if (now - at > timing.alive) return
+        if (!cast.on) { if (l.row.standIn == m.id && at >= (l.row.standBeat ?: 0L)) save(l) { copy(standIn = null, standBeat = null) }; return }
+        if (hostAlive(l)) { if (l.serving && now - l.lastBeatSent > 2_000) beat(l); return }
+        val was = standing(l)
+        // Two started at once. Either would do, so everybody settles on the same one.
+        if (was != null && was != m.id && was < m.id) return
+        if (l.stands) stopStanding(l)
+        save(l) { copy(standIn = m.id, standBeat = maxOf(standBeat?.takeIf { standIn == m.id } ?: 0L, minOf(at, now))) }
+        if (was != m.id) l.reach.clear()
+        if (was != m.id || !l.asked) { l.askRound = 0; askStandIn(l) }
+        sayWaiting(l)
+        if (cast.fresh && was != m.id && now - l.calledAt > timing.resync) {
+            l.calledAt = now
+            if (l.row.notify != "NONE") hooks.news(l.row, "${m.name} is hosting now")
+        }
+    }
+
+    /** Asks whoever stands in for the part of the history we lack. */
+    private suspend fun Out.askStandIn(l: Live) {
+        val s = l.state ?: return
+        val m = standing(l)?.takeIf { it != l.me }?.let(s::member) ?: return
+        l.asked = true
+        val rooms = s.rooms.map { it.id }.filter { ServerRules.canView(s, l.me, it) } + ServerRules.ASSETS
+        val heads = rooms.associateWith { r ->
+            val head = dao.head(l.id, r)
+            if (dao.countUpTo(l.id, r, head) >= head) head else LogHash.missing(dao.seqs(l.id, r), head).minOf { it.first } - 1
+        }
+        down(l, m.identity, ServerDown.Want(heads), keys = keysOf(l))
+    }
+
+    /** Something from another member's device, which may be right or not. Everything in it is checked by itself. */
+    private suspend fun Out.onPeer(l: Live, m: MemberW, d: ServerDown) {
+        val s = l.state ?: return
+        when (d) {
+            is ServerDown.Want -> {
+                val now = clock.now()
+                if (!l.stands || now - (l.served[m.id] ?: 0L) < timing.settle) return
+                l.served[m.id] = now
+                val rooms = s.rooms.map { it.id }.filter { ServerRules.canView(s, m.id, it) && ServerRules.canView(s, l.me, it) }
+                (rooms + ServerRules.ASSETS).forEach { r -> sendLog(l, m, r, (d.heads[r] ?: 0).coerceAtLeast(0) + 1, dao.head(l.id, r), keysOf(l)) }
+                dao.waiting(l.id).filter { it.roomId in rooms && it.author != m.id }.takeLast(1_000).groupBy { it.roomId }.forEach { (r, posts) ->
+                    posts.batches().forEach { b -> down(l, m.identity, ServerDown.Loose(r, b.map { it.wire() }), inBulk = true, keys = keysOf(l)) }
+                }
+            }
+            is ServerDown.Loose -> hear(l, d.room, d.entries)
+            is ServerDown.Log -> if (standing(l) == m.id) borrow(l, d.room, d.entries)
+            else -> Unit
+        }
+    }
+
+    /**
+     * History from the stand-in's copy. It only fills gaps, in order, and never replaces what we have. If a place in it is
+     * wrong, the hashes tell once a host is back, and the right one is downloaded.
+     */
+    private suspend fun Out.borrow(l: Live, room: String, entries: List<LogEntryW>) {
+        val s = l.state ?: return
+        if (room != ServerRules.ASSETS && !ServerRules.canView(s, l.me, room)) return
+        var reach = maxOf(dao.head(l.id, room), l.reach[room] ?: 0)
+        var early = false
+        db.withTransaction {
+            for (e in entries.sortedBy { it.seq }) {
+                if (e.seq > reach + 1) { early = true; break }
+                reach = maxOf(reach, e.seq)
+                if (e.seq < 1 || dao.logAt(l.id, room, e.seq) != null || dao.logByOp(l.id, e.opId) != null) continue
+                vouched(l, room, e)?.let { store(l, room, it) }
+            }
+        }
+        l.reach[room] = reach
+        l.lastLogAt = clock.now()
+        if (early && l.askRound++ < ASK_ROUNDS) scope.launch { delay(timing.settle * 2); guard("ask") { locked { askStandIn(server(l.id)) } } }
+    }
+
+    /** What another member says is in the log, as far as we can tell ourselves that it may be. */
+    private suspend fun vouched(l: Live, room: String, e: LogEntryW): LogEntryW? {
+        val s = l.state ?: return null
+        val name = if (e.author == l.id) s.name else s.member(e.author)?.name ?: s.bot(e.author)?.name ?: return null
+        if (e.erased) return e.copy(authorName = name).takeIf { messages.get(e.opId) == null }
+        if (!ServerCrypto.verifyEntry(l.id, room, e)) return null
+        val body = decode(e.body) ?: return null
+        val known = e.copy(authorName = name, target = ServerRules.targetOf(body), kills = ServerRules.kills(body))
+        // The server and its bots sign with keys no member has.
+        if (s.member(e.author) == null) return known
+        return known.takeIf { allowed(l, room, e.author, body, e.at, null) }
+    }
+
+    /** The host's rules by our copy of them. */
+    private suspend fun allowed(l: Live, room: String, author: String, body: Body, at: Long, lastPostAt: Long?): Boolean {
+        val target = aboutOf(body)?.let { id ->
+            val (who, post) = dao.logByOp(l.id, id)?.takeIf { it.roomId == room && it.target == null }?.let { it.author to it.body }
+                ?: dao.waitingByOp(l.id, id)?.takeIf { it.roomId == room && it.target == null }?.let { it.author to it.body } ?: return@let null
+            ServerRules.Target(who, post.isEmpty() || messages.get(id)?.deleted == true, decode(post) as? Body.Poll)
+        }
+        return try { ServerRules.checkPost(l.state ?: return false, author, room, body, target, lastPostAt, at); true } catch (_: Denied) { false }
+    }
+
+    private fun aboutOf(body: Body): String? = if (body is Body.Asset) null else ServerRules.targetOf(body) ?: threadOf(body)
+
+    private fun waiting(l: Live, room: String, opId: String, author: String, name: String, at: Long, body: Body, text: String, sig: ByteArray) =
+        ServerWaitingEntity(l.id, opId, room, author, name, at, ServerRules.targetOf(body), aboutOf(body), text, sig)
+
+    private fun ServerWaitingEntity.wire() = LogEntryW(0, opId, author, authorName, at, target, decode(body)?.let(ServerRules::kills) == true, body, signature)
+
+    private fun List<ServerWaitingEntity>.batches(): List<List<ServerWaitingEntity>> {
+        val out = mutableListOf<MutableList<ServerWaitingEntity>>()
+        var size = 0
+        forEach { w ->
+            if (out.isEmpty() || size + w.body.length > BATCH_CHARS) { out += mutableListOf<ServerWaitingEntity>(); size = 0 }
+            out.last() += w
+            size += w.body.length + 350
+        }
+        return out
+    }
+
+    /** Shows everybody what we wrote since the host was last there. */
+    private suspend fun Out.sayWaiting(l: Live) {
+        if (!net.connected.value) return
+        val s = l.state ?: return
+        val posts = dao.waiting(l.id).filter { it.author == l.me && !it.said && s.room(it.roomId) != null }
+            // Taken back before anybody saw it.
+            .filter { w -> (w.target != null || messages.get(w.opId) != null).also { if (!it) dao.dropWaiting(l.id, w.opId) } }
+        posts.groupBy { it.roomId }.forEach { (room, all) ->
+            val open = ServerRules.isPublic(s, s.room(room)!!)
+            val key = if (open) null else l.epochKeys?.roomKeys?.get(room) ?: return@forEach
+            all.batches().forEach { b ->
+                val entries = b.map { it.wire() }
+                memberCast(
+                    l, if (key == null) ServerCast.Loose(room, entries)
+                    else ServerCast.SealedLoose(room, ServerCrypto.sealForRoom(key, room, WireJson.encodeToString(ListSerializer(LogEntryW.serializer()), entries).toByteArray())),
+                    stored = true,
+                )
+            }
+            val ops = all.map { it.opId }
+            ops.chunked(500).forEach { dao.said(l.id, it) }
+            if (l.stands) ops.chunked(500).forEach { messages.advanceState(it, DeliveryState.DELIVERED.name, listOf(DeliveryState.SENDING.name, DeliveryState.SENT.name)) }
+        }
+    }
+
+    /** Posts no host has seen yet. Their authors signed them, so it doesn't matter who brings them. */
+    private suspend fun Out.hear(l: Live, room: String, entries: List<LogEntryW>) {
+        val s = l.state ?: return
+        if (s.room(room) == null || !ServerRules.canView(s, l.me, room)) return
+        val new = mutableListOf<String>()
+        for (e in entries.sortedBy { it.at }) {
+            if (e.author == l.me || dao.logByOp(l.id, e.opId) != null || dao.waitingByOp(l.id, e.opId) != null) continue
+            val name = s.member(e.author)?.name ?: continue
+            val body = decode(e.body) ?: continue
+            if (body is Body.Asset || e.erased || !ServerCrypto.verifyEntry(l.id, room, e) || flooding(l, "~" + e.author, e.at)) continue
+            val w = waiting(l, room, e.opId, e.author, name, minOf(e.at, clock.now()), body, e.body, e.signature ?: continue)
+            dao.putWaiting(w)
+            // A host files it, and shows it then.
+            if (l.serving || showWaiting(l, w)) new += e.opId
+        }
+        if (new.isEmpty()) return
+        if (l.stands) memberCast(l, ServerCast.Took(new), stored = true)
+        if (l.serving && l.filing?.isActive != true) l.filing = scope.launch { delay(timing.backlogSettle); guard("file") { locked { fileWaiting(server(l.id)) } } }
+    }
+
+    /** False if it isn't allowed. What it is about may still be on its way: then it is shown together with that. */
+    private suspend fun Out.showWaiting(l: Live, w: ServerWaitingEntity): Boolean {
+        if (w.author == l.me) return true
+        val about = w.about
+        if (about != null && dao.logByOp(l.id, about) == null && dao.waitingByOp(l.id, about) == null) return true
+        val body = decode(w.body)
+        val last = listOfNotNull(dao.lastPostAt(l.id, w.roomId, w.author), dao.lastWaitingAt(l.id, w.roomId, w.author, w.at)).filter { it < w.at }.maxOrNull()
+        if (body == null || !allowed(l, w.roomId, w.author, body, w.at, last)) { dao.dropWaiting(l.id, w.opId); return false }
+        if (w.target != null) { apply(w.wire()); return true }
+        insert(l, w.roomId, w.wire(), body)
+        dao.waitingAbout(l.id, w.roomId, w.opId).forEach { showWaiting(l, it) }
+        return true
+    }
+
+    /** The host is back: what was written meanwhile gets its place in the log, in the order it was written. */
+    private suspend fun Out.fileWaiting(l: Live) {
+        if (!l.serving) return
+        dao.waiting(l.id).forEach { w ->
+            try { hostPost(l, w.author, w.opId, w.roomId, w.body, w.signature, w.at) } catch (e: Denied) {
+                if (w.author == l.me) rejected(l, w.opId, e.message ?: "Not allowed") else if (w.target == null) messages.deleteAll(listOf(w.opId))
+            }
+            dao.dropWaiting(l.id, w.opId)
+        }
+    }
+
+    /** We have all the host has. What others wrote long ago and isn't among it was turned down. */
+    private suspend fun forgetRefused(l: Live) = dao.waiting(l.id).filter { it.author != l.me && clock.now() - it.at > REFUSED }.forEach { w ->
+        if (w.target == null) messages.deleteAll(listOf(w.opId))
+        dao.dropWaiting(l.id, w.opId)
     }
 
     // ───────────────────────── host ─────────────────────────
@@ -1665,7 +1959,7 @@ internal class ServerCore(
     }
 
     /** Packs history into compressed batches. Text shrinks well, so one event carries a few hundred messages. */
-    private suspend fun Out.sendLog(l: Live, m: MemberW, room: String, from: Long, to: Long) {
+    private suspend fun Out.sendLog(l: Live, m: MemberW, room: String, from: Long, to: Long, keys: LocalKeys = hostKeys(l)) {
         var next = from
         while (next <= to) {
             val page = dao.logRange(l.id, room, next, to, PAGE)
@@ -1677,7 +1971,7 @@ internal class ServerCore(
                 batch += e.wire()
                 size += e.body.length + 350
             }
-            down(l, m.identity, ServerDown.Log(room, batch), inBulk = true)
+            down(l, m.identity, ServerDown.Log(room, batch), inBulk = true, keys = keys)
             next = batch.last().seq + 1
         }
     }
@@ -1724,6 +2018,9 @@ internal class ServerCore(
         private const val PAGE = 400
         private const val BATCH_CHARS = 90_000
         private const val HANDLED = 300
+        /** Posts a host that is back hasn't filed after this long were refused. */
+        private const val REFUSED = 2 * 86_400_000L
+        private const val ASK_ROUNDS = 5
 
         fun roomConversation(serverId: String, roomId: String) = "srv:$serverId:$roomId"
         fun parseRoom(conversationId: String): Pair<String, String>? =

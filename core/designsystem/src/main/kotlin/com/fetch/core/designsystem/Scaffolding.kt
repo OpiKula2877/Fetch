@@ -185,7 +185,7 @@ fun nowish(): Long = produceState(System.currentTimeMillis()) { while (true) { d
 object Time {
     private fun cal(ts: Long) = Calendar.getInstance().apply { timeInMillis = ts }
 
-    fun clock(ts: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+    fun clock(ts: Long): String = SimpleDateFormat("HH:mm", Locale.ENGLISH).format(Date(ts))
 
     /** Conversation list stamp: time today, weekday this week, date otherwise. */
     fun short(ts: Long, now: Long = System.currentTimeMillis()): String {

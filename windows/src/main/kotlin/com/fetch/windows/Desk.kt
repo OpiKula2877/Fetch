@@ -1,5 +1,6 @@
 package com.fetch.windows
 
+import com.fetch.core.common.bytesOnceFree
 import com.fetch.core.common.takePlaceOf
 import com.fetch.core.data.Notifier
 import com.fetch.core.data.PlannedEvent
@@ -164,7 +165,7 @@ class Desk(val home: File, private val notifier: (String) -> Notifier, private v
         _accounts.value.forEach { it.close() }
     }
 
-    private fun read(): DeskState = runCatching { json.decodeFromString(DeskState.serializer(), file.readText()) }.getOrDefault(DeskState())
+    private fun read(): DeskState = runCatching { json.decodeFromString(DeskState.serializer(), file.bytesOnceFree()!!.decodeToString()) }.getOrDefault(DeskState())
 
     @Synchronized
     private fun write(s: DeskState) {

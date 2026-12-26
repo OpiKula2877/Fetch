@@ -80,14 +80,14 @@ fun ServersTab(
             SectionLabel("servers") { IconBtn(FetchIcons.Plus, "Add a server", { add = true }, size = 28.dp, iconSize = 16.dp) }
         }
         items(active, key = { it.id }) { s -> 
-            ServerRow(s, Modifier.animateItem().plate().combinedClickable(onLongClickLabel = "More", onLongClick = { held = s }, onClick = { onOpen(s.id) }).rightClick { held = s }, onRemove = { leaving = s }.takeIf { !s.own && !s.hosting && !s.hostOnline })
+            ServerRow(s, Modifier.animateItem().plate().combinedClickable(onLongClickLabel = "More", onLongClick = { held = s }, onClick = { onOpen(s.id) }).rightClick { held = s }, onRemove = { leaving = s }.takeIf { !s.own && !s.hosting && !s.up })
         }
         if (other.isNotEmpty()) {
             item { SectionLabel("not inside") }
             items(other, key = { it.id }) { s -> WaitingRow(s, onForget = { vm.forget(s.id) }, onRetry = onJoin) }
         }
     }
-    held?.let { s -> ServerSheet(s.name, s.own, { onOpen(s.id) }, { vm.forget(s.id) }, s.paused, s.backup, { vm.pause(s.id, it) }) { held = null } }
+    held?.let { s -> ServerSheet(s.name, s.own, { onOpen(s.id) }, { vm.forget(s.id) }, s.paused, s.backup, { vm.pause(s.id, it) }, s.free, s.standing, { vm.stand(s.id, it) }) { held = null } }
     leaving?.let { s -> RemoveServerDialog(s.name, { vm.forget(s.id) }) { leaving = null } }
     if (add) {
         FetchSheet(onDismiss = { add = false }) {
@@ -127,10 +127,10 @@ private fun ServerRow(s: ServerSummary, modifier: Modifier, onRemove: (() -> Uni
             Text(s.name, style = if (s.unread > 0) Fetch.type.bodyStrong else Fetch.type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                HostDot(s.hostOnline, s.paused)
+                HostDot(s.up, s.paused)
                 Spacer(Modifier.width(6.dp))
-                val host = when { s.hosting -> "hosted here"; s.hostOnline -> "host online"; s.paused -> "turned off"; else -> "host offline" }
-                Text("$host · ${people(s.members)}", style = Fetch.type.meta, color = c.textMuted, maxLines = 1)
+                val host = when { s.hosting || s.standing -> "hosted here"; s.hostOnline -> "host online"; s.standIn != null -> "hosted by ${s.standIn}"; s.paused -> "turned off"; else -> "host offline" }
+                Text("$host · ${people(s.members)}", style = Fetch.type.meta, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (s.requests > 0) {

@@ -116,8 +116,13 @@ class MediaRecorder(context: android.content.Context? = null) {
 class MediaMetadataRetriever {
     private var file: File? = null
     private val facts by lazy { Av.facts(file!!) }
+    private val tags by lazy { Av.tags(file!!) }
     fun setDataSource(path: String) { file = File(path) }
+    fun setDataSource(context: android.content.Context, uri: android.net.Uri) { file = uri.file }
+    val embeddedPicture: ByteArray? get() = tags.cover
     fun extractMetadata(key: Int): String? = when (key) {
+        METADATA_KEY_TITLE -> tags.title
+        METADATA_KEY_ARTIST -> tags.artist
         METADATA_KEY_DURATION -> facts.durationMs?.toString()
         METADATA_KEY_VIDEO_WIDTH -> facts.width?.toString()
         METADATA_KEY_VIDEO_HEIGHT -> facts.height?.toString()
@@ -129,6 +134,8 @@ class MediaMetadataRetriever {
     fun release() = Unit
 
     companion object {
+        const val METADATA_KEY_ARTIST = 2
+        const val METADATA_KEY_TITLE = 7
         const val METADATA_KEY_DURATION = 9
         const val METADATA_KEY_VIDEO_WIDTH = 18
         const val METADATA_KEY_VIDEO_HEIGHT = 19

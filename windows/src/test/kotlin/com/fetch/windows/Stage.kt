@@ -76,6 +76,8 @@ class Stage(val ui: DesktopComposeUiTest) {
     fun sees(text: String, part: Boolean = false) = ui.onAllNodesWithText(text, substring = part).fetchSemanticsNodes(false).isNotEmpty()
     /** Whether something with this description is there, icons included. */
     fun has(label: String) = ui.onAllNodesWithContentDescription(label).fetchSemanticsNodes(false).isNotEmpty()
+    /** Whether the button with this description can be pressed. */
+    fun live(label: String) = ui.onAllNodesWithContentDescription(label).fetchSemanticsNodes(false).any { SemanticsProperties.Disabled !in it.config }
     /** Whether anything describes its state with these words, for whoever can't see it. */
     fun told(state: String) = ui.onAllNodes(SemanticsMatcher("state has $state") { state in it.config.getOrNull(SemanticsProperties.StateDescription).orEmpty() }).fetchSemanticsNodes(false).isNotEmpty()
     fun waitText(text: String, part: Boolean = false) = wait("\"$text\"") { sees(text, part) }

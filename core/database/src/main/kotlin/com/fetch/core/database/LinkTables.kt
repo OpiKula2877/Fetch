@@ -32,7 +32,7 @@ object LinkTables {
     val PARTS: List<Part> = listOf(
         part("contacts", "id", "dhKey inboxKey displayName about state verified safetyCode presence lastSeen addedAt introducedBy requestedAt lookJson nickname noStories"),
         part("conversations", "id", "type title peerId muted pinned archived disappearingSeconds background lastMessageAt groupJson myRole left serverId sharedBackground sharedAt sharedBy backgroundMode look sharedLook sharedPicture"),
-        part("servers", "id", "name dhKey inboxKey status epoch term activeHost hosting lastBeat syncedAt note notify position joinedAt ownKeys myId myName turnedOff"),
+        part("servers", "id", "name dhKey inboxKey status epoch term activeHost hosting lastBeat syncedAt note notify position joinedAt ownKeys myId myName turnedOff standIn standBeat"),
         part("group_members", "groupId memberId", "displayName role introducedBy"),
         part("servers", "id", "stateJson privateJson myAvatar", "servers.state", "servers"),
         part("contacts", "id", "avatar", "contacts.avatar", "contacts"),
@@ -52,8 +52,9 @@ object LinkTables {
         part("clips", "id", "name mime data durationMs source favourite addedAt"),
         part("stories", "id", "authorId mine at until seen gone hidden body liked"),
         part("story_views", "storyId viewerId", "at liked"),
-        part("story_notes", "id", "storyId authorId byId name at text gone"),
+        part("story_notes", "id", "storyId authorId byId name at text gone byTag tags"),
         part("streaks", "id", "fromDay log best seen"),
+        part("kept_photos", "id", "day at body"),
     )
 
     /** Keys, the state of encrypted chats, and what only means something on the phone itself. "*" is the whole table. */
@@ -61,7 +62,7 @@ object LinkTables {
         "contacts" to setOf("pendingEphemeral", "theirEphemeral", "speaks"),
         "conversations" to setOf("draft"),
         "servers" to setOf("secretsJson", "inviteCode"),
-        "sessions" to setOf("*"), "sender_chains" to setOf("*"), "server_keys" to setOf("*"), "server_log" to setOf("*"),
+        "sessions" to setOf("*"), "sender_chains" to setOf("*"), "server_keys" to setOf("*"), "server_log" to setOf("*"), "server_waiting" to setOf("*"),
         "outbox" to setOf("*"), "sequences" to setOf("*"), "processed_events" to setOf("*"), "pending_frames" to setOf("*"),
         "files" to setOf("*"),
         "linked_computers" to setOf("*"), "link_changes" to setOf("*"), "link_done" to setOf("*"), "link_waiting" to setOf("*"), "link_state" to setOf("*"),

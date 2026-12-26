@@ -266,6 +266,10 @@ interface MessageDao {
     @Query("UPDATE messages SET seq = :seq, createdAt = :at, state = 'DELIVERED' WHERE id = :id")
     suspend fun placed(id: String, seq: Long, at: Long)
 
+    /** Somebody else's message that was shown before a host had seen it got its place. */
+    @Query("UPDATE messages SET seq = :seq, createdAt = :at WHERE id = :id AND seq = 0")
+    suspend fun filed(id: String, seq: Long, at: Long)
+
     /** Words only: what an effect hides is never in [MessageEntity.body], so it can't be found either. */
     @Query("SELECT * FROM messages WHERE body LIKE '%' || :q || '%' ESCAPE '\\' AND deleted = 0 AND kind != 'SYSTEM' AND (fx IS NULL OR fx IN ('quake', 'link', 'event', 'file', 'theme')) AND (:conversationId IS NULL OR conversationId = :conversationId) ORDER BY createdAt DESC LIMIT :limit")
     suspend fun search(q: String, conversationId: String?, limit: Int): List<MessageEntity>
@@ -438,6 +442,35 @@ interface ServerDao {
 
     @Query("SELECT DISTINCT roomId FROM server_log WHERE serverId = :serverId")
     suspend fun loggedRooms(serverId: String): List<String>
+
+    // Written while no host was there
+
+    @Upsert
+    suspend fun putWaiting(post: ServerWaitingEntity)
+
+    @Query("SELECT * FROM server_waiting WHERE serverId = :serverId ORDER BY at")
+    suspend fun waiting(serverId: String): List<ServerWaitingEntity>
+
+    @Query("SELECT * FROM server_waiting WHERE serverId = :serverId AND opId = :opId")
+    suspend fun waitingByOp(serverId: String, opId: String): ServerWaitingEntity?
+
+    @Query("SELECT * FROM server_waiting WHERE serverId = :serverId AND roomId = :roomId AND about = :about ORDER BY at")
+    suspend fun waitingAbout(serverId: String, roomId: String, about: String): List<ServerWaitingEntity>
+
+    @Query("SELECT MAX(at) FROM server_waiting WHERE serverId = :serverId AND roomId = :roomId AND author = :author AND target IS NULL AND at < :before")
+    suspend fun lastWaitingAt(serverId: String, roomId: String, author: String, before: Long): Long?
+
+    @Query("UPDATE server_waiting SET said = 1 WHERE serverId = :serverId AND opId IN (:opIds)")
+    suspend fun said(serverId: String, opIds: List<String>)
+
+    @Query("DELETE FROM server_waiting WHERE serverId = :serverId AND opId = :opId")
+    suspend fun dropWaiting(serverId: String, opId: String)
+
+    @Query("DELETE FROM server_waiting WHERE serverId = :serverId AND roomId = :roomId")
+    suspend fun dropRoomWaiting(serverId: String, roomId: String)
+
+    @Query("DELETE FROM server_waiting WHERE serverId = :serverId")
+    suspend fun dropAllWaiting(serverId: String)
 
     // Pictures
 
@@ -707,6 +740,29 @@ interface StoryDao {
     /** Comments can arrive before their story, and stay behind when it never comes. */
     @Query("DELETE FROM story_notes WHERE at < :before AND storyId NOT IN (SELECT id FROM stories)")
     suspend fun deleteStrayNotes(before: Long)
+
+    // our own photos of the day, for good
+
+    @Query("SELECT * FROM kept_photos ORDER BY day, at")
+    fun observeKept(): Flow<List<KeptPhotoEntity>>
+
+    @Query("SELECT * FROM kept_photos WHERE id = :id")
+    suspend fun kept(id: String): KeptPhotoEntity?
+
+    @Query("SELECT id FROM kept_photos WHERE day >= :since")
+    suspend fun keptIds(since: Long = 0): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun keep(p: KeptPhotoEntity): Long
+
+    @Query("DELETE FROM kept_photos WHERE id = :id")
+    suspend fun dropKept(id: String)
+
+    @Query("DELETE FROM kept_photos WHERE day = :day")
+    suspend fun dropKeptOf(day: Long)
+
+    @Query("SELECT * FROM stories WHERE mine = 1 AND gone = 0")
+    suspend fun ours(): List<StoryEntity>
 
     // days with a photo
 

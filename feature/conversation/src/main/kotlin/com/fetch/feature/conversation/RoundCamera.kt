@@ -3,6 +3,7 @@ package com.fetch.feature.conversation
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +60,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchButton
@@ -69,7 +73,7 @@ import java.io.File
 import kotlin.math.abs
 
 /** Films with the system camera. One take per [open]: afterwards it has to be opened again. */
-class RoundCamera(private val context: Context, private val onProblem: (String) -> Unit) {
+class RoundCamera(private val context: Context, private val wide: Int = 640, private val tall: Int = 480, private val bits: Int = 650_000, private val onProblem: (String) -> Unit) {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val thread = HandlerThread("round-camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -82,6 +86,8 @@ class RoundCamera(private val context: Context, private val onProblem: (String) 
     /** Goes up with every [open], so a camera that opens late doesn't disturb the next one. */
     private var turn = 0
     @Volatile var ready = false; private set
+    /** Width to height of what it sees, held upright. */
+    @Volatile var ratio = tall.toFloat() / wide; private set
     @Volatile var recording = false; private set
 
     fun has(front: Boolean) = find(front) != null
@@ -99,7 +105,9 @@ class RoundCamera(private val context: Context, private val onProblem: (String) 
         try {
             val about = manager.getCameraCharacteristics(id)
             val size = about.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(MediaRecorder::class.java)
-                ?.minByOrNull { abs(it.width - 640) + abs(it.height - 480) } ?: Size(640, 480)
+                ?.minByOrNull { abs(it.width - wide) + abs(it.height - tall) } ?: Size(wide, tall)
+            val tilt = about.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            ratio = if (tilt % 180 == 0) size.width.toFloat() / size.height else size.height.toFloat() / size.width
             texture.setDefaultBufferSize(size.width, size.height)
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
             recorder = r
@@ -111,10 +119,10 @@ class RoundCamera(private val context: Context, private val onProblem: (String) 
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             r.setVideoSize(size.width, size.height)
             r.setVideoFrameRate(30)
-            r.setVideoEncodingBitRate(650_000)
+            r.setVideoEncodingBitRate(bits)
             r.setAudioSamplingRate(32_000)
             r.setAudioEncodingBitRate(40_000)
-            r.setOrientationHint(about.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
+            r.setOrientationHint(tilt)
             r.setOutputFile(file.absolutePath)
             r.prepare()
             val screen = Surface(texture).also { preview = it }
@@ -189,6 +197,62 @@ class RoundCamera(private val context: Context, private val onProblem: (String) 
 
     companion object { const val MAX_MS = 60_000L }
 }
+
+/** The camera for videos that are seen whole. */
+class Reel internal constructor(context: Context, private val newFile: () -> File, private val onProblem: (String) -> Unit) {
+    internal val camera = RoundCamera(context, 1280, 720, 6_000_000) { m -> ContextCompat.getMainExecutor(context).execute { onProblem(m) } }
+    internal var texture by mutableStateOf<SurfaceTexture?>(null)
+    internal var front by mutableStateOf(false)
+    var ready by mutableStateOf(false)
+        internal set
+    /** Width to height of what it sees. */
+    var ratio by mutableFloatStateOf(9 / 16f)
+        internal set
+    val both = camera.has(true) && camera.has(false)
+    fun flip() { front = !front }
+    fun start(): Boolean = camera.start()
+    /** Null when there is nothing worth keeping. */
+    fun stop(): File? = camera.stop()?.first
+    internal fun open() { val t = texture ?: return; ready = false; camera.open(t, newFile(), front) }
+}
+
+/** The camera, or null until it may be used. */
+@Composable
+fun rememberReel(newFile: () -> File, onProblem: (String) -> Unit): Reel? {
+    val context = LocalContext.current
+    val needed = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+    var allowed by remember { mutableStateOf(needed.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> if (r.values.all { it }) allowed = true else onProblem("Recording a video needs the camera and the microphone. You can allow them in the phone's settings") }
+    LaunchedEffect(Unit) { if (!allowed) ask.launch(needed) }
+    DisposableEffect(Unit) {
+        val activity = context.activity()
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        onDispose { if (activity?.isChangingConfigurations == false) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+    if (!allowed) return null
+    val reel = remember { Reel(context, newFile, onProblem) }
+    DisposableEffect(reel) { onDispose { reel.camera.quit() } }
+    LaunchedEffect(reel.texture, reel.front) { reel.open(); while (true) { reel.ratio = reel.camera.ratio; reel.ready = reel.camera.ready; delay(60) } }
+    // Another app gets the camera while we are away.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (reel.texture != null && !reel.camera.ready && !reel.camera.recording) reel.open() }
+    return reel
+}
+
+@Composable
+fun ReelView(reel: Reel, modifier: Modifier) = AndroidView(
+    factory = { ctx ->
+        TextureView(ctx).apply {
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { reel.texture = t }
+                override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = Unit
+                override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { reel.texture = null; reel.camera.close(); return true }
+                override fun onSurfaceTextureUpdated(t: SurfaceTexture) = Unit
+            }
+            keepScreenOn = true
+        }
+    },
+    modifier = modifier,
+)
 
 @Composable
 fun RoundCameraScreen(newFile: () -> File, onSend: (File, Long) -> Unit, onProblem: (String) -> Unit, onDismiss: () -> Unit) {

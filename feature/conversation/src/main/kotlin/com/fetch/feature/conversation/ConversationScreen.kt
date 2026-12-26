@@ -236,8 +236,8 @@ private fun Conversation(
         isThread -> listOfNotNull(server?.name, d?.conversation?.title).joinToString(" · ").ifEmpty { null }
         d == null -> null
         vm.isRoom && d.conversation.typing.isNotEmpty() -> "${d.conversation.typing.joinToString(", ")} typing…"
-        sealed && server?.hostOnline == true -> "encrypted with its own key"
-        vm.isRoom -> server?.let { s -> s.name + if (s.hostOnline) " · ${s.online.count { id -> s.state?.member(id) != null }} online" else if (s.paused) " · turned off" else " · host offline" }
+        sealed && server?.up == true -> "encrypted with its own key"
+        vm.isRoom -> server?.let { s -> s.name + if (s.up) " · ${s.online.count { id -> s.state?.member(id) != null }} online" else if (s.paused) " · turned off" else " · host offline" }
         d.conversation.type == ConversationType.SELF -> "only on this ${Device.NAME}"
         d.conversation.typing.isNotEmpty() -> if (d.isGroup) "${d.conversation.typing.joinToString(", ")} typing…" else "typing…"
         d.isGroup -> if (d.left) "you left" else "group · end-to-end"
@@ -272,7 +272,7 @@ private fun Conversation(
         }
     }
 
-    CompositionLocalProvider(LocalRoomLook provides look, LocalChat provides vm, LocalBursts provides bursts) {
+    CompositionLocalProvider(LocalRoomLook provides look, LocalChat provides vm, LocalBursts provides bursts.takeIf { settings.reactionScenes }) {
     // From the clipboard or dragged in. Pictures can still be drawn on first, like those from the gallery.
     val mayGive = d != null && !d.left && if (vm.isRoom) room?.can(Perm.SEND) == true && room?.can(Perm.ATTACH) == true else self || d.isGroup || d.peer?.state == ContactState.ACCEPTED
     val give = { uri: android.net.Uri ->
@@ -364,6 +364,7 @@ private fun Conversation(
                         }
                     }
                 }
+                BurstLayer(bursts, Modifier.fillMaxSize())
                 FetchSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
             }
             val canSend = if (vm.isRoom) d != null && !d.left && room?.can(Perm.SEND) == true else d != null && !d.left && (self || d.isGroup || d.peer?.state == ContactState.ACCEPTED)
@@ -408,7 +409,6 @@ private fun Conversation(
                 onGrow = { growing = it },
             )
         }
-        BurstLayer(bursts, Modifier.fillMaxSize())
         growing?.let { GrowingSticker(it) }
         if (searching) SearchOverlay(vm::search, onOpen = { f ->
             searching = false

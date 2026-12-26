@@ -1,5 +1,7 @@
 package com.fetch.windows
 
+import org.junit.Assert.assertFalse
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -65,6 +67,24 @@ class ChatFeaturesTest {
     private fun tune(f: File) = f.apply {
         val pcm = ByteArray(44_100 * 2 * 2) { i -> val v = (sin(i / 2 * 0.06) * 12_000).toInt(); if (i % 2 == 0) v.toByte() else (v shr 8).toByte() }
         AudioSystem.write(AudioInputStream(pcm.inputStream(), AudioFormat(44_100f, 16, 1, true, false), 88_200), AudioFileFormat.Type.WAVE, this)
+    }
+
+    @Test fun `every reaction does something of its own and leaves the chat`() = chat { t ->
+        runBlocking { listOf("tak kdy dorazíš?", "za deset minut", "ok, čekáme u vchodu").forEach { t.bruno.parts.engine.sendText(t.b, it) } }
+        waitText("ok, čekáme u vchodu"); say("už jdu")
+        fun busy() = ui.onAllNodesWithTag("reactions").fetchSemanticsNodes(false).isNotEmpty()
+        // Off until somebody wants it.
+        menu("za deset minut"); click("👀"); wait("it is there") { t.got().any { m -> m.reactions.any { it.emoji == "👀" } } }; rest(400); assertFalse(busy())
+        runBlocking { t.ada.parts.settings.update { it.copy(reactionScenes = true) } }; rest(200)
+        listOf("😂" to 1_100L, "🔥" to 1_500L, "👍" to 450L, "😢" to 2_300L).forEachIndexed { i, (glyph, at) ->
+            val on = if (i % 2 == 0) "za deset minut" else "ok, čekáme u vchodu"
+            menu(on); click(glyph); wait("it begins") { busy() }; rest(at); shot("chat/react_$i")
+            wait("it is over", 12) { !busy() }
+        }
+        // Taking it back does nothing, and what somebody else gives does it here too.
+        menu("za deset minut"); click("😂"); rest(300); assertFalse(busy())
+        runBlocking { val m = t.got().first { it.body == "už jdu" }; t.bruno.parts.engine.toggleReaction(m.id, "💀") }
+        wait("Bruno's reaction") { busy() }; rest(900); shot("chat/react_theirs"); wait("it is over", 12) { !busy() }
     }
 
     @Test fun `words, edits, reactions and threads`() = chat { t ->

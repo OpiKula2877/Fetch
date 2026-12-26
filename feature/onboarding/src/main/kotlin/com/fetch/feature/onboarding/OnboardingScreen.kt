@@ -278,7 +278,7 @@ private fun RestoreStep(state: OnboardingState, vm: OnboardingViewModel) {
         Text("Restore from backup", style = Fetch.type.display, color = c.text)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Pick a .fetchbackup file you exported earlier and enter its password. Keys, contacts and messages come back exactly as they were.",
+            "Pick a .fetchbackup file you exported earlier and enter its password. Keys, contacts, messages and your photo archive come back exactly as they were.",
             style = Fetch.type.small,
             color = c.textSecondary,
         )

@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import kotlin.concurrent.thread
 
@@ -43,6 +44,15 @@ class HeldFilesTest {
         }
         w.close("Ada")
         assertEquals("still here", w.reopen("Ada").parts.calls.turnPassword.value)
+    }
+
+    /** Taken for empty, it would get a new key, and the account would be gone for good. */
+    @Test fun `an account survives being opened while its keys can't be read`() = World().use { w ->
+        val me = w.account("Ada").me; w.close("Ada")
+        val locks = listOf("prefs/fetch_vault.json", "vault.key").map { f -> RandomAccessFile(File(w.folder("Ada"), f), "rw").let { it to it.channel.lock() } }
+        thread { Thread.sleep(700); locks.forEach { (file, _) -> file.close() } }
+        assertEquals(me, w.reopen("Ada").parts.identity.identity.value?.id)
+        w.close("Ada"); assertEquals(me, w.reopen("Ada").parts.identity.identity.value?.id)
     }
 
     @Test fun `linking finishes although the settings can't be written`() = World().use { w ->

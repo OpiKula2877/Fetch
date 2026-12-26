@@ -73,6 +73,7 @@ class ServersViewModel @Inject constructor(private val servers: ServerRepository
 
     fun forget(id: String) = act { servers.forget(id) }
     fun pause(id: String, off: Boolean) = act(if (off) "The server is off" else "The server is on") { servers.pause(id, off) }
+    fun stand(id: String, on: Boolean) = act(if (on) "You're hosting now" else "You stopped hosting") { servers.stand(id, on) }
 }
 
 data class CreateState(val name: String = "", val accent: Long = 0, val icon: ByteArray? = null, val busy: Boolean = false, val error: String? = null, val created: String? = null, val mask: Mask? = null)
@@ -192,6 +193,7 @@ class ServerViewModel @Inject constructor(
 
     fun setMask(mask: Mask?) = act("Done") { servers.setMask(serverId, mask) }
     fun pause(off: Boolean) = act { servers.pause(serverId, off) }
+    fun stand(on: Boolean) = act { servers.stand(serverId, on) }
     fun setNotify(level: String) = act { servers.setNotify(serverId, level) }
     fun muteRoom(conversationId: String, muted: Boolean) = act { chats.setMuted(conversationId, muted) }
 

@@ -36,6 +36,54 @@ class ServerFeaturesTest {
         }
     }
 
+    @Test fun `a member hosts a server that is off, and its owner gets everything`() = World().use { w ->
+        val ada = w.account("Ada"); val desk = w.desk("Bruno"); val bruno = desk.current.value!!; val cleo = w.account("Cleo")
+        val id = runBlocking {
+            val id = ada.parts.servers.create("Night Shift", 0)
+            ada.parts.servers.invite(id, 5, 3_600_000L)
+            until("a code") { ada.parts.servers.server(id).first()!!.invites.any { it.code != null } }
+            listOf(bruno, cleo).forEach { g ->
+                g.parts.servers.join(ada.parts.servers.server(id).first()!!.invites.first().code!!)
+                until("at the door", 25) { ada.parts.servers.server(id).first()!!.requests.isNotEmpty() }
+                ada.parts.servers.admin(id, com.fetch.core.protocol.ServerOp.Decide(g.me, true))
+                until("inside", 25) { g.parts.servers.servers().first().any { it.status == com.fetch.core.data.ServerStatus.ACTIVE } }
+            }
+            id
+        }
+        val room = runBlocking { ada.parts.servers.server(id).first()!!.rooms.first { it.room.kind == com.fetch.core.protocol.RoomKind.TEXT }.conversationId }
+        fun Account.view() = runBlocking { parts.servers.server(id).first()!! }
+        fun Account.said() = runBlocking { texts(room) }.reversed() // the newest comes first
+        fun Account.state(text: String) = runBlocking { parts.chats.timeline(room).first().first { it.body == text }.state.name }
+        val all = listOf(ada, bruno, cleo)
+        runBlocking {
+            ada.parts.engine.sendText(room, "one"); until("one") { all.all { it.said() == listOf("one") } }
+            ada.parts.servers.pause(id, true); until("off for them") { listOf(bruno, cleo).all { it.view().paused && !it.view().up } }
+            cleo.parts.engine.sendText(room, "anybody?")
+        }
+        stage(desk, 1180, 860) {
+            press("Night Shift, unread"); waitText("Host it yourself", part = true); rest(300); shot("server/host_it")
+            assertEquals("it waits", listOf("one"), bruno.said())
+            click("Host it"); waitText("You keep this server going", part = true); waitText("hosted here", part = true)
+            wait("Cleo sees who") { cleo.view().let { it.standIn == "Bruno" && it.up && !it.standing && !it.hostOnline } }
+            wait("what waited is there") { bruno.said() == listOf("one", "anybody?") }
+            wait("and she knows", 20) { cleo.state("anybody?") == "DELIVERED" }
+            runBlocking { bruno.parts.engine.sendText(room, "come in") }
+            wait("everybody reads it, the owner too") { all.all { it.said() == listOf("one", "anybody?", "come in") } }
+            assertEquals("DELIVERED", bruno.state("come in"))
+            assertEquals("Bruno's PC counts as a host", 1, runBlocking { bruno.parts.servers.hosted.first() })
+            rest(300); shot("server/hosting")
+            val told = ada.view(); assertEquals("Bruno", told.standIn); org.junit.Assert.assertTrue(told.paused && !told.hostOnline)
+
+            // The owner turns it on again.
+            runBlocking { ada.parts.servers.pause(id, false) }
+            wait("the owner hosts", 30) { listOf(bruno, cleo).all { p -> p.view().let { it.hostOnline && it.standIn == null && !it.standing } } }
+            wait("the note is gone") { !sees("You keep this server going", part = true) }
+            wait("all of it is filed", 30) { runBlocking { all.all { p -> p.parts.database.servers().waiting(id).isEmpty() && p.parts.chats.timeline(room).first().filter { it.kind != MessageKind.SYSTEM }.let { l -> l.map { it.body }.reversed() == listOf("one", "anybody?", "come in") } } } }
+            runBlocking { cleo.parts.engine.sendText(room, "welcome back") }
+            wait("and it goes on") { all.all { it.said().last() == "welcome back" } }
+        }
+    }
+
     @Test fun `a server from nothing to a poll`() = World().use { w ->
         val desk = w.desk("Ada")
         val ada = desk.current.value!!

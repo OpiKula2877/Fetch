@@ -1,6 +1,7 @@
 package com.fetch.core.data
 
 import android.content.Context
+import com.fetch.core.common.bytesOnceFree
 import com.fetch.core.crypto.Rand
 import com.fetch.core.crypto.b64
 import com.fetch.core.crypto.unb64
@@ -70,9 +71,7 @@ class KeyVault @Inject constructor(@ApplicationContext context: Context) : Datab
         get(DB_KEY) ?: Rand.bytes(32).also { put(DB_KEY, it) }
 
     private fun masterKey(): SecretKeySpec = key ?: run {
-        val raw = if (keyFile.exists()) {
-            Crypt32Util.cryptUnprotectData(keyFile.readBytes(), 0)
-        } else {
+        val raw = keyFile.bytesOnceFree()?.let { Crypt32Util.cryptUnprotectData(it, 0) } ?: run {
             // Without the key everything stored is lost for good, so a new one is only made when nothing is.
             check(prefs.all.isEmpty()) { "The key of this account is missing" }
             Rand.bytes(32).also { keyFile.parentFile.mkdirs(); keyFile.writeBytes(Crypt32Util.cryptProtectData(it, 0)) }

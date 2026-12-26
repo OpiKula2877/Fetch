@@ -70,7 +70,7 @@ internal fun StoryDetails(m: Making, d: Draft, art: Art, vm: StoriesViewModel, o
 
     Column(Modifier.fillMaxSize().testTag("story_details"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(FetchIcons.Back, "Back to the photo", onBack, tint = c.text, enabled = !m.busy)
+            IconBtn(FetchIcons.Back, "Back to the ${m.what}", onBack, tint = c.text, enabled = !m.busy)
             Text(if (m.moment) "Photo of the day" else "New story", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(start = 4.dp))
         }
         Column(Modifier.weight(1f).widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -84,7 +84,7 @@ internal fun StoryDetails(m: Making, d: Draft, art: Art, vm: StoriesViewModel, o
             if (m.moment) {
                 val all = friends.orEmpty(); val sees = all.count { !it.hidden }
                 Text(
-                    "It stays for 24 hours. " + when { all.isEmpty() -> "Friends you add in the meantime will see it."; sees == all.size -> "All your friends see it."; else -> "Friends you left out of stories don't get it: $sees of ${all.size} see it." },
+                    "It stays until midnight. " + when { all.isEmpty() -> "Friends you add in the meantime will see it."; sees == all.size -> "All your friends see it."; else -> "Friends you left out of stories don't get it: $sees of ${all.size} see it." },
                     style = Fetch.type.small, color = c.textSecondary,
                 )
             } else {
@@ -124,7 +124,7 @@ internal fun StoryDetails(m: Making, d: Draft, art: Art, vm: StoriesViewModel, o
         }
         Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             m.problem?.let { Text(it, style = Fetch.type.small, color = c.danger) }
-            FetchButton(if (m.busy) "Sharing" else "Share", { vm.share(m, fonts) }, Modifier.fillMaxWidth(), enabled = !m.busy && friends != null, loading = m.busy)
+            FetchButton(m.done?.takeIf { m.busy && it < 1f }?.let { "Preparing the video, ${(it * 100).toInt()} %" } ?: if (m.busy) "Sharing" else "Share", { vm.share(m, fonts) }, Modifier.fillMaxWidth(), enabled = !m.busy && friends != null, loading = m.busy)
         }
     }
     if (choosing) FetchSheet({ choosing = false }) {

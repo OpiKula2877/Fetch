@@ -6,6 +6,8 @@ import com.fetch.core.database.StoryNoteEntity
 import com.fetch.core.protocol.Streaks
 import com.fetch.core.protocol.StreakW
 import com.fetch.core.protocol.NoteW
+import kotlinx.serialization.builtins.ListSerializer
+import com.fetch.core.protocol.TagW
 import com.fetch.core.protocol.MomentW
 import com.fetch.core.protocol.Level
 import com.fetch.core.protocol.plain
@@ -43,6 +45,7 @@ import com.fetch.core.database.SequenceDao
 import com.fetch.core.database.SequenceEntity
 import com.fetch.core.database.SessionDao
 import com.fetch.core.database.SessionEntity
+import com.fetch.core.database.KeptPhotoEntity
 import com.fetch.core.database.StoryDao
 import com.fetch.core.database.StoryEntity
 import com.fetch.core.database.StoryViewEntity
@@ -885,17 +888,31 @@ class MessagingEngine @Inject constructor(
             val run = Streaks.posted(streak(me), today().number)
             // One a day: a second one takes the place of the first.
             before = stories.of(me, now).filter { story(it)?.moment?.day == run.last }.map { it.id }
-            clean = clean.copy(moment = MomentW(run.last, run))
-            if (phone == null) keep(me, run)
+            // Until midnight. The minute is for clocks that differ: over before it began it would be no story at all.
+            clean = clean.copy(moment = MomentW(run.last, run), until = minOf(clean.until, maxOf(Streaks.end(run.last), now + 60_000)))
+            // It takes the place of the first one in the archive as well.
+            if (phone == null) { keep(me, run); stories.dropKeptOf(run.last) }
         }
         clean = clean.copy(notes = true)
         forget(before)
         stories.put(StoryEntity(b.id, me, mine = true, at = clean.at, until = clean.until, seen = true, hidden = hidden.joinToString("\n"), body = json(clean)))
+        if (phone == null) archive(clean)
         contacts.setNoStories(hidden)
         // Made on a linked computer, its files aren't here yet.
         afterCommit += { storyFiles?.arrived(b.id) }
-        phone?.let { it.tell(Act.PostStory(clean, hidden)); return@locked }
+        // The phone may hear of it only after midnight, and then it counts for that day. When it ends is for the phone to say.
+        phone?.let { it.tell(Act.PostStory(clean.copy(until = b.until), hidden)); return@locked }
         friends(hidden).forEach { c -> sendStory(c, clean); if (before.isNotEmpty() && c.modern) tellTracked(c, Body.StoryGone(before)) }
+    }
+
+    /** Our photo of the day stays with us. On a linked computer the phone says what is in the archive, since it decides which day counts. */
+    private suspend fun archive(b: Body.Story) { b.moment?.let { stories.keep(KeptPhotoEntity(b.id, it.day, b.at, json(b))) } }
+
+    /** Takes a photo out of the archive. Today's is still up, so it goes everywhere it is shown. */
+    suspend fun dropKept(id: String) {
+        if (story(stories.get(id))?.moment?.let { it.day >= today().number } == true) return dropStory(id)
+        phone?.let { it.needs(ARCHIVE_SINCE); it.ask(Act.DropKept(id)) }
+        locked { stories.dropKept(id); forget(listOf(id)) }
     }
 
     private suspend fun friends(hidden: List<String>) = contacts.accepted().filter { it.id !in hidden && isFriend(it) }
@@ -924,6 +941,7 @@ class MessagingEngine @Inject constructor(
     suspend fun dropStory(id: String): Unit = locked {
         val s = stories.get(id)?.takeIf { it.mine } ?: return@locked
         val moment = story(s)?.moment
+        stories.dropKept(id)
         forget(listOf(id))
         phone?.let { it.tell(Act.DropStory(id)); return@locked }
         val run = if (moment == null) null else streak(me)?.let { Streaks.withdrawn(it, moment.day, today().number) }?.also { keep(me, it) }
@@ -954,7 +972,12 @@ class MessagingEngine @Inject constructor(
     private suspend fun Batch.onStory(from: ContactEntity, b: Body.Story) {
         val now = clock.now()
         if (!isFriend(from)) return
-        val clean = b.clean(now)?.let { it.copy(notes = it.notes || from.modern) } ?: return
+        val clean = b.clean(now)?.let { it.copy(notes = it.notes || from.modern) }
+        if (clean == null) {
+            // Their photo is over, but the day still counts.
+            b.moment?.let { learn(from.id, it.run) }
+            return
+        }
         clean.moment?.let { m ->
             // One a day, whatever their version says. The later one stays.
             val others = stories.of(from.id, now).filter { it.id != b.id && story(it)?.moment?.day == m.day }
@@ -1045,7 +1068,7 @@ class MessagingEngine @Inject constructor(
     // ───────────────────────── comments ─────────────────────────
 
     /** Writes under a story. Its author passes it on to everybody else who sees it. */
-    suspend fun comment(storyId: String, text: String, id: String = newId()): Unit = locked {
+    suspend fun comment(storyId: String, text: String, tags: List<TagW> = emptyList(), id: String = newId()): Unit = locked {
         if (stories.note(id) != null) return@locked
         val now = clock.now()
         val s = stories.get(storyId)?.takeIf { !it.gone && it.until > now } ?: throw FetchException("It isn't there any more")
@@ -1053,13 +1076,15 @@ class MessagingEngine @Inject constructor(
         if (story(s)?.notes != true) throw FetchException("Comments work once they have updated Fetch")
         val clean = text.trim().take(NoteW.MAX)
         if (clean.isEmpty()) return@locked
+        val lead = text.length - text.trimStart().length
+        val named = TagW.clean(clean, tags.map { it.copy(from = it.from - lead, to = it.to - lead) })
         val there = stories.notes(storyId)
         if (there.count { it.byId == me } >= NoteW.EACH || there.size >= NoteW.MOST) throw FetchException("There is no room for more comments")
-        val n = StoryNoteEntity(id, storyId, s.authorId, me, identity.identity.value?.profile?.displayName.orEmpty(), now, clean)
+        val n = StoryNoteEntity(id, storyId, s.authorId, me, identity.identity.value?.profile?.displayName.orEmpty(), now, clean, tags = tagsJson(named))
         stories.put(n)
-        phone?.let { it.tell(Act.Comment(storyId, id, clean)); return@locked }
+        phone?.let { it.tell(Act.Comment(storyId, id, clean, named)); return@locked }
         if (s.mine) pass(s, listOf(n))
-        else contacts.get(s.authorId)?.let { tellTracked(it, Body.StoryNote(storyId, id, now, clean)) }
+        else contacts.get(s.authorId)?.let { tellTracked(it, Body.StoryNote(storyId, id, now, clean, named)) }
     }
 
     /** Ours, or any under a story of ours. */
@@ -1085,7 +1110,11 @@ class MessagingEngine @Inject constructor(
     private suspend fun Batch.pass(s: StoryEntity, notes: List<StoryNoteEntity> = emptyList(), gone: List<String> = emptyList(), except: String? = null) =
         friends(s.hidden.lines()).forEach { c -> if (c.modern && c.id != except) tellTracked(c, Body.StoryNotes(s.id, notes.map(::noteW), gone)) }
 
-    private fun noteW(n: StoryNoteEntity) = NoteW(n.id, n.byId?.let { NoteW.tag(n.storyId, it) }.orEmpty(), n.name, n.at, n.text)
+    private fun noteW(n: StoryNoteEntity) = NoteW(n.id, n.byId?.let { NoteW.tag(n.storyId, it) }.orEmpty(), n.name, n.at, n.text, tagsOf(n))
+
+    private fun tagsJson(tags: List<TagW>) = tags.takeIf { it.isNotEmpty() }?.let { WireJson.encodeToString(ListSerializer(TagW.serializer()), it) }
+    private fun tagsOf(n: StoryNoteEntity): List<TagW> = n.tags?.let { runCatching { WireJson.decodeFromString(ListSerializer(TagW.serializer()), it) }.getOrNull() }.orEmpty()
+    private fun namesMe(story: String, tags: List<TagW>) = NoteW.tag(story, me).let { m -> tags.any { it.who == m } }
 
     private suspend fun Batch.onNote(from: ContactEntity, b: Body.StoryNote) {
         val s = shownTo(b.story, from.id) ?: return
@@ -1098,22 +1127,29 @@ class MessagingEngine @Inject constructor(
         }
         val there = stories.notes(s.id)
         if (had != null || b.id.length > 64 || there.count { it.byId == from.id } >= NoteW.EACH || there.size >= NoteW.MOST) return
-        val n = StoryNoteEntity(b.id, s.id, me, from.id, from.displayName, b.at.coerceAtMost(clock.now()), b.text.trim().take(NoteW.MAX))
+        val n = StoryNoteEntity(b.id, s.id, me, from.id, from.displayName, b.at.coerceAtMost(clock.now()), b.text.trim().take(NoteW.MAX)).let { it.copy(tags = tagsJson(TagW.clean(it.text, b.tags))) }
         stories.put(n)
         pass(s, listOf(n), except = from.id)
-        tellAbout(s, "${from.shownName} commented", n.text)
+        tellAbout(s, if (namesMe(s.id, tagsOf(n))) "${from.shownName} mentioned you" else "${from.shownName} commented", n.text)
     }
 
-    private suspend fun onNotes(from: ContactEntity, b: Body.StoryNotes) {
+    private suspend fun Batch.onNotes(from: ContactEntity, b: Body.StoryNotes) {
         if (!isFriend(from) || b.story.length != 32) return
         // The story may still be on its way. Under one of somebody else's they have no say.
-        if (stories.get(b.story).let { it != null && (it.authorId != from.id || it.gone) }) return
+        val s = stories.get(b.story)
+        if (s != null && (s.authorId != from.id || s.gone)) return
         val there = stories.notes(b.story).associateBy { it.id }
         // Who hides behind the marks: only people we know ourselves.
         val people = if (b.notes.isEmpty()) emptyMap() else (contacts.all().map { it.id } + me).associateBy { NoteW.tag(b.story, it) }
         b.notes.take(NoteW.MOST - there.size).forEach { n ->
             if (n.id in there || n.id.length > 64 || n.text.isBlank() || stories.note(n.id) != null) return@forEach
-            stories.put(StoryNoteEntity(n.id, b.story, from.id, people[n.by], n.name.take(64), n.at.coerceAtMost(clock.now()), n.text.take(NoteW.MAX)))
+            val by = people[n.by]
+            val text = n.text.take(NoteW.MAX)
+            val tags = TagW.clean(text, n.tags)
+            val at = n.at.coerceAtMost(clock.now())
+            stories.put(StoryNoteEntity(n.id, b.story, from.id, by, n.name.take(64), at, text, byTag = n.by.takeIf { by == null && it.length == 24 }, tags = tagsJson(tags)))
+            // Whoever just became a friend gets old ones as well, and those are no news.
+            if (s != null && by != me && namesMe(b.story, tags) && at > clock.now() - Streaks.DAY) tellAbout(s, "${by?.let { contacts.get(it)?.shownName } ?: n.name.take(64).ifBlank { "Somebody" }} mentioned you", text)
         }
         b.gone.take(NoteW.MOST).forEach { id ->
             val had = stories.note(id)
@@ -1146,16 +1182,16 @@ class MessagingEngine @Inject constructor(
     /** Days are counted by that clock, so setting the one of the phone back doesn't bring a missed day back. */
     fun time(): Long = heard?.let { (said, at) -> said + android.os.SystemClock.elapsedRealtime() - at } ?: clock.now()
 
-    /** A day where we are, counted from 1 January 1970, and the hour. */
+    /** The day by [Streaks.ZONE], counted from 1 January 1970, and the hour. */
     data class Today(val number: Long, val hour: Int)
-    fun today(at: Long = time()): Today = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).let { Today(it.toLocalDate().toEpochDay(), it.hour) }
+    fun today(at: Long = time()): Today = java.time.Instant.ofEpochMilli(at).atZone(Streaks.ZONE).let { Today(it.toLocalDate().toEpochDay(), it.hour) }
 
     private suspend fun streak(who: String): StreakW? = stories.streak(who)?.let { StreakW(it.fromDay, it.log, it.best, it.seen) }
     private suspend fun keep(who: String, s: StreakW) = stories.put(StreakEntity(who, s.from, s.log, s.best, s.seen))
 
     /** Takes over what [who] says about their days, as far as it fits what we have seen of them. */
     private suspend fun learn(who: String, said: StreakW) {
-        Streaks.believe(streak(who)?.takeIf { it.log.isNotEmpty() }, said, who, time() / Streaks.DAY)?.let { keep(who, it) }
+        Streaks.believe(streak(who)?.takeIf { it.log.isNotEmpty() }, said, who, today().number)?.let { keep(who, it) }
     }
 
     /**
@@ -1176,7 +1212,13 @@ class MessagingEngine @Inject constructor(
         }
     }
 
-    private suspend fun storiesEnd() = stories.observeNextEnd().distinctUntilChanged().collectLatest { at ->
+    private suspend fun storiesEnd() {
+        // Before 1.4.2 there was no archive. What is still here goes into it before it is swept away.
+        if (phone == null) runCatching { locked { stories.ours().forEach { s -> story(s)?.let { archive(it) } } } }
+        sweep()
+    }
+
+    private suspend fun sweep() = stories.observeNextEnd().distinctUntilChanged().collectLatest { at ->
         if (at == null) return@collectLatest
         // They are out of sight in time by themselves. Rows and files may follow a little later, without keeping a phone busy.
         while (true) { val left = at - clock.now(); if (left <= 0) break; delay(left.coerceAtMost(CALM)) }
@@ -1956,6 +1998,8 @@ class MessagingEngine @Inject constructor(
     companion object {
         /** The first version of Fetch with comments and photos of the day. */
         const val MOMENTS_SINCE = "1.3.3"
+        /** One too early, see ServerEngine.STAND_SINCE. */
+        const val ARCHIVE_SINCE = "1.4.1"
         /** Where news about photos of the day lead. */
         const val MOMENTS = "moments"
         private const val TOLD = "told"

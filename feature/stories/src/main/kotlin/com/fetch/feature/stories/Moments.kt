@@ -68,7 +68,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /** One photo a day from everybody, how many days in a row, and the wheel for a day that was missed. */
@@ -77,17 +76,18 @@ internal fun MomentsScreen(all: Moments, vm: StoriesViewModel, onAdd: () -> Unit
     val c = Fetch.colors
     val scope = rememberCoroutineScope()
     val time by produceState(vm.time()) { while (true) { value = vm.time(); delay(1_000 - value % 1_000) } }
-    val here = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+    val here = Instant.ofEpochMilli(time).atZone(Streaks.ZONE)
     val today = here.toLocalDate().toEpochDay()
     var deleting by remember { mutableStateOf<Story?>(null) }
     var over by remember { mutableStateOf(false) }
+    var archive by remember { mutableStateOf(false) }
 
     // While the wheel turns the days are already decided. They are shown once it stands still.
     var bet by remember { mutableStateOf<Bet?>(null) }
     val settled = bet.let { it == null || it.still || it.problem != null }
     val run = if (settled) all.mine.run else bet?.run
     val phase = Streaks.phase(run, today, here.hour)
-    val photo = all.mine.ring.stories.lastOrNull { it.day == today }
+    val photo = all.mine.ring.stories.lastOrNull()
 
     WholeScreen(onDismiss) {
         Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().testTag("moments"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -95,7 +95,7 @@ internal fun MomentsScreen(all: Moments, vm: StoriesViewModel, onAdd: () -> Unit
                 IconBtn(FetchIcons.Back, "Back from photos of the day", onDismiss, tint = c.text)
                 Column(Modifier.padding(start = 4.dp)) {
                     Text("Photos of the day", style = Fetch.type.title, color = c.text)
-                    Text("One a day, for 24 hours", style = Fetch.type.meta, color = c.textMuted)
+                    Text("One a day, until midnight", style = Fetch.type.meta, color = c.textMuted)
                 }
             }
             Column(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -114,6 +114,7 @@ internal fun MomentsScreen(all: Moments, vm: StoriesViewModel, onAdd: () -> Unit
                     onOpen = { onOpen(all.mine) },
                     onAdd = { if (phase == Streaks.Phase.RESCUE) over = true else onAdd() }, onDelete = { deleting = photo }, adding = settled,
                 )
+                Archive { archive = true }
                 SectionLabel("friends")
                 if (all.friends.isEmpty()) Text("Your contacts show up here with their streaks.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(vertical = 4.dp))
                 else Column { all.friends.forEach { f -> Friend(f, Streaks.current(f.run, today, here.hour)) { onOpen(f) } } }
@@ -121,8 +122,9 @@ internal fun MomentsScreen(all: Moments, vm: StoriesViewModel, onAdd: () -> Unit
             }
         }
         deleting?.let { s ->
-            ConfirmDialog("Delete today's photo?", "It disappears for everybody, and today doesn't count for your streak unless you add another one before midnight.", "Delete", destructive = true, onConfirm = { deleting = null; vm.drop(s.id) }, onDismiss = { deleting = null })
+            ConfirmDialog("Delete today's photo?", "It disappears for everybody and from your archive, and today doesn't count for your streak unless you add another one before midnight.", "Delete", destructive = true, onConfirm = { deleting = null; vm.drop(s.id) }, onDismiss = { deleting = null })
         }
+        if (archive) ArchiveScreen(vm) { archive = false }
         if (over) ConfirmDialog("Start over?", "The wheel can still save your streak of ${run?.count ?: 0}. With a photo now it ends, and a new one starts at 1.", "Start over", destructive = true, onConfirm = { over = false; onAdd() }, onDismiss = { over = false })
     }
 }
@@ -142,11 +144,11 @@ private fun Flame(n: Int, tint: Color) = Row(Modifier.semantics(mergeDescendants
 }
 
 @Composable
-private fun Photo(s: Story, vm: StoriesViewModel, modifier: Modifier) {
+internal fun Photo(s: Story, vm: StoriesViewModel, modifier: Modifier, side: Int = 960) {
     val small = remember(s.id) { s.small?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() } }
     // The small one came with the story. It is blurred at this size, so the real one takes its place.
     val real by produceState<ImageBitmap?>(null, s.id) {
-        value = vm.picture(s.id)?.let { f -> withContext(Dispatchers.IO) { runCatching { decodeUpright(f.readBytes(), 960) }.getOrNull() } }?.asImageBitmap()
+        value = vm.picture(s.id)?.let { f -> withContext(Dispatchers.IO) { runCatching { decodeUpright(f.readBytes(), side) }.getOrNull() } }?.asImageBitmap()
     }
     (real ?: small)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
 }
@@ -155,19 +157,18 @@ private fun Photo(s: Story, vm: StoriesViewModel, modifier: Modifier) {
 private fun Mine(me: MomentFriend, vm: StoriesViewModel, run: StreakW?, photo: Story?, phase: Streaks.Phase, left: Long, now: Int, onOpen: () -> Unit, onAdd: () -> Unit, onDelete: () -> Unit, adding: Boolean) {
     val c = Fetch.colors
     val shape = RoundedCornerShape(16.dp)
-    val shown = photo ?: me.ring.stories.lastOrNull()
     Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.hairline, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(
                 Modifier.width(92.dp).aspectRatio(9 / 16f).clip(RoundedCornerShape(12.dp)).background(c.surfaceHigh).border(0.5.dp, c.stroke, RoundedCornerShape(12.dp))
-                    .clickable(enabled = shown != null || adding, role = Role.Button, onClickLabel = if (shown != null) "Open your photo" else "Add today's photo") { if (shown != null) onOpen() else onAdd() },
+                    .clickable(enabled = photo != null || adding, role = Role.Button, onClickLabel = if (photo != null) "Open your photo" else "Add today's photo") { if (photo != null) onOpen() else onAdd() },
                 contentAlignment = Alignment.Center,
-            ) { if (shown != null) Photo(shown, vm, Modifier.fillMaxSize()) else Icon(FetchIcons.Camera, null, tint = c.icon, modifier = Modifier.size(20.dp)) }
+            ) { if (photo != null) Photo(photo, vm, Modifier.fillMaxSize()) else Icon(FetchIcons.Camera, null, tint = c.icon, modifier = Modifier.size(20.dp)) }
             Column(Modifier.weight(1f)) {
                 Text(if (photo != null) "Today's photo is up" else "No photo today yet", style = Fetch.type.title, color = c.text)
                 Text(
                     when {
-                        photo != null -> "Friends see it for ${left(photo.until)}"
+                        photo != null -> "Friends see it for ${digits(left)}"
                         phase == Streaks.Phase.OPEN && now > 0 -> "Your streak ends in ${digits(left)}"
                         else -> "${digits(left)} left today"
                     },
@@ -182,6 +183,24 @@ private fun Mine(me: MomentFriend, vm: StoriesViewModel, run: StreakW?, photo: S
             }
         }
         StreakFigures(now, run?.most ?: 0, run?.seen ?: 0, Modifier.padding(horizontal = 4.dp))
+    }
+}
+
+/** The way to our own photos of all days. */
+@Composable
+private fun Archive(onClick: () -> Unit) {
+    val c = Fetch.colors
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.hairline, shape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(FetchIcons.Calendar, null, tint = c.icon, modifier = Modifier.size(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Archive", style = Fetch.type.body, color = c.text)
+            Text("Your photos, day by day. Only you can see them", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(top = 2.dp))
+        }
+        Icon(FetchIcons.ChevronRight, null, tint = c.textMuted, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -236,7 +255,7 @@ private fun Friend(f: MomentFriend, now: Int, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(f.ring.name, style = Fetch.type.body, color = if (photo != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                when { photo != null -> "${age(photo.at)} · ${facts(f.run)}"; f.run != null -> "No photo yet · ${facts(f.run)}"; else -> "No streak yet" },
+                when { photo != null -> "${whenMade(photo)} · ${facts(f.run)}"; f.run != null -> "No photo yet · ${facts(f.run)}"; else -> "No streak yet" },
                 style = Fetch.type.meta, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
             )
         }

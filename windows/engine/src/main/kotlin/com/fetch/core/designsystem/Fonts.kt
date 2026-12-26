@@ -15,6 +15,12 @@ val Geist = FontFamily(
     variable("geist", 600),
 )
 
+/** Only for words on a story: thinner and heavier than anything else in Fetch. */
+val GeistExtremes = FontFamily(
+    variable("geist", 200),
+    variable("geist", 900),
+)
+
 val GeistMono = FontFamily(
     variable("geist_mono", 400),
     variable("geist_mono", 500),

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.fetch.core.data.Pcm
 import com.fetch.core.data.Story
+import com.fetch.core.protocol.SongW
 import com.fetch.feature.stories.StoriesRow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -75,11 +76,21 @@ class StoryScreensTest {
     private fun Stage.canvas(x: Float, y: Float) { ui.onNodeWithTag("story_canvas").performMouseInput { click(Offset(width * x, height * y)) }; rest(300) }
 
     /** Straight into the field: it has to have the focus by itself. */
-    private fun Stage.words(text: String, inside: String = "text_panel") {
+    private fun Stage.words(text: String, inside: String = "writing") {
         val field = hasSetTextAction() and isFocused() and hasAnyAncestor(hasTestTag(inside))
         wait("the field") { ui.onAllNodes(field).fetchSemanticsNodes(false).isNotEmpty() }
         ui.onNode(field).performTextInput(text); rest(200)
     }
+
+    /** Pulls the mouse over the story, from one place to another, in parts of its size. */
+    private fun Stage.pull(from: Pair<Float, Float>, vararg to: Pair<Float, Float>, on: String = "story_canvas", hold: Boolean = false) {
+        ui.onNodeWithTag(on).performMouseInput {
+            moveTo(Offset(width * from.first, height * from.second)); press(); var last = from
+            to.forEach { t -> repeat(12) { i -> val k = (i + 1) / 12f; moveTo(Offset(width * (last.first + (t.first - last.first) * k), height * (last.second + (t.second - last.second) * k)), 16) }; last = t }
+            if (!hold) release()
+        }; rest(300)
+    }
+    private fun Stage.writes() = tagged("writing")
 
     /** The one on top, where the same name is also in the list behind. */
     private fun Stage.last(text: String) { waitText(text); ui.onAllNodesWithText(text).onLast().performMouseInput { click() }; rest(350) }
@@ -141,7 +152,7 @@ class StoryScreensTest {
         assertTrue(id.isNotEmpty())
     }
 
-    @Test fun `a photo becomes a story with a filter, words, a sticker and a sound`() = World().use { w ->
+    @Test fun `a photo becomes a story with words, a drawing, stickers and a song`() = World().use { w ->
         val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno"); val clara = w.account("Clara")
         runBlocking { befriend(ada, bruno); befriend(ada, clara) }
         val photo = File(w.folder("pictures").apply { mkdirs() }, "alps.jpg").apply { writeBytes(mountains()) }
@@ -153,14 +164,16 @@ class StoryScreensTest {
                 wait("the editor") { tagged("story_canvas") }; rest(400)
                 shot("stories_editor_pc")
                 click("Filters"); click("Dusk"); shot("stories_filters_pc")
+                click("Backdrop"); click("Blurred"); click("Print"); shot("stories_frame_pc")
                 click("Text"); words("Three days\nabove the clouds")
-                click("Background"); click("See-through"); shot("stories_text_pc")
-                click("Font"); click("Quote"); click("Colour"); press("Colour 5"); shot("stories_colour_pc")
-                click("Stickers"); click("🏔️"); wait("on it") { sees("Add another") }
-                shot("stories_sticker_pc")
-                press("Delete sticker"); press("Undo"); rest(200)
+                press("Background: None"); click("Quote"); press("Colour 5"); shot("stories_text_pc")
+                click("Done"); assertFalse(writes()); shot("stories_text_done_pc")
+                click("Draw"); click("Neon"); press("Colour 14"); pull(0.2f to 0.75f, 0.5f to 0.7f, 0.8f to 0.76f, on = "draw_layer")
+                click("Arrow"); pull(0.2f to 0.2f, 0.35f to 0.3f, on = "draw_layer"); shot("stories_draw_pc")
+                click("Stickers"); click("🏔️"); click("Mention"); rest(400); last("Bruno"); shot("stories_sticker_pc")
                 click("Sound"); click("Choose a sound file"); wait("read") { has("Remove the sound") }; rest(400)
                 shot("stories_sound_pc")
+                click("Vinyl"); fill("Optional", "The Mountains"); shot("stories_vinyl_pc")
                 click("Next"); wait("details") { tagged("story_details") }
                 fill("Three days in the Alps", "Alps"); fill("Optional", "Nobody around, only wind.")
                 click("3 days")
@@ -176,12 +189,45 @@ class StoryScreensTest {
             val s = bruno.shows(ada.me).single()
             assertEquals("Alps", s.title); assertEquals("Nobody around, only wind.", s.about); assertEquals("Wind", s.soundName)
             assertTrue("${s.soundMs}", s.soundMs in 14_500..15_500)
+            assertEquals("his record turns too", SongW.SPIN, s.song!!.kind); assertEquals(540f, s.song!!.x, 1f)
             assertEquals(3 * day, s.until - s.at)
             val i = ImageIO.read(ByteArrayInputStream(bruno.parts.stories.picture(s.id)!!.readBytes()))
             assertEquals(1080, i.width); assertEquals(1920, i.height)
             File("windows/build/shots/stories_baked.jpg").writeBytes(bruno.parts.stories.picture(s.id)!!.readBytes())
             kotlinx.coroutines.delay(1_500)
             assertTrue("Clara was left out", clara.shows(ada.me).isEmpty())
+        }
+        stageOf(bruno, 411, 860, { StoriesRow({}) }) {
+            press("Ada, new story"); waitText("Alps"); rest(900); shot("stories_vinyl_a"); assertFalse("its name is on the record already", sees("Wind"))
+            rest(700); shot("stories_vinyl_b")
+        }
+    }
+
+    @Test fun `every way a song can show, and only heard`() = World().use { w ->
+        val ada = w.account("Ada"); val bruno = w.account("Bruno")
+        runBlocking { befriend(ada, bruno) }
+        val photo = File(w.folder("pictures").apply { mkdirs() }, "alps.jpg").apply { writeBytes(mountains(1080, 1920)) }
+        val song = File(w.folder("pictures").apply { mkdirs() }, "Wind.wav").apply { writeBytes(wav(tone(8_000))) }
+        Files.picked = { kinds -> if (kinds != null && "jpg" in kinds) photo else song }
+        val looks = listOf("Cover" to SongW.BEAT, "Name" to SongW.BEAT, "Wave" to SongW.WAVE, "Only sound" to SongW.HIDDEN)
+        try {
+            stageOf(ada, 411, 860, { StoriesRow({}) }) {
+                looks.forEachIndexed { n, (name, _) ->
+                    if (n == 0) press("Add to your story") else { press("Your story"); press("Add another") }
+                    click("Choose a photo"); wait("the editor") { tagged("story_canvas") }; rest(300)
+                    press("Sound"); click("Choose a sound file"); wait("read") { has("Remove the sound") }; rest(300)
+                    if (name == "Cover") { press("Listen"); rest(500); shot("song_panel_phone") }
+                    if (name != "Only sound") ui.onNodeWithText("Vinyl").performTouchInput { down(center); repeat(10) { moveBy(Offset(-28f, 0f)) }; up() }; rest(500)
+                    if (name == "Cover") ui.onNodeWithText("Vinyl").performTouchInput { down(center); repeat(12) { moveBy(Offset(28f, 0f)) }; up() }
+                    rest(500); click(name); if (name != "Only sound") click("Light".takeIf { n == 2 } ?: "Dark"); press("Done"); shot("song_${n}_phone")
+                    click("Next"); wait("details") { tagged("story_details") }; click("Share"); wait("shared", 30) { ada.mine().size == n + 1 && !tagged("story_editor") }; rest(400)
+                }
+            }
+        } finally { Files.picked = null }
+        runBlocking { until("all there") { bruno.shows(ada.me).size == looks.size } }
+        assertEquals(looks.map { it.second }, runBlocking { bruno.shows(ada.me) }.map { it.song!!.kind })
+        stageOf(bruno, 411, 860, { StoriesRow({}) }) {
+            press("Ada, new story"); looks.indices.forEach { n -> rest(1_500); assertFalse(sees("Wind")); shot("song_${n}_seen"); type(listOf(Key.DirectionRight)) }
         }
     }
 
@@ -192,6 +238,7 @@ class StoryScreensTest {
         try {
             stage(desk, 1180, 860) {
                 press("Add to your story"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }
+                click("Text"); assertTrue(writes()); escape(); assertFalse("back only ends the writing", writes()); assertTrue(tagged("story_editor"))
                 press("Close the editor"); wait("nothing to lose") { !tagged("story_editor") }
                 press("Add to your story"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }
                 click("Filters"); click("Noir"); press("Close the editor"); waitText("Throw this story away?"); click("Cancel"); assertTrue(tagged("story_editor"))
@@ -209,16 +256,26 @@ class StoryScreensTest {
             val turned = mutableIntStateOf(0)
             stageOf(ada, 411, 860, { key(turned.intValue) { StoriesRow({}) } }) {
                 wait("ring") { has("Bruno, new story") }; rest(700); shot("stories_rings_phone")
-                press("Bruno, new story"); waitText("Above the clouds"); rest(700); shot("stories_viewer_phone"); escape()
-                press("Add to your story"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }; rest(300)
-                click("Filters"); ui.onNodeWithText("Frost").performTouchInput { down(center); repeat(12) { moveBy(Offset(-25f, 0f)) }; up() }; rest(600); click("Film"); shot("stories_filters_phone")
-                click("Text"); words("Above the clouds")
-                click("Background"); click("Solid"); shot("stories_text_phone")
-                canvas(0.5f, 0.9f); assertFalse("nothing chosen", tagged("text_panel"))
-                canvas(0.5f, 0.42f); assertTrue("chosen again", tagged("text_panel"))
-                ui.onNodeWithTag("story_canvas").performMouseInput { moveTo(Offset(width * 0.5f, height * 0.42f)); press(); repeat(10) { moveBy(Offset(0f, height * 0.03f)) }; release() }; rest(300)
-                canvas(0.5f, 0.42f); assertFalse("not there any more", tagged("text_panel"))
-                canvas(0.5f, 0.72f); assertTrue("dragged here", tagged("text_panel")); shot("stories_dragged_phone")
+                press("Bruno, new story"); waitText("Above the clouds"); assertTrue("one from before 1.4.2 says what plays", sees("Wind")); rest(700); shot("stories_viewer_phone"); escape()
+                press("Add to your story"); click("Choose a photo"); wait("the editor") { tagged("story_canvas") }; rest(300); shot("stories_editor_phone")
+                // A tap on the photo writes, another one ends it, and nothing written leaves nothing.
+                canvas(0.4f, 0.6f); assertTrue(writes()); shot("stories_empty_phone"); canvas(0.4f, 0.72f); assertFalse(writes()); assertFalse("nothing stays of it", has("Undo"))
+                press("Filters"); ui.onNodeWithText("Frost").performTouchInput { down(center); repeat(12) { moveBy(Offset(-25f, 0f)) }; up() }; rest(600); click("Film"); shot("stories_filters_phone")
+                press("Done")
+                press("Text"); words("Above the clouds"); press("Background: None"); shot("stories_text_phone")
+                click("Done"); shot("stories_text_done_phone")
+                canvas(0.4f, 0.44f); assertTrue("a tap goes on writing", writes()); assertTrue(sees("Above the clouds")); click("Done")
+                pull(0.5f to 0.44f, 0.5f to 0.74f)
+                canvas(0.4f, 0.74f); assertTrue("dragged here", writes()); click("Done")
+                canvas(0.4f, 0.44f); assertTrue(writes()); assertFalse("no longer there", sees("Above the clouds")); click("Done")
+                pull(0.5f to 0.74f, 0.5f to 0.8f, 0.5f to 0.935f, hold = true); assertTrue(has("Drop it here to delete it")); shot("stories_bin_phone")
+                ui.onNodeWithTag("story_canvas").performMouseInput { release() }; rest(300); canvas(0.4f, 0.74f); assertTrue(writes()); assertFalse("in the bin", sees("Above the clouds")); click("Done")
+                press("Undo"); rest(200); canvas(0.4f, 0.74f); assertTrue("and out of it again", sees("Above the clouds")); click("Done")
+                press("Draw"); pull(0.2f to 0.6f, 0.4f to 0.5f, 0.7f to 0.62f, on = "draw_layer"); press("Fill"); press("Eraser")
+                pull(0.15f to 0.3f, 0.85f to 0.32f, 0.2f to 0.4f, 0.85f to 0.44f, on = "draw_layer"); shot("stories_draw_phone")
+                press("Colour from the picture"); assertFalse(tagged("draw_panel")); pull(0.5f to 0.62f, 0.5f to 0.66f, on = "pick_layer"); assertTrue("picked", tagged("draw_panel"))
+                press("Undo"); press("Undo"); click("Done"); press("Stickers"); shot("stories_stickers_phone")
+                click("Time"); shot("stories_time_phone"); canvas(0.5f, 0.5f); canvas(0.5f, 0.5f); shot("stories_clock_phone")
                 click("Next"); wait("details") { tagged("story_details") }; click("Other"); rest(300); shot("stories_details_phone")
                 fill("Three days in the Alps", "Alps"); turned.value++; rest(500)
                 assertTrue("a turned phone loses nothing", sees("Alps") && tagged("story_details") && sees("2 days"))
@@ -235,13 +292,17 @@ class StoryScreensTest {
             befriend(ada, bruno); befriend(ada, clara)
             until("known") { listOf(ada, bruno, clara).all { a -> a.parts.database.contacts().all().all { it.speaks != null } } }
             ada.had(6, 1); bruno.had(11, 1); clara.had(3, 1)
-            bruno.parts.stories.postMoment(mountains(1080, 1920), 1080, 1920, "Morning run", "")
+            // Bruno is in Tokyo today.
+            val home = java.util.TimeZone.getDefault()
+            try { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo")); bruno.parts.stories.postMoment(mountains(1080, 1920), 1080, 1920, "Morning run", "") } finally { java.util.TimeZone.setDefault(home) }
             clara.moment().let { clara.parts.stories.drop(it) }
             until("his, and only the days of Clara") { ada.runOf(clara.me)?.count == 3 && ada.moments().friends.none { it.ring.authorId == clara.me && it.ring.stories.isNotEmpty() } }
             until("his") { ada.moments().friends.count { it.ring.stories.isNotEmpty() } == 1 }
         }
         stage(desk, 1180, 860) {
             press("Photos of the day, streak of 6, new photos"); waitText("No photo today yet"); rest(600); shot("moments_open_pc")
+            val clock = runBlocking { ada.moments().friends.first { it.ring.authorId == bruno.me }.ring.stories.single() }.let { it.place!!.clock(it.at)!! }
+            assertTrue(clock, Regex("Japan \\d\\d:\\d\\d").matches(clock)); assertTrue(sees(clock, part = true))
             assertTrue("whoever has none is there with their streak", sees("Clara") && sees("No photo yet", part = true) && has("Streak of 3 days"))
             click("Clara"); rest(300); assertFalse("nothing opens without a photo", tagged("story_viewer"))
             click("Take a photo"); wait("the camera, without asking") { tagged("camera") }; assertFalse("the gallery isn't offered", sees("Choose a photo"))
@@ -249,7 +310,7 @@ class StoryScreensTest {
             click("Next"); waitText("Photo of the day"); assertFalse("it always stays for a day", sees("How long it stays")); shot("moments_details_pc")
             click("Share"); wait("shared", 30) { runBlocking { ada.moments().mine.ring.stories.size == 1 } }
             waitText("Today's photo is up"); assertTrue(sees("7")); rest(400); shot("moments_done_pc")
-            last("Bruno"); waitText("Morning run"); rest(700); assertTrue("no screenshots of it", Shield.up); shot("moments_viewer_pc")
+            last("Bruno"); waitText("Morning run"); assertTrue("his clock", sees(clock, part = true)); rest(700); assertTrue("no screenshots of it", Shield.up); shot("moments_viewer_pc")
             press("Give it a heart"); wait("his heart") { runBlocking { bruno.parts.stories.viewers(bruno.moments().mine.ring.stories.single().id).first().any { it.liked } } }
             click("Add a comment"); waitText("Nobody has written anything yet."); words("Where was that?", "comments"); press("Send the comment")
             waitText("Where was that?"); rest(500); shot("comments_pc")
@@ -260,6 +321,27 @@ class StoryScreensTest {
             click("Delete"); waitText("Delete today's photo?"); last("Delete")
             waitText("No photo today yet"); assertEquals(6, runBlocking { ada.runOf(ada.me)!!.count })
             press("Back from photos of the day"); wait("closed") { !tagged("moments") }
+        }
+    }
+
+    @Test fun `the archive is a calendar with our photos to look at`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!
+        val days = listOf(-27L, -20L, -19L, -6L, -2L, -1L, 0L)
+        val skies = listOf(Color(38, 44, 92) to Color(244, 150, 108), Color(12, 60, 72) to Color(160, 220, 190), Color(80, 24, 60) to Color(250, 190, 120))
+        runBlocking { days.forEachIndexed { i, d -> w.clock(15, ada, days = d); ada.parts.stories.postMoment(mountains(1080, 1920, skies[i % 3]), 1080, 1920, "Photo ${i + 1}", "") } }
+        val today = ada.parts.stories.today().number
+        fun name(d: Long) = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH).format(java.time.LocalDate.ofEpochDay(today + d))
+        stage(desk, 1180, 860) {
+            press("Photos of the day, streak of 3"); waitText("Archive"); rest(500); shot("archive_way_pc")
+            click("Archive"); wait("the calendar") { tagged("archive") }; assertTrue(sees("Only you can see it · 7 photos")); rest(1500); shot("archive_pc")
+            assertTrue("every day has its photo", days.filter { it > -7 }.all { has(name(it) + ", photo") }); assertTrue("and the others none", has(name(-3)))
+            press(name(-1) + ", photo"); waitText("Photo 6"); assertTrue(sees(name(-1)) && sees("Only you can see it")); assertFalse("our own", Shield.up); rest(700); shot("archive_viewer_pc")
+            rest(6_500); assertTrue("it stays until somebody goes on", sees("Photo 6"))
+            press("Previous story"); waitText("Photo 5")
+            press("Delete this photo"); waitText("Delete this photo?"); shot("archive_delete_pc"); last("Delete")
+            waitText("Photo 6"); escape(); wait("back in the calendar") { !tagged("story_viewer") }
+            assertTrue(sees("Only you can see it · 6 photos") && has(name(-2)) && !has(name(-2) + ", photo"))
+            press("Back from the archive"); wait("closed") { !tagged("archive") }; assertTrue("the streak stays", sees("3"))
         }
     }
 
@@ -275,6 +357,28 @@ class StoryScreensTest {
             wait("it stands still", 25) { rest(300); sees("Your streak is saved") }
             assertTrue(has("The wheel stopped on ${if (red) "red" else "black"}")); shot("moments_saved_pc")
             click("Close"); wait("the wheel is gone") { !tagged("rescue") }; assertTrue(sees("6"))
+        }
+    }
+
+    @Test fun `somebody is named in a comment, and a notification leads there`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno"); val clara = w.account("Clara")
+        val id = runBlocking {
+            befriend(ada, bruno); befriend(ada, clara)
+            until("known") { listOf(ada, bruno, clara).all { a -> a.parts.database.contacts().all().all { it.speaks != null } } }
+            bruno.post("Alps").also { until("Ada has it") { ada.shows(bruno.me).size == 1 } }
+        }
+        fun texts(a: Account) = runBlocking { a.parts.stories.notes(id).first() }
+        stage(desk, 1180, 860) {
+            wait("the ring") { has("Bruno, new story") }; ada.parts.stories.wanted.value = id
+            waitText("Alps"); waitText("Comments"); click("Add a comment, @ to mention somebody")
+            words("Hey @", "comments"); wait("everybody to choose from") { has("Mention Bruno") && has("Mention Clara") }; shot("mention_offers_pc")
+            words("br", "comments"); wait("only who fits") { has("Mention Bruno") && !has("Mention Clara") }
+            press("Mention Bruno"); wait("the name") { sees("Hey @Bruno ") }; assertFalse(tagged("taggable"))
+            words("wow", "comments"); shot("mention_written_pc"); press("Send the comment"); waitText("Hey @Bruno wow")
+            wait("Bruno is named") { texts(bruno).singleOrNull()?.names?.singleOrNull()?.let { it.me && it.from == 4 && it.to == 10 } == true }
+            words("@", "comments"); wait("again") { has("Mention Bruno") }; type(listOf(androidx.compose.ui.input.key.Key.Tab)); wait("Tab takes the first") { sees("@Bruno ") }
+            runBlocking { bruno.parts.stories.comment(id, "@Ada come along", listOf(com.fetch.core.protocol.TagW(bruno.parts.stories.taggable(id).first { it.name == "Ada" }.tag, 0, 4))) }
+            waitText("@Ada come along"); rest(500); shot("mention_me_pc")
         }
     }
 

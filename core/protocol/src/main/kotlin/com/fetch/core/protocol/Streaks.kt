@@ -4,11 +4,12 @@ import com.fetch.core.crypto.sha256
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * One photo a day, day after day. [log] has a letter for every day since [from], both counted from 1 January 1970 where
- * their owner is: p a photo, w a photo that was taken down later, r or b a missed day the wheel saved after a bet on
+ * One photo a day, day after day. [log] has a letter for every day since [from], both counted from 1 January 1970 by
+ * [Streaks.ZONE]: p a photo, w a photo that was taken down later, r or b a missed day the wheel saved after a bet on
  * red or black, R or B a bet that was lost, which ends the run.
  *
  * There is no number to change: it is counted from the days, and friends compare the days with those they have seen.
@@ -33,10 +34,18 @@ data class StreakW(
 object Streaks {
     const val DAY = 86_400_000L
     const val HOUR = 3_600_000L
+    /** Everybody's day begins and ends at the same moment, at midnight in Prague, wherever they are. */
+    val ZONE: ZoneId = ZoneId.of("Europe/Prague")
     /** Nobody took part before this day, 25 December 2026. */
     const val BIRTH = 20_812L
     /** Until this hour of the next day a missed one can be saved. */
     const val RESCUE_UNTIL = 12
+
+    /** The day it is at [at], counted from 1 January 1970. */
+    fun day(at: Long): Long = Instant.ofEpochMilli(at).atZone(ZONE).toLocalDate().toEpochDay()
+
+    /** The midnight that ends [day]. Its photo is gone from then on, however late it was taken. */
+    fun end(day: Long): Long = LocalDate.ofEpochDay(day + 1).atStartOfDay(ZONE).toInstant().toEpochMilli()
 
     enum class Phase {
         /** No run, or it is over: the next photo starts one. */
@@ -96,16 +105,16 @@ object Streaks {
     }
 
     /** The next time after [now] when that begins, if nothing changes until then. */
-    fun nextNotice(s: StreakW, now: Long, zone: ZoneId): Long? {
-        val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    fun nextNotice(s: StreakW, now: Long): Long? {
+        val day = Instant.ofEpochMilli(now).atZone(ZONE).toLocalDate()
         return (0L..2L).flatMap { d -> listOf(MORNING, EVENING).map { h -> day.plusDays(d) to h } }.firstNotNullOfOrNull { (d, h) ->
-            d.atTime(h, 0).atZone(zone).toInstant().toEpochMilli().takeIf { it > now && notice(s, d.toEpochDay(), h) != null }
+            d.atTime(h, 0).atZone(ZONE).toInstant().toEpochMilli().takeIf { it > now && notice(s, d.toEpochDay(), h) != null }
         }
     }
 
     /** Whether it can be true at all on the day [today] of whoever looks. */
     fun possible(s: StreakW, author: String, today: Long): Boolean {
-        // Somewhere else it can be tomorrow already.
+        // Clocks differ a little, and before 1.4.2 everybody had the days of where they were.
         if (s.from < BIRTH - 1 || s.log.length > 40_000 || s.last > today + 1 || s.best < 0 || s.seen < 0) return false
         s.log.forEachIndexed { i, c ->
             when (c) {

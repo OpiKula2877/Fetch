@@ -185,7 +185,7 @@ private fun Root(v: ServerView, s: ServerStateW, vm: ServerViewModel, onOpen: (S
     if (v.isOwner) Section("power", Modifier.padding(top = 8.dp)) {
         SwitchRow(
             if (v.paused) "Server is off" else "Server is on", !v.paused, { if (it) vm.pause(false) else stopping = true }, icon = FetchIcons.Power,
-            subtitle = when { !v.paused -> "It runs in the background"; v.hostOnline && !v.hosting -> "Off here, ${v.hostName ?: "the backup"} keeps it running"; else -> "Messages wait until you turn it on" },
+            subtitle = when { !v.paused -> "It runs in the background"; v.hostOnline && !v.hosting -> "Off here, ${v.hostName ?: "the backup"} keeps it running"; v.standIn != null -> "Off here, ${v.standIn} keeps it going"; else -> "Messages wait until you turn it on" },
         )
     }
     if (stopping) TurnOffDialog(v.name, s.backup?.let { s.member(it)?.name }, { vm.pause(true) }) { stopping = false }

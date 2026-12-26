@@ -106,8 +106,19 @@ class Recorder(private val file: File, sound: Sound?, picture: Picture? = null) 
     }
 
     /** One picture, [us] microseconds after the first. */
+    fun picture(b: I420Buffer, us: Long) = picture(us) { f ->
+        plane(b.dataY, b.strideY, f.data(0), f.linesize(0), f.width(), f.height())
+        plane(b.dataU, b.strideU, f.data(1), f.linesize(1), f.width() / 2, f.height() / 2)
+        plane(b.dataV, b.strideV, f.data(2), f.linesize(2), f.width() / 2, f.height() / 2)
+    }
+
+    /** The same with the three planes of a picture as large as the film, one row right after the other. */
+    fun picture(planes: List<ByteArray>, us: Long) = picture(us) { f ->
+        planes.forEachIndexed { i, p -> val w = if (i == 0) f.width() else f.width() / 2; plane(ByteBuffer.wrap(p), w, f.data(i), f.linesize(i), w, p.size / w) }
+    }
+
     @Synchronized
-    fun picture(b: I420Buffer, us: Long) {
+    private fun picture(us: Long, fill: (org.bytedeco.ffmpeg.avutil.AVFrame) -> Unit) {
         val t = seen ?: return
         val pts = us * 9 / 100
         if (closed || pts <= lastPicture) return
@@ -116,9 +127,7 @@ class Recorder(private val file: File, sound: Sound?, picture: Picture? = null) 
         try {
             f.width(t.codec.width()); f.height(t.codec.height()); f.format(avutil.AV_PIX_FMT_YUV420P)
             must(avutil.av_frame_get_buffer(f, 0))
-            plane(b.dataY, b.strideY, f.data(0), f.linesize(0), f.width(), f.height())
-            plane(b.dataU, b.strideU, f.data(1), f.linesize(1), f.width() / 2, f.height() / 2)
-            plane(b.dataV, b.strideV, f.data(2), f.linesize(2), f.width() / 2, f.height() / 2)
+            fill(f)
             f.pts(pts)
             must(avcodec.avcodec_send_frame(t.codec, f))
             drain(t)

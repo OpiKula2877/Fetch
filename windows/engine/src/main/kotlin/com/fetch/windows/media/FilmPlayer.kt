@@ -15,8 +15,14 @@ import kotlin.concurrent.thread
 class FilmPlayer(
     private val file: File, private val loop: Boolean,
     private val onReady: (durationMs: Long, ratio: Float) -> Unit, private val onPicture: (Bitmap, at: Float) -> Unit, private val onEnd: () -> Unit, private val onFail: () -> Unit,
+    private val onLoop: () -> Unit = {},
 ) {
     private val lock = Object()
+    /** From 0 to 1. */
+    @Volatile var volume = 1f
+    /** Only this part of the file is played, in microseconds. */
+    @Volatile private var first = 0L
+    @Volatile private var end = Long.MAX_VALUE
     @Volatile private var playing = false
     @Volatile private var closed = false
     /** Goes up with every jump; whatever was read before belongs to the past. */
@@ -46,13 +52,16 @@ class FilmPlayer(
     private fun ui(block: () -> Unit) = SwingUtilities.invokeLater { if (!closed) block() }
 
     fun play() = synchronized(lock) {
-        if (ended) { ended = false; jump(0) }
+        if (ended) { ended = false; jump(first) }
         playing = true; clockFrom = System.nanoTime(); line?.start(); lock.notifyAll()
     }
 
     fun pause() = synchronized(lock) { clockAt = clock(); playing = false; clockFrom = System.nanoTime(); line?.stop(); Unit }
 
     fun seek(to: Float) = synchronized(lock) { ended = false; jump((to * durationUs).toLong()) }
+
+    /** Stays between [from] and [to], in microseconds, and starts there. */
+    fun part(from: Long, to: Long) = synchronized(lock) { first = from; end = to; ended = false; jump(from) }
 
     fun close() {
         synchronized(lock) { closed = true; lock.notifyAll() }
@@ -101,6 +110,8 @@ class FilmPlayer(
                 if (first) synchronized(lock) { if (turn == mine) { first = false; soundFrom = l.longFramePosition; soundBase = at; soundTurn = mine } }
                 synchronized(lock) { while (!playing && !closed && turn == mine) lock.wait() }
                 if (closed || turn != mine) continue
+                val v = volume
+                if (v < 1f) for (i in s.indices) s[i] = (s[i] * v).toInt().toShort()
                 l.write(bytes(s, 0, s.size), 0, s.size * 2)
             }
             mixer.close()
@@ -117,11 +128,15 @@ class FilmPlayer(
                 var shown = false
                 while (!closed) {
                     if (turn != mine) { synchronized(lock) { mine = turn; d.seek(target) }; shown = false }
-                    val f = d.next()
+                    val f = d.next()?.takeIf { d.timeUs(it) < end }
                     if (f == null) {
-                        while (!closed && turn == mine && clock() < durationUs - 30_000 && playing) Thread.sleep(10)
+                        while (!closed && turn == mine && clock() < minOf(end, durationUs) - 30_000 && playing) Thread.sleep(10)
                         if (closed || turn != mine) continue
-                        if (loop) { synchronized(lock) { jump(0) }; continue }
+                        if (loop) {
+                            synchronized(lock) { while (!playing && !closed && turn == mine) lock.wait() }
+                            synchronized(lock) { if (!closed && turn == mine) { jump(first); ui(onLoop) } }
+                            continue
+                        }
                         synchronized(lock) { playing = false; ended = true; line?.stop() }
                         ui(onEnd)
                         synchronized(lock) { while (!closed && turn == mine) lock.wait() }

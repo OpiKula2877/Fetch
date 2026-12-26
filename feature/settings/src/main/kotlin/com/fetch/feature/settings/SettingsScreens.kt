@@ -563,7 +563,7 @@ private fun StoragePage(vm: SettingsViewModel) {
     Group("backup") {
         ListRow(
             "Export encrypted backup",
-            subtitle = "Keys, contacts and all messages in one file, locked with a password you choose",
+            subtitle = "Keys, contacts, all messages and your photo archive in one file, locked with a password you choose",
             icon = FetchIcons.Upload,
             onClick = { askPassword = true },
             trailing = if (busy) ({ Text("working…", style = Fetch.type.meta, color = Fetch.colors.textMuted) }) else null,

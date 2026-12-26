@@ -96,6 +96,7 @@ import com.fetch.core.designsystem.Sfx
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.WholeScreen
 import com.fetch.core.designsystem.clickableNoRipple
+import com.fetch.core.protocol.SongW
 import com.fetch.feature.conversation.decodeUpright
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,6 +105,8 @@ import kotlin.math.abs
 
 /** How long a photo stays. One with a longer sound stays for all of it. */
 private const val STAY = 6_000L
+
+private val MOVING = setOf(SongW.SPIN, SongW.BEAT, SongW.WAVE)
 
 /** Where one is among everybody's stories. */
 internal data class Spot(val ring: Int, val story: Int)
@@ -115,9 +118,9 @@ internal fun step(rings: List<StoryRing>, from: Spot, by: Int, live: (String) ->
     return (if (by > 0) all.drop(at + 1) else all.take(at.coerceAtLeast(0)).reversed()).firstOrNull { live(it.second) }?.first
 }
 
-/** Everybody's stories, starting with those of [start]. */
+/** Everybody's stories, starting with those of [start]. [archive]: our own photos of the day, which stay until somebody goes on. */
 @Composable
-internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewModel, onChat: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit, first: String? = null) {
+internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewModel, onChat: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit, first: String? = null, archive: Boolean = false) {
     val c = Fetch.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -129,13 +132,14 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     val me by vm.me.collectAsStateWithLifecycle()
     val face = if (ring.mine) me?.profile?.displayName.orEmpty() else ring.name
     val daily by vm.moments.collectAsStateWithLifecycle()
-    fun find(id: String): Story? = ours.firstOrNull { it.id == id } ?: theirs.firstNotNullOfOrNull { r -> r.stories.firstOrNull { it.id == id } }
+    val kept by vm.archive.collectAsStateWithLifecycle()
+    fun find(id: String): Story? = if (archive) kept?.firstOrNull { it.id == id } else ours.firstOrNull { it.id == id } ?: theirs.firstNotNullOfOrNull { r -> r.stories.firstOrNull { it.id == id } }
         ?: daily?.let { d -> (d.friends + d.mine).firstNotNullOfOrNull { f -> f.ring.stories.firstOrNull { it.id == id } } }
     fun live(id: String) = find(id) != null
     val latest = find(story.id) ?: story
     val notes by remember(story.id) { vm.notes(story.id) }.collectAsStateWithLifecycle(emptyList())
     /** Null while closed. True: with the keyboard. */
-    var comments by remember(story.id) { mutableStateOf(if (first == story.id) false else null) }
+    var comments by remember(story.id) { mutableStateOf(if (first == story.id && !archive) false else null) }
     var problem by remember { mutableStateOf<String?>(null) }
 
     var picture by remember(story.id) { mutableStateOf<ImageBitmap?>(null) }
@@ -151,6 +155,9 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     val still = held || away || viewers || deleting || reading || comments != null || problem != null
     val tune = remember { Tune(context) }
     var ready by remember(story.id) { mutableStateOf(false) }
+    /** The film of this one, with what lies on top of it. Null for photos, and as long as it isn't here. */
+    var film by remember(story.id) { mutableStateOf<Pair<Running, ImageBitmap>?>(null) }
+    val runs = film?.first?.state?.takeIf { !it.failed }
     val pull = remember { Animatable(0f) }
 
     fun go(by: Int) {
@@ -165,7 +172,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { away = false }
     // Taken down, or over, while somebody looks at it.
     val there = live(story.id)
-    LaunchedEffect(story.id, there) { if (!there && (ours.isNotEmpty() || theirs.isNotEmpty() || picture != null)) go(1) }
+    LaunchedEffect(story.id, there) { if (!there && (if (archive) kept != null else ours.isNotEmpty() || theirs.isNotEmpty() || picture != null)) go(1) }
     LaunchedEffect(story.id, again) {
         failed = false
         tune.stop()
@@ -173,20 +180,30 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
         picture = file?.let { f -> withContext(Dispatchers.IO) { runCatching { decodeUpright(f.readBytes(), 1920) }.getOrNull() } }?.asImageBitmap()
         if (picture == null) { failed = true; return@LaunchedEffect }
         if (!story.mine && !story.seen) vm.seen(story.id)
-        if (story.soundName != null) vm.sound(story.id)?.let { tune.load(it) }
+        if (story.film != null) {
+            // Without it one sees how it begins, like everybody whose Fetch doesn't know films.
+            val f = vm.film(story.id); val over = f?.let { vm.over(story.id) }?.let { o -> withContext(Dispatchers.IO) { o.readBytes().let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) } } }?.asImageBitmap()
+            if (f != null && over != null) film = Running(f) to over
+        } else if (story.soundName != null) vm.sound(story.id)?.let { tune.load(it) }
         ready = true
     }
     LaunchedEffect(ready, still, quiet) { if (ready && !still && !quiet) tune.go() else tune.hold() }
-    LaunchedEffect(story.id, ready, still) {
+    LaunchedEffect(runs, still, quiet) { runs?.loud(if (quiet) 0f else 1f); runs?.play(!still) }
+    LaunchedEffect(story.id, ready, still, runs == null) {
         if (!ready || still) return@LaunchedEffect
-        val stay = maxOf(STAY, story.soundMs)
+        // The line above goes by the film itself. It says when it is over.
+        if (runs != null) { while (true) { withFrameMillis { }; if (runs.shown) gone.floatValue = runs.at.coerceAtMost(0.999f) } }
+        val stay = (if (story.film == null) maxOf(STAY, story.soundMs) else STAY)
         var last = withFrameMillis { it }
-        while (gone.floatValue < 1f) { val now = withFrameMillis { it }; gone.floatValue += (now - last).coerceAtMost(100) / stay.toFloat(); last = now }
+        do {
+            if (gone.floatValue >= 1f) gone.floatValue = 0f
+            while (gone.floatValue < 1f) { val now = withFrameMillis { it }; gone.floatValue += (now - last).coerceAtMost(100) / stay.toFloat(); last = now }
+        } while (archive)
         move(1)
     }
 
-    // A photo of the day is only for looking at.
-    WholeScreen(onDismiss, secret = rings.any { r -> r.stories.any { it.day != null } }) {
+    // A photo of the day is only for looking at, unless it is from our own archive.
+    WholeScreen(onDismiss, secret = !archive && rings.any { r -> r.stories.any { it.day != null } }) {
         val keys = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { keys.requestFocus() } }
         BoxWithConstraints(
@@ -198,15 +215,30 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
             contentAlignment = Alignment.Center,
         ) {
             val wide = maxWidth > maxHeight * 0.8f
+            val low = maxWidth / maxHeight > WIDE / TALL
             val frame = if (wide) Modifier.padding(vertical = 20.dp).aspectRatio(9 / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(18.dp)) else Modifier.fillMaxSize()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (wide) IconBtn(FetchIcons.ChevronRight, "Previous story", { move(-1) }, Modifier.padding(end = 14.dp).rotate(180f), tint = c.text)
                 Box(frame.graphicsLayer { translationY = pull.value; val k = 1 - (pull.value / size.height).coerceIn(0f, 1f) * 0.25f; scaleX = k; scaleY = k; alpha = 1 - (pull.value / size.height).coerceIn(0f, 0.7f) }) {
                     val small = remember(story.id) { story.small?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() } }
-                    (picture ?: small)?.let { Image(it, story.title.ifEmpty { "Story" }, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                    film?.takeIf { runs != null }?.let { (r, over) ->
+                        val f = story.film ?: return@let
+                        Box(Modifier.align(Alignment.Center).aspectRatio(WIDE / TALL, matchHeightConstraintsFirst = low).fillMaxSize()) {
+                            Lying(r.file, r.state, f.x, f.y, f.wide, f.tall, f.turn, remember(f) { f.tint?.toFloatArray() }, loop = false) { gone.floatValue = 1f; move(1) }
+                            Image(over, null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                    if (runs?.shown != true) (picture ?: small)?.let { Image(it, story.title.ifEmpty { "Story" }, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                    // The record turns and the bars jump for as long as the story runs. Its clock is the same one that fills the line above.
+                    story.song?.takeIf { it.kind in MOVING }?.let { s -> (if (runs != null) film?.second else picture)?.let { p ->
+                        Canvas(Modifier.align(Alignment.Center).aspectRatio(WIDE / TALL, matchHeightConstraintsFirst = low).fillMaxSize()) {
+                            val ms = gone.floatValue * if (story.film == null) maxOf(STAY, story.soundMs) else story.soundMs
+                            if (ready) moves(s, p, ms.toLong(), if (story.soundMs > 0) (ms / story.soundMs).coerceAtMost(1f) else 0f)
+                        }
+                    } }
                     Box(
                         Modifier.fillMaxSize().testTag("story_page").semantics {
-                            contentDescription = "Story of ${ring.name}"
+                            contentDescription = if (archive) "Photo of ${dated(story.day ?: 0)}" else "Story of ${ring.name}"
                             onClick("Next") { move(1); true }
                             customActions = listOf(CustomAccessibilityAction("Previous") { move(-1); true })
                         }.pointerInput(Unit) {
@@ -248,9 +280,17 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
                     }
                     // Holding a finger on it takes everything away that isn't the picture.
                     if (!held) {
-                        Head(ring, face, story, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.statusBarsPadding()))
+                        Head(ring, face, story, archive, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.statusBarsPadding()))
                         Foot(story, reading, { reading = !reading }, Modifier.align(Alignment.BottomCenter).then(if (wide) Modifier else Modifier.navigationBarsPadding())) {
-                            if (ring.mine) {
+                            if (archive) {
+                                // Today's is still up. What it says there is on the page of today.
+                                if ((story.day ?: 0) < vm.today()) {
+                                    Icon(FetchIcons.Lock, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(12.dp))
+                                    Text("Only you can see it", style = Fetch.type.meta, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.padding(start = 6.dp))
+                                }
+                                Spacer(Modifier.weight(1f))
+                                IconBtn(FetchIcons.Trash, "Delete this photo", { deleting = true }, tint = Color.White)
+                            } else if (ring.mine) {
                                 val seen by remember(story.id) { vm.viewers(story.id) }.collectAsStateWithLifecycle(emptyList())
                                 Chip(if (seen.isEmpty()) "Nobody has seen it yet" else "Seen by ${seen.size}", FetchIcons.Eye) { viewers = true }
                                 Spacer(Modifier.weight(1f))
@@ -279,7 +319,8 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
                 if (wide) IconBtn(FetchIcons.ChevronRight, "Next story", { move(1) }, Modifier.padding(start = 14.dp), tint = c.text)
             }
         }
-        if (deleting) ConfirmDialog(if (story.day == null) "Delete this story?" else "Delete this photo?", "It disappears for everybody who could see it." + if (story.day == vm.today()) " Today doesn't count for your streak unless you add another one before midnight." else if (story.day != null) " Its day doesn't count for your streak any more." else "", "Delete", destructive = true, onConfirm = { deleting = false; vm.drop(story.id) }, onDismiss = { deleting = false })
+        if (deleting && archive && (story.day ?: 0) < vm.today()) ConfirmDialog("Delete this photo?", "Nobody else has it any more, so it is gone for good. Your streak stays as it is.", "Delete", destructive = true, onConfirm = { deleting = false; vm.dropKept(story.id) { problem = it } }, onDismiss = { deleting = false })
+        else if (deleting) ConfirmDialog(if (story.day == null) "Delete this story?" else "Delete this photo?", "It disappears for everybody who could see it." + if (story.day == vm.today()) " Today doesn't count for your streak unless you add another one before midnight." else if (story.day != null) " Its day doesn't count for your streak any more." else "", "Delete", destructive = true, onConfirm = { deleting = false; vm.drop(story.id) }, onDismiss = { deleting = false })
         comments?.let { typing -> Comments(story, notes, vm, typing) { comments = null } }
         problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
     }
@@ -295,9 +336,9 @@ private fun CommentsBtn(n: Int, onClick: () -> Unit) = Row(
 }
 
 @Composable
-private fun Head(ring: StoryRing, face: String, story: Story, at: Int, gone: () -> Float, quiet: Boolean, onQuiet: () -> Unit, onClose: () -> Unit, modifier: Modifier) =
+private fun Head(ring: StoryRing, face: String, story: Story, archive: Boolean, at: Int, gone: () -> Float, quiet: Boolean, onQuiet: () -> Unit, onClose: () -> Unit, modifier: Modifier) =
     Column(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))).padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 26.dp)) {
-        Canvas(Modifier.fillMaxWidth().padding(end = 8.dp).height(2.5.dp)) {
+        if (!archive) Canvas(Modifier.fillMaxWidth().padding(end = 8.dp).height(2.5.dp)) {
             val n = ring.stories.size; val gap = (if (n > 12) 2.dp else 4.dp).toPx(); val w = (size.width - gap * (n - 1)) / n
             repeat(n) { i ->
                 val x = i * (w + gap)
@@ -311,10 +352,10 @@ private fun Head(ring: StoryRing, face: String, story: Story, at: Int, gone: () 
             Avatar(face, ring.avatar, size = 32.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(ring.name, style = Fetch.type.bodyStrong, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(age(story.at) + if (story.mine) " · ${left(story.until)} left" else "", style = Fetch.type.meta, color = Color.White.copy(alpha = 0.75f))
+                Text(if (archive) dated(story.day ?: 0) else ring.name, style = Fetch.type.bodyStrong, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (archive) taken(story) else whenMade(story) + if (story.mine) " · ${left(story.until)} left" else "", style = Fetch.type.meta, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (story.soundName != null) IconBtn(if (quiet) FetchIcons.Mute else FetchIcons.Volume, if (quiet) "Turn the sound on" else "Turn the sound off", onQuiet, tint = Color.White)
+            if (story.soundName != null || story.film?.sound == true) IconBtn(if (quiet) FetchIcons.Mute else FetchIcons.Volume, if (quiet) "Turn the sound on" else "Turn the sound off", onQuiet, tint = Color.White)
             IconBtn(FetchIcons.Close, "Close the story", onClose, tint = Color.White)
         }
     }
@@ -322,7 +363,8 @@ private fun Head(ring: StoryRing, face: String, story: Story, at: Int, gone: () 
 @Composable
 private fun Foot(story: Story, reading: Boolean, onRead: () -> Unit, modifier: Modifier, buttons: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
     Column(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (reading) 0.85f else 0.6f)))).padding(start = 14.dp, end = 6.dp, top = 40.dp, bottom = 12.dp)) {
-        story.soundName?.let { name -> Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Since 1.4.2 it says so itself, on the photo, or nobody is meant to see it.
+        story.soundName?.takeIf { story.song == null }?.let { name -> Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(FetchIcons.Music, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(11.dp))
             Spacer(Modifier.width(6.dp))
             Text(name, style = Fetch.type.meta, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -346,6 +388,9 @@ private fun Chip(text: String, icon: androidx.compose.ui.graphics.vector.ImageVe
 internal fun age(at: Long, now: Long = System.currentTimeMillis()): String = (now - at).let { d ->
     when { d < 60_000 -> "just now"; d < 3_600_000 -> "${d / 60_000}m ago"; d < 86_400_000 -> "${d / 3_600_000}h ago"; else -> "${d / 86_400_000}d ago" }
 }
+
+/** How long ago, and what their clock said if it differs from ours. */
+internal fun whenMade(s: Story): String = listOfNotNull(age(s.at), if (s.mine) null else s.place?.clock(s.at)).joinToString(" · ")
 
 internal fun left(until: Long, now: Long = System.currentTimeMillis()): String = (until - now).coerceAtLeast(0).let { d ->
     when { d < 3_600_000 -> "${d / 60_000 + 1}m"; d < 2 * 86_400_000L -> "${(d + 3_599_999) / 3_600_000}h"; else -> "${(d + 86_399_999) / 86_400_000}d" }

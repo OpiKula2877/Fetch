@@ -17,6 +17,27 @@ class StreaksTest {
 
     @Test fun birth_isTheDayItSays() = assertEquals(LocalDate.of(2026, 12, 25).toEpochDay(), Streaks.BIRTH)
 
+    @Test fun theDay_endsAtMidnightInPrague() {
+        fun at(text: String) = java.time.Instant.parse(text).toEpochMilli()
+        val may = LocalDate.of(2027, 5, 24).toEpochDay()
+        assertEquals("24 May, 20:00", may, Streaks.day(at("2027-05-24T18:00:00Z")))
+        assertEquals(may, Streaks.day(at("2027-05-24T21:59:59Z"))); assertEquals("25 May, 00:00", may + 1, Streaks.day(at("2027-05-24T22:00:00Z")))
+        assertEquals(at("2027-05-24T22:00:00Z"), Streaks.end(may))
+        assertEquals("an hour later in winter", at("2026-12-26T23:00:00Z"), Streaks.end(LocalDate.of(2026, 12, 26).toEpochDay()))
+        assertEquals("the day the clocks change", 23 * Streaks.HOUR, LocalDate.of(2027, 3, 28).toEpochDay().let { Streaks.end(it) - Streaks.end(it - 1) })
+    }
+
+    @Test fun aFriendElsewhere_hasTheirOwnClock() {
+        val at = java.time.Instant.parse("2027-05-24T08:34:00Z").toEpochMilli()
+        fun seen(there: String, here: String = "Europe/Prague") = PlaceW.here(at, ZoneId.of(there)).clean()!!.clock(at, ZoneId.of(here))
+        assertEquals("Japan 17:34", seen("Asia/Tokyo")); assertEquals("United States 04:34", seen("America/New_York")); assertEquals("India 14:04", seen("Asia/Kolkata"))
+        assertEquals("the other way round", "Czechia 10:34", seen("Europe/Prague", "Asia/Tokyo"))
+        assertNull("the same clock", seen("Europe/Prague")); assertNull("another country with the same clock", seen("Europe/Berlin"))
+        assertEquals("nobody knows where", "Local time 08:34", seen("UTC"))
+        assertEquals("CZ", PlaceW.country("Europe/Prague")); assertEquals("GB", PlaceW.country("Europe/London")); assertEquals("AU", PlaceW.country("Australia/Sydney"))
+        assertNull(PlaceW("CZ", 9_000).clean()); assertEquals("", PlaceW("<b>", 60).clean()!!.country)
+    }
+
     @Test fun oneMoreForEveryDay() {
         val s = run(3)
         assertEquals(3, s.count); assertEquals(d + 2, s.last)
@@ -80,11 +101,11 @@ class StreaksTest {
     }
 
     @Test fun notices_comeInTheEvening_andInTheMorningAfter() {
-        val zone = ZoneId.of("Europe/Prague"); val s = run(3)
+        val zone = Streaks.ZONE; val s = run(3)
         fun at(day: Long, h: Int, m: Int = 0) = LocalDateTime.of(LocalDate.ofEpochDay(day), java.time.LocalTime.of(h, m)).atZone(zone).toInstant().toEpochMilli()
-        assertEquals("not today, there is one", at(d + 3, 20), Streaks.nextNotice(s, at(d + 2, 15), zone))
-        assertEquals(at(d + 4, 8), Streaks.nextNotice(s, at(d + 3, 20), zone))
-        assertNull(Streaks.nextNotice(s, at(d + 4, 8), zone))
+        assertEquals("not today, there is one", at(d + 3, 20), Streaks.nextNotice(s, at(d + 2, 15)))
+        assertEquals(at(d + 4, 8), Streaks.nextNotice(s, at(d + 3, 20)))
+        assertNull(Streaks.nextNotice(s, at(d + 4, 8)))
         assertEquals(Phase.OPEN, Streaks.notice(s, d + 3, 21)); assertNull(Streaks.notice(s, d + 3, 9)); assertEquals(Phase.RESCUE, Streaks.notice(s, d + 4, 8)); assertNull(Streaks.notice(s, d + 4, 3))
     }
 
@@ -106,4 +127,34 @@ class StreaksTest {
     }
 
     @kotlinx.serialization.Serializable private data object OldHello
+
+    @Test fun `what moves on a story is only taken over if it can be drawn`() {
+        val good = SongW(SongW.WAVE, 540f, 1300f, 640f, 130f, 380f, 0xFFFFFFFF, ByteArray(40) { it.toByte() })
+        assertEquals(20f, good.clean().turn); assertEquals(40, good.clean().wave!!.size)
+        listOf(good.copy(x = Float.NaN), good.copy(wide = 1e9f), good.copy(tall = 0f), good.copy(wave = null), good.copy(wave = ByteArray(5_000)), good.copy(kind = "dance"), SongW(SongW.STILL)).forEach { assertEquals(SongW(SongW.STILL), it.clean()) }
+        assertNull("a record has no waves", good.copy(kind = SongW.SPIN).clean().wave)
+        assertEquals(SongW(SongW.HIDDEN), SongW(SongW.HIDDEN).clean())
+        val b = good.clean(); assertEquals(b, WireJson.decodeFromString(SongW.serializer(), WireJson.encodeToString(SongW.serializer(), b)))
+        assertTrue("small", WireJson.encodeToString(SongW.serializer(), b).length < 200)
+    }
+
+    @Test fun `names in a comment are only taken over where they stand`() {
+        val a = "a".repeat(24); val b = "b".repeat(24); val text = "@Ada and @Bruno"
+        val good = listOf(TagW(a, 0, 4), TagW(b, 9, 15))
+        assertEquals(good, TagW.clean(text, good.reversed()))
+        listOf(TagW(a, 0, 99), TagW(a, 5, 8), TagW(a, 9, 10), TagW("a", 0, 4), TagW(a, -1, 4), TagW(a, 9, 0)).forEach { assertEquals("$it", emptyList<TagW>(), TagW.clean(text, listOf(it))) }
+        assertEquals("not one over another", listOf(good[0]), TagW.clean(text, listOf(good[0], TagW(b, 0, 8))))
+        assertEquals(TagW.MOST, TagW.clean("@x".repeat(60), List(60) { TagW(a, it * 2, it * 2 + 2) }).size)
+        val n = Body.StoryNote("s", "n", 5, text, good); assertEquals(n, roundTrip(n))
+        assertTrue("nothing new for older versions without names", "\"g\"" !in WireJson.encodeToString(Body.serializer(), Body.StoryNote("s", "n", 5, "hi")))
+    }
+
+    @Test fun `the film of a story is only taken over if it can be shown`() {
+        fun held(mime: String, size: Long, ms: Long = 0) = Body.Media(mime, size, url = "https://blobs.example/1", sha256 = "a".repeat(64), key = ByteArray(32), durationMs = ms, width = 368, height = 640)
+        val good = FilmW(held("video/mp4", 3_000_000, 8_000), held("image/webp", 90_000), 540f, 960f, 1080f, 1920f, 380f, List(20) { it / 10f })
+        assertEquals(20f, good.clean()!!.turn); assertEquals(20, good.clean()!!.tint!!.size)
+        assertNull("a filter that isn't one", good.copy(tint = List(7) { 1f }).clean()!!.tint)
+        listOf(good.copy(x = Float.NaN), good.copy(wide = 0f), good.copy(tall = 1e9f), good.copy(film = good.over), good.copy(over = good.film), good.copy(film = held("video/mp4", 3_000_000, 0)),
+            good.copy(film = held("video/mp4", 3_000_000, 90_000)), good.copy(film = held("video/mp4", Body.Story.MAX_FILM + 1L, 8_000))).forEachIndexed { i, f -> assertNull("$i", f.clean()) }
+    }
 }

@@ -53,6 +53,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
             tone = p[TONE].enumOr(d.tone),
             textScale = (p[TEXT_SCALE] ?: d.textScale).coerceIn(AppSettings.TEXT_SCALES),
             motion = p[MOTION] ?: d.motion,
+            reactionScenes = p[REACTION_SCENES] ?: d.reactionScenes,
             serverLooks = p[SERVER_LOOKS] ?: d.serverLooks,
             bubbleStyle = p[BUBBLE].enumOr(d.bubbleStyle),
             density = p[DENSITY].enumOr(d.density),
@@ -107,6 +108,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         p[TONE] = s.tone.name
         p[TEXT_SCALE] = s.textScale
         p[MOTION] = s.motion
+        p[REACTION_SCENES] = s.reactionScenes
         p[SERVER_LOOKS] = s.serverLooks
         p[BUBBLE] = s.bubbleStyle.name
         p[DENSITY] = s.density.name
@@ -164,6 +166,7 @@ class SettingsStore @Inject constructor(@ApplicationContext private val context:
         val TONE = stringPreferencesKey("tone")
         val TEXT_SCALE = intPreferencesKey("text_scale")
         val MOTION = booleanPreferencesKey("motion")
+        val REACTION_SCENES = booleanPreferencesKey("reaction_scenes")
         val SERVER_LOOKS = booleanPreferencesKey("server_looks")
         val BUBBLE = stringPreferencesKey("bubble")
         val DENSITY = stringPreferencesKey("density")

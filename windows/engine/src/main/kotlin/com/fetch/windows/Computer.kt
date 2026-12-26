@@ -1,5 +1,6 @@
 package com.fetch.windows
 
+import com.fetch.core.common.bytesOnceFree
 import com.fetch.core.call.Media
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
@@ -29,7 +30,7 @@ object Computer {
     val ways: StateFlow<Ways> = _ways.asStateFlow()
 
     fun open(home: File) {
-        file = File(home, "computer.json").also { f -> _ways.value = runCatching { json.decodeFromString(Ways.serializer(), f.readText()) }.getOrDefault(Ways()) }
+        file = File(home, "computer.json").also { f -> _ways.value = runCatching { json.decodeFromString(Ways.serializer(), f.bytesOnceFree()!!.decodeToString()) }.getOrDefault(Ways()) }
         Media.file = File(home, "devices.properties")
         Updates.open(home)
     }

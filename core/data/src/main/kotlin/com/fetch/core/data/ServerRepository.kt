@@ -61,7 +61,16 @@ data class ServerSummary(
     val backup: String? = null,
     /** Its owner turned it off, whether or not a backup host goes on. */
     val paused: Boolean = false,
-)
+    /** Name of the member who keeps it going while no host is there. */
+    val standIn: String? = null,
+    /** That's us. */
+    val standing: Boolean = false,
+) {
+    /** Somebody answers, a host or a stand-in. */
+    val up: Boolean get() = hostOnline || standIn != null
+    /** Whether we could keep it going now. */
+    val free: Boolean get() = status == ServerStatus.ACTIVE && !own && !up
+}
 
 data class RoomItem(val room: RoomW, val conversationId: String, val unread: Int, val muted: Boolean, val private: Boolean)
 
@@ -95,7 +104,13 @@ data class ServerView(
     val points: Map<String, Long> = emptyMap(),
     /** Its owner turned it off, whether or not a backup host goes on. */
     val paused: Boolean = false,
+    /** Name of the member who keeps it going while no host is there. */
+    val standIn: String? = null,
+    /** That's us. */
+    val standing: Boolean = false,
 ) {
+    /** Somebody answers, a host or a stand-in. */
+    val up: Boolean get() = hostOnline || standIn != null
     /** The hosting phone knows what 1.1 brought: personal rights, only members, levels. */
     val modern: Boolean get() = (state?.features ?: 0) >= 1
     val sounds: Map<String, ByteArray> get() = named("sound:")
@@ -163,6 +178,7 @@ class ServerRepository @Inject constructor(
                     requests = if (state != null && ServerRules.can(state, row.me(), Perm.APPROVE)) row.private().requests.size else 0,
                     members = state?.members?.size ?: 0, own = state != null && state.owner == row.me(), paused = row.paused,
                     backup = state?.backup?.let { b -> state.member(b)?.name },
+                    standIn = row.standIn()?.let { state?.member(it)?.name }, standing = row.standIn() == row.me(),
                 )
             }
         }
@@ -176,8 +192,8 @@ class ServerRepository @Inject constructor(
         }
     }
 
-    /** How many servers this phone hosts right now. */
-    val hosted: Flow<Int> = dao.observeAll().map { l -> l.count { it.hosting } }.distinctUntilChanged()
+    /** How many servers this phone hosts or keeps going right now. */
+    val hosted: Flow<Int> = dao.observeAll().map { l -> l.count { it.hosting || it.standIn() == it.me() } }.distinctUntilChanged()
 
     /** Unread messages and waiting guests over all servers, for the tab badge. */
     val attention: Flow<Int> = servers().map { l -> l.sumOf { it.unread + it.requests } }.distinctUntilChanged()
@@ -188,7 +204,11 @@ class ServerRepository @Inject constructor(
         }
         return combine(base, dao.observe(id), ticker) { v, row, _ -> 
             val up = row?.hostOnline() == true
-            v?.copy(hostOnline = up, online = if (up) v.online + setOfNotNull(row?.activeHost) else v.online - setOfNotNull(row?.activeHost?.takeIf { it != row.me() }))
+            val stand = row?.standIn()
+            v?.copy(
+                hostOnline = up, standIn = stand?.let { v.state?.member(it)?.name }, standing = stand != null && stand == v.me,
+                online = (if (up) v.online + setOfNotNull(row?.activeHost) else v.online - setOfNotNull(row?.activeHost?.takeIf { it != row.me() })) + setOfNotNull(stand),
+            )
         }
     }
 
@@ -229,6 +249,9 @@ class ServerRepository @Inject constructor(
     private fun ServerEntity.status() = ServerStatus.entries.firstOrNull { it.name == status } ?: ServerStatus.REMOVED
     private fun ServerEntity.hostOnline() = hosting || SystemClock.now() - lastBeat < HOST_ALIVE
 
+    /** The member who keeps it going, as long as they are heard and no host is. */
+    private fun ServerEntity.standIn(): String? = standIn?.takeIf { status() == ServerStatus.ACTIVE && !hostOnline() && (it == me() || SystemClock.now() - (standBeat ?: 0) < HOST_ALIVE) }
+
     suspend fun create(name: String, accent: Long, mask: Mask? = null) = engine.create(name, accent, mask)
     suspend fun join(code: String, mask: Mask? = null) = engine.join(code, mask)
     suspend fun setMask(serverId: String, mask: Mask?) = engine.setMask(serverId, mask)
@@ -237,6 +260,8 @@ class ServerRepository @Inject constructor(
     suspend fun setNotify(serverId: String, level: String) = engine.setNotify(serverId, level)
     /** Turns our own server off or on again. */
     suspend fun pause(serverId: String, off: Boolean) = engine.pause(serverId, off)
+    /** Keeps somebody else's server going while no host is there, or stops. */
+    suspend fun stand(serverId: String, on: Boolean) = engine.stand(serverId, on)
     /** Off the list, whether its host is there or not. */
     suspend fun forget(serverId: String) = engine.forget(serverId)
     fun seen(serverId: String) = engine.seen(serverId)

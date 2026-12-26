@@ -223,6 +223,9 @@ data class ServerEntity(
     val myAvatar: ByteArray? = null,
     /** Its owner turned it off. On their own phone it stays that way until they turn it on, elsewhere until a host is heard. Null counts as no: an older version on a linked phone doesn't know it. */
     val turnedOff: Boolean? = null,
+    /** Member who keeps it going while no host is there, and when they were last heard. */
+    val standIn: String? = null,
+    val standBeat: Long? = null,
 ) {
     val paused: Boolean get() = turnedOff == true
 }
@@ -230,6 +233,24 @@ data class ServerEntity(
 /** Epoch keys. roomId is empty for the key everyone on the server holds. */
 @Entity(tableName = "server_keys", primaryKeys = ["serverId", "epoch", "roomId"])
 data class ServerKeyEntity(val serverId: String, val epoch: Long, val roomId: String, val keyBytes: ByteArray, val at: Long)
+
+/** What was written while no host was there to give it a place in the log: ours, and what others showed us. Gone once it is filed. */
+@Entity(tableName = "server_waiting", primaryKeys = ["serverId", "opId"], indices = [Index("serverId", "roomId", "about")])
+data class ServerWaitingEntity(
+    val serverId: String,
+    val opId: String,
+    val roomId: String,
+    val author: String,
+    val authorName: String,
+    val at: Long,
+    val target: String?,
+    /** The message it can't do without: [target], or the start of its thread. */
+    val about: String?,
+    val body: String,
+    val signature: ByteArray,
+    /** Ours, and the others were shown it. */
+    val said: Boolean = false,
+)
 
 /** The rooms' append-only log, the source of truth that syncs. Messages and reactions are derived from it. */
 @Entity(
@@ -421,6 +442,21 @@ data class StoryNoteEntity(
     val text: String,
     /** Taken back. The row stays as long as the story, in case the comment itself arrives late. */
     val gone: Boolean = false,
+    /** The mark of a writer we don't know, so that they can be named in a comment. */
+    val byTag: String? = null,
+    /** Who is named in it, as JSON of TagW. */
+    val tags: String? = null,
+)
+
+/** One of our own photos of the day. It stays with us when everybody else's copy is gone, with its files under its id as for a story. */
+@Entity(tableName = "kept_photos", indices = [Index("day")])
+data class KeptPhotoEntity(
+    @PrimaryKey val id: String,
+    /** Counted as in StreakW. */
+    val day: Long,
+    val at: Long,
+    /** Body.Story JSON. */
+    val body: String,
 )
 
 /** Somebody's days with a photo, see StreakW. [id] is a contact's or ours. */

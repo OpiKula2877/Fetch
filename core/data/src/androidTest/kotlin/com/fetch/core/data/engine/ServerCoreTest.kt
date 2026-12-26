@@ -120,7 +120,7 @@ class ServerCoreTest {
 
         val core = ServerCore(
             db, this, this, this, SystemClock, scope,
-            ServerTiming(beat = 400, takeover = 2_000, check = 500, gap = 200, settle = 200, bulkGap = 1, resync = 60_000, tick = 80, backlogWindow = 600, backlogSettle = 150),
+            ServerTiming(beat = 400, takeover = 2_000, alive = 1_500, check = 500, gap = 200, settle = 200, bulkGap = 1, resync = 60_000, tick = 80, backlogWindow = 600, backlogSettle = 150),
         )
 
         init { phones += this; relay.phones += this }
@@ -343,6 +343,68 @@ class ServerCoreTest {
         cleo.say(room, "good")
         until("nothing lost") { listOf(ada, bruno, cleo).all { it.texts(room) == listOf("still up?", "good") } }
     }
+
+    @Test fun anyMemberKeepsAServerGoing_andTheHostFilesItAll() = runBlocking {
+        val ada = Phone("Ada").apply { online() }
+        val bruno = Phone("Bruno").apply { online() }
+        val cleo = Phone("Cleo").apply { online() }
+        val dora = Phone("Dora").apply { online() }
+        val server = ada.core.create("Den", 0)
+        joinAll(ada, server, bruno, cleo, dora)
+        val room = ada.general(server)
+        ada.core.admin(server, ServerOp.PutRole(RoleW("role-inner", "inner", position = 1)))
+        ada.core.admin(server, ServerOp.PutRoom(RoomW("room-quiet", "quiet", overrides = mapOf(RoleW.EVERYONE to OverrideW(deny = Perm.VIEW), "role-inner" to OverrideW(allow = Perm.VIEW or Perm.SEND)))))
+        ada.core.admin(server, ServerOp.SetRoles(cleo.id, listOf("role-inner"))); ada.core.admin(server, ServerOp.SetRoles(dora.id, listOf("role-inner")))
+        val quiet = ServerCore.roomConversation(server, "room-quiet")
+        until("the two see it") { listOf(cleo, dora).all { it.db.conversations().get(quiet) != null } }
+        // Dora misses a part of the history, and the relays don't have it any more.
+        dora.offline()
+        repeat(12) { ada.say(room, "old $it") }
+        until("there") { listOf(bruno, cleo).all { it.texts(room).size == 12 } }
+        relay.stored.clear()
+        try { bruno.core.stand(server, true); fail("its host is there") } catch (_: FetchException) { }
+        try { ada.core.stand(server, true); fail("it's hers") } catch (_: FetchException) { }
+
+        ada.core.pause(server, true)
+        until("off") { listOf(bruno, cleo).all { it.row(server)!!.paused } }
+        val first = cleo.say(room, "anybody?")
+        delay(600); assertEquals("nobody shows it yet", 12, bruno.texts(room).size)
+        bruno.core.stand(server, true)
+        until("what waited shows") { bruno.texts(room).lastOrNull() == "anybody?" && cleo.log(room).last().state == "DELIVERED" }
+        assertTrue("he got nothing a host has", bruno.row(server)!!.let { it.secretsJson == null && !it.hosting })
+        assertTrue(cleo.news.toString(), cleo.news.any { it == "Bruno is hosting now" })
+        dora.online()
+        until("Dora has it all from Bruno", 20_000) { dora.texts(room) == (0..11).map { "old $it" } + "anybody?" }
+
+        // Reactions, edits and deletes work, by everybody's own copy of the rules.
+        val mine = bruno.say(room, "typo")
+        until("there") { cleo.texts(room).last() == "typo" && ada.texts(room).last() == "typo" }
+        bruno.core.submit(room, Rand.bytes(16).toHex(), Body.Edit(mine, "fixed")); cleo.core.submit(room, Rand.bytes(16).toHex(), Body.React(mine, "x"))
+        dora.core.submit(room, Rand.bytes(16).toHex(), Body.Delete(first)) // not hers
+        until("edited") { listOf(ada, cleo, dora).all { it.texts(room).last() == "fixed" } }
+        until("reacted") { listOf(ada, bruno, dora).all { it.db.reactions().of(mine).isNotEmpty() } }
+        delay(500); assertTrue("and Dora can't delete hers", listOf(ada, bruno, cleo).all { "anybody?" in it.texts(room) })
+        // A private room goes on for those who may read it, and stays hidden from the one who hosts.
+        cleo.say(quiet, "psst")
+        until("Dora reads it") { dora.texts(quiet) == listOf("psst") }
+        assertTrue(bruno.db.servers().waiting(server).none { it.roomId == "room-quiet" })
+
+        // Two at once settle on one.
+        cleo.core.stand(server, true); assertEquals("he is there already", bruno.id, cleo.row(server)!!.standIn)
+        // Cleo is gone for good when the owner is back, and the relays lost what she sent. The others still have it.
+        cleo.offline(); relay.stored.clear()
+        val want = (0..11).map { "old $it" } + listOf("anybody?", "fixed")
+        ada.core.pause(server, false)
+        until("Bruno steps aside", 25_000) { bruno.row(server)!!.let { it.standIn == null && !it.paused } && ada.row(server)!!.serves() }
+        until("all filed") { listOf(ada, bruno, dora).all { p -> p.texts(room) == want && p.log(room).all { it.seq > 0 } && p.db.servers().waiting(server).none { it.roomId != "room-quiet" && it.about != first } } } // her refused delete went with the relays
+        assertEquals("in the same places", ada.db.servers().hashes(server, ServerCore.parseRoom(room)!!.second, 10_000), dora.db.servers().hashes(server, ServerCore.parseRoom(room)!!.second, 10_000))
+        until("the reaction too") { ada.db.reactions().of(mine).isNotEmpty() }
+        until("and the private room") { ada.texts(quiet) == listOf("psst") }
+        dora.say(room, "back to normal")
+        until("it goes on") { listOf(ada, bruno).all { it.texts(room).last() == "back to normal" } && dora.log(room).last().state == "DELIVERED" }
+    }
+
+    private fun ServerEntity.serves() = hosting && !paused
 
     @Test fun aServerWhoseHostIsOff_canBeLeft_andTheHostHearsLater() = runBlocking {
         val ada = Phone("Ada").apply { online() }

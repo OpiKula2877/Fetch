@@ -251,6 +251,7 @@ internal fun AppearancePage(vm: SettingsViewModel, draft: MutableState<Pair<Long
     Group("effects") {
         Toggle("Server looks", "Rooms wear their server's colours and background", s.serverLooks, { v -> vm.update { it.copy(serverLooks = v) } })
         Toggle("Moving profiles", "GIF pictures, frames, banners and effects", s.motion, { v -> vm.update { it.copy(motion = v) } })
+        Toggle("Reaction animations", "Fire burns the message, a skull drops on it, every emoji does something else", s.reactionScenes, { v -> vm.update { it.copy(reactionScenes = v) } })
         Toggle("Film grain", "A faint texture over black", s.grain, { v -> vm.update { it.copy(grain = v) } })
         Toggle("CRT scanlines", "Subtle tube lines over the whole app", s.crtEffect, { v -> vm.update { it.copy(crtEffect = v) } })
     }
