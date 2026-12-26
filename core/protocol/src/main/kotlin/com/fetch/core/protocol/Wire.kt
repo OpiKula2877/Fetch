@@ -37,14 +37,20 @@ data class ChatLook(
     @SerialName("m2") val mine2: Long = 0,
     /** Everybody else's bubbles. */
     @SerialName("t") val theirs: Long = 0,
+    /** A photo behind the chat: at 0 all of it can be seen, at 100 it just fills the chat, above that it is so many percent of that. */
+    @SerialName("z") val zoom: Int = 100,
+    /** Which part of it, from the left and the top edge (0) to the right and the bottom one (1000). */
+    @SerialName("x") val x: Int = 500,
+    @SerialName("y") val y: Int = 500,
 ) {
     /** What came from somebody else, made to fit. */
-    fun clean() = ChatLook(dim.coerceIn(0, MAX_DIM), solid(mine), if (mine == 0L) 0 else solid(mine2), solid(theirs))
+    fun clean() = ChatLook(dim.coerceIn(0, MAX_DIM), solid(mine), if (mine == 0L) 0 else solid(mine2), solid(theirs), zoom.coerceIn(0, MAX_ZOOM), x.coerceIn(0, 1000), y.coerceIn(0, 1000))
     fun write(): String? = takeIf { it != ChatLook() }?.let { WireJson.encodeToString(serializer(), it) }
 
     companion object {
         /** Darker than this there would be nothing left to see. */
         const val MAX_DIM = 90
+        const val MAX_ZOOM = 300
         private fun solid(c: Long) = if (c == 0L) 0L else 0xFF000000L or (c and 0xFFFFFFL)
         fun read(text: String?): ChatLook = text?.let { runCatching { WireJson.decodeFromString(serializer(), it).clean() }.getOrNull() } ?: ChatLook()
     }
@@ -353,6 +359,8 @@ sealed class Body {
         @SerialName("fw") val forwarded: Boolean = false,
         /** [Pieces.root] of the bytes themselves, so others in the chat can pass them on once the media server forgot them. */
         @SerialName("rt") val root: String? = null,
+        /** Photos sent at once share this and are shown as one. Versions up to 1.5.0 pass over it and show each of them. */
+        @SerialName("pk") val pack: String? = null,
     ) : Body()
 
     @Serializable @SerialName("edit")

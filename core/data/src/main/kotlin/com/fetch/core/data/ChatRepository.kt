@@ -234,6 +234,9 @@ class ChatRepository @Inject constructor(
     suspend fun setNickname(contactId: String, name: String?) { contacts.setNickname(contactId, name?.trim()?.take(48)?.ifEmpty { null }); line.phone?.tell(Act.Nickname(contactId, name)) }
     suspend fun setDraft(id: String, draft: String?) = conversations.setDraft(id, draft?.ifBlank { null })
 
+    /** Whether anything in there is still unread. */
+    suspend fun waits(id: String): Boolean = messages.unread(id).any { it.kind != MessageKind.SYSTEM.name }
+
     suspend fun deleteConversation(id: String) {
         messages.clear(id)
         conversations.delete(id)

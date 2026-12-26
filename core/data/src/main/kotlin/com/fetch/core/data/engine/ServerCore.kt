@@ -1043,9 +1043,11 @@ internal class ServerCore(
                 "MENTIONS" -> mentionsMe(l, room, e, m.body)
                 else -> true
             }
-            if (wanted && !conv.muted) after += { hooks.message(l.row, convId, conv.title, e.authorName, previewOf(m.kind, m.body, m.fx).orEmpty()) }
+            if (wanted && !conv.muted && !packs.heard(body)) after += { hooks.message(l.row, convId, conv.title, e.authorName, previewOf(m.kind, m.body, m.fx, pack = body.packed).orEmpty()) }
         }
     }
+
+    private val packs = PackNews()
 
     private fun mentionsMe(l: Live, room: String, e: LogEntryW, text: String): Boolean {
         val s = l.state ?: return false
@@ -1068,7 +1070,7 @@ internal class ServerCore(
                 body = body.caption, replyToId = body.replyTo, threadRootId = body.threadRoot,
                 attachmentJson = AttachmentJ(
                     mime = body.mime, size = body.size, durationMs = body.durationMs, width = body.width, height = body.height, remoteUrl = body.url,
-                    sha256 = body.sha256, key = body.key?.b64(), waveform = body.waveform, caption = body.caption,
+                    sha256 = body.sha256, key = body.key?.b64(), waveform = body.waveform, caption = body.caption, pack = body.pack?.take(MAX_PACK),
                     localPath = body.inline?.let { hooks.saveMedia(id, body.mime, it) },
                 ).encode(),
             )

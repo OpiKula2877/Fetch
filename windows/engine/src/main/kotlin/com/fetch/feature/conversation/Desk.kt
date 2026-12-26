@@ -49,7 +49,7 @@ private fun pasted(): List<Uri> = runCatching {
     val board = Toolkit.getDefaultToolkit().systemClipboard
     when {
         board.isDataFlavorAvailable(DataFlavor.stringFlavor) -> emptyList()
-        board.isDataFlavorAvailable(DataFlavor.javaFileListFlavor) -> (board.getData(DataFlavor.javaFileListFlavor) as List<*>).filterIsInstance<File>().filter { it.isFile }.take(10).map(Uri::fromFile)
+        board.isDataFlavorAvailable(DataFlavor.javaFileListFlavor) -> (board.getData(DataFlavor.javaFileListFlavor) as List<*>).filterIsInstance<File>().filter { it.isFile }.take(SnapTray.MOST).map(Uri::fromFile)
         board.isDataFlavorAvailable(DataFlavor.imageFlavor) -> {
             val picture = board.getData(DataFlavor.imageFlavor) as Image
             val copy = BufferedImage(picture.getWidth(null), picture.getHeight(null), BufferedImage.TYPE_INT_RGB)
@@ -74,7 +74,7 @@ internal fun Modifier.takesFiles(onFile: (Uri) -> Unit): Modifier = composed {
             override fun onEnded(event: DragAndDropEvent) { over = false }
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 over = false
-                val files = (event.dragData() as? DragData.FilesList)?.readFiles().orEmpty().map { File(URI(it)) }.filter { it.isFile }.take(10)
+                val files = (event.dragData() as? DragData.FilesList)?.readFiles().orEmpty().map { File(URI(it)) }.filter { it.isFile }.take(SnapTray.MOST)
                 files.forEach { latest(Uri.fromFile(it)) }
                 return files.isNotEmpty()
             }

@@ -5,6 +5,9 @@ import com.fetch.core.designsystem.OnPlate
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.QUICK_REACTIONS
 import com.fetch.core.designsystem.tintOrNull
+import com.fetch.core.designsystem.Place
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import com.fetch.core.designsystem.SHARED_PICTURE
 import com.fetch.core.designsystem.ChatBackground
 import com.fetch.core.designsystem.AccentScope
@@ -28,7 +31,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -58,7 +59,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,11 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -93,7 +88,6 @@ import com.fetch.core.designsystem.Pill
 import com.fetch.core.designsystem.SectionLabel
 import com.fetch.core.designsystem.Time
 import com.fetch.core.designsystem.nowish
-import com.fetch.core.designsystem.WholeScreen
 import com.fetch.core.model.AppSettings
 import com.fetch.core.model.ContactState
 import com.fetch.core.model.Message
@@ -145,12 +139,14 @@ private fun Conversation(
     val playing by player.playing.collectAsState()
     val progress by player.progress.collectAsState()
     val listState = rememberLazyListState()
-    var actionsFor by remember { mutableStateOf<Message?>(null) }
-    var confirmDelete by remember { mutableStateOf<Message?>(null) }
+    var actionsFor by remember { mutableStateOf<Piece?>(null) }
+    var confirmDelete by remember { mutableStateOf<Piece?>(null) }
     var showTimer by remember { mutableStateOf(false) }
     var showLook by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    var viewer by remember { mutableStateOf<File?>(null) }
+    var viewer by remember { mutableStateOf<Pair<List<Leaf>, Int>?>(null) }
+    /** Photos sent at once that are looked at all together. */
+    var album by remember { mutableStateOf<Set<String>?>(null) }
     var highlight by remember { mutableStateOf<String?>(null) }
 
     val bursts = remember { Bursts() }
@@ -159,15 +155,16 @@ private fun Conversation(
     var panel by remember { mutableStateOf(false) }
     var growing by remember { mutableStateOf<Growing?>(null) }
     var making by remember { mutableStateOf<android.net.Uri?>(null) }
-    var forwarding by remember { mutableStateOf<Message?>(null) }
+    var forwarding by remember { mutableStateOf<List<Message>?>(null) }
     var later by remember { mutableStateOf(false) }
     var showWaiting by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
-    val shown = messages
+    val shown = remember(messages) { messages?.let(::pieces) }
     val visible by androidx.compose.runtime.rememberUpdatedState(shown)
+    fun piece(m: Message) = visible?.firstOrNull { m.id in it } ?: Piece(listOf(m))
     suspend fun jump(id: String) {
-        if (visible?.any { it.id == id } != true) { vm.reach(id); androidx.compose.runtime.withFrameNanos { } }
-        val idx = visible?.indexOfFirst { it.id == id } ?: -1
+        if (visible?.any { id in it } != true) { vm.reach(id); androidx.compose.runtime.withFrameNanos { } }
+        val idx = visible?.indexOfFirst { id in it } ?: -1
         if (idx < 0) return
         listState.scrollToItem(idx, -300)
         highlight = id
@@ -179,7 +176,8 @@ private fun Conversation(
     LaunchedEffect(Unit) { vm.startAt?.let { id -> androidx.compose.runtime.snapshotFlow { visible != null }.first { it }; jump(id) } }
     // Older messages load before the end comes into view.
     LaunchedEffect(listState) {
-        androidx.compose.runtime.snapshotFlow { listState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) >= it.totalItemsCount - 25 && it.totalItemsCount > 100 } }.collect { if (it) vm.older() }
+        // Many photos may take a single place, so the messages themselves are counted.
+        androidx.compose.runtime.snapshotFlow { val n = visible?.sumOf { it.all.size } ?: 0; listState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) >= it.totalItemsCount - 25 && n > 100 } to n }.collect { (near, _) -> if (near) vm.older() }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onVisible(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onVisible(false); player.stop() }
@@ -187,9 +185,9 @@ private fun Conversation(
     ScreenshotWatcher(enabled = settings.screenshotNotice && !vm.isRoom, onScreenshot = vm::screenshot)
 
     // Keep the newest message in view when I send something or I'm already at the bottom.
-    val newestId = shown?.firstOrNull()?.id
+    val newestId = messages?.firstOrNull()?.id
     LaunchedEffect(newestId) {
-        if (newestId != null && highlight == null && (listState.firstVisibleItemIndex <= 2 || shown?.firstOrNull()?.mine == true)) listState.animateScrollToItem(0)
+        if (newestId != null && highlight == null && (listState.firstVisibleItemIndex <= 2 || messages?.firstOrNull()?.mine == true)) listState.animateScrollToItem(0)
     }
     BackHandler(composer.editing != null || composer.replyTo != null) { vm.cancelContext() }
     BackHandler(panel) { panel = false }
@@ -201,7 +199,6 @@ private fun Conversation(
     var plus by remember { mutableStateOf(false) }
     var polling by remember { mutableStateOf(false) }
     var showPinned by remember { mutableStateOf(false) }
-    var previewing by remember { mutableStateOf<android.net.Uri?>(null) }
     val tray by vm.tray.collectAsStateWithLifecycle()
     var discarding by remember { mutableStateOf(false) }
     var filming by remember { mutableStateOf(false) }
@@ -210,10 +207,9 @@ private fun Conversation(
     var gaming by remember { mutableStateOf(false) }
     var sounding by remember { mutableStateOf(false) }
     var film by remember { mutableStateOf<Pair<File, String>?>(null) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { if (vm.isVideo(uri)) vm.sendFile(uri) else previewing = uri } }
-    val anyFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.sendFile(uri) }
     var copying by remember { mutableStateOf<File?>(null) }
     val copyTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri -> copying?.let { f -> if (uri != null) vm.saveCopy(f, uri) }; copying = null }
+    suspend fun keep(f: File, name: String?): String? = vm.keep(f, name).also { if (it == null) { copying = f; copyTo.launch(name ?: keptName(kindOf(f))) } }
     val files by vm.files.collectAsStateWithLifecycle()
     val preparing by vm.preparing.collectAsStateWithLifecycle()
     val server = room?.server
@@ -221,6 +217,16 @@ private fun Conversation(
         server?.let { s -> RoomLook(s.emoji, s.stickers, s.members.map { it.name }, s::avatar, s::colors, { id -> s.state?.bot(id) != null }, { id -> s.badges(id) to s.level(id) }) }
     }
     val moderator = room?.can(Perm.MANAGE_MESSAGES) == true
+    // In slow mode a second photo would only be turned away.
+    val most = if ((room?.room?.slowmode ?: 0) > 0 && !moderator) 1 else SnapTray.MOST
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.pick(listOf(uri), most) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(SnapTray.MOST)) { vm.pick(it, most) }
+    fun gallery() = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo).let { if (most == 1) photo.launch(it) else photos.launch(it) }
+    val oneFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.sendFile(uri) }
+    val anyFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.sendFiles(uris.take(most))
+        if (uris.size > most) scope.launch { snackbar.showSnackbar("$most files are the most at once") }
+    }
 
     val d = detail
     val self = d?.conversation?.type == ConversationType.SELF
@@ -248,12 +254,16 @@ private fun Conversation(
 
     val callbacks = remember {
         object : BubbleCallbacks {
-            override fun onLongPress(m: Message) { actionsFor = m }
+            override fun onLongPress(m: Message) { actionsFor = piece(m) }
             override fun onSwipeReply(m: Message) = vm.reply(m)
-            override fun onReaction(m: Message, emoji: String) = vm.react(m, emoji)
-            override fun onOpenThread(m: Message) = onOpenThread(vm.conversationId, m.id)
-            override fun onRetry(m: Message) = vm.retry(m)
-            override fun onOpenImage(file: File) { viewer = file }
+            override fun onReaction(m: Message, emoji: String) = vm.react(piece(m).all, emoji)
+            override fun onOpenThread(m: Message) = onOpenThread(vm.conversationId, (piece(m).all.firstOrNull { it.threadCount > 0 } ?: m).id)
+            override fun onRetry(m: Message) = vm.retry(piece(m).all)
+            override fun onOpenImage(file: File) { viewer = listOf(Leaf(file.path) { file }) to 0 }
+            override fun onOpenPack(m: Message, at: Int?) {
+                val all = piece(m).all
+                if (at == null) album = all.map { it.id }.toSet() else viewer = all.map { p -> Leaf(p.id) { vm.attachment(p) } } to at
+            }
             override fun onJumpTo(id: String) {
                 scope.launch { jump(id) }
             }
@@ -264,7 +274,7 @@ private fun Conversation(
                 val mime = m.attachment?.mime.orEmpty()
                 when {
                     mime.startsWith("video") -> film = file to file.name
-                    mime.startsWith("image") -> viewer = file
+                    mime.startsWith("image") -> viewer = listOf(Leaf(file.path, file.name) { file }) to 0
                     !openElsewhere(context, file, mime) -> scope.launch { snackbar.showSnackbar("No app on this ${Device.NAME} opens that. You can save a copy instead.") }
                 }
             }
@@ -278,14 +288,15 @@ private fun Conversation(
     val give = { uri: android.net.Uri ->
         when {
             !mayGive -> scope.launch { snackbar.showSnackbar("You can't send files here") }.let {}
-            context.contentResolver.getType(uri)?.startsWith("image") == true && previewing == null -> previewing = uri
+            context.contentResolver.getType(uri)?.startsWith("image") == true -> vm.pick(listOf(uri), most)
             else -> vm.sendFile(uri).let {}
         }
     }
-    Box(Modifier.fillMaxSize().takesFiles(give)) {
+    var frame by remember { mutableFloatStateOf(0.5f) }
+    Box(Modifier.fillMaxSize().onSizeChanged { if (it.height > 0) frame = it.width / it.height.toFloat() }.takesFiles(give)) {
         val shared = server?.state?.look?.backdrop?.takeIf { settings.serverLooks && it.isNotEmpty() }?.let { if (it == SHARED_PICTURE) it else "preset:$it" }
         val own = d?.background
-        ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null, dim = d?.look?.dim?.takeIf { own != null })
+        ChatBackground(own ?: shared ?: settings.globalChatBackground, picture = server?.backdrop, tint = if (own == null && shared != null) server?.state?.accent?.tintOrNull() else null, dim = d?.look?.dim?.takeIf { own != null }, place = d?.look?.takeIf { own != null }?.place() ?: Place())
         Column(Modifier.fillMaxSize()) {
             FetchTopBar(
                 title = title,
@@ -333,10 +344,11 @@ private fun Conversation(
                         modifier = Modifier.fillMaxSize().testTag("timeline"),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
-                        itemsIndexed(list, key = { _, m -> m.id }, contentType = { _, m -> m.kind }) { i, m ->
+                        itemsIndexed(list, key = { _, p -> p.m.id }, contentType = { _, p -> p.m.kind }) { i, p ->
+                            val m = p.m
                             // reverseLayout: index 0 is newest. "previous" is older (i + 1), "next" is newer (i - 1).
-                            val older = list.getOrNull(i + 1)
-                            val newer = list.getOrNull(i - 1)
+                            val older = list.getOrNull(i + 1)?.m
+                            val newer = list.getOrNull(i - 1)?.m
                             val newDay = older == null || Time.startOfDay(older.createdAt) != Time.startOfDay(m.createdAt)
                             Column(Modifier.animateItem()) {
                                 if (newDay) DaySeparator(m.createdAt)
@@ -353,11 +365,12 @@ private fun Conversation(
                                         style = settings.bubbleStyle,
                                         playing = playing == m.id,
                                         progress = if (playing == m.id) progress else 0f,
-                                        highlighted = highlight == m.id,
+                                        highlighted = highlight?.let { it in p } == true,
                                         cb = callbacks,
+                                        all = p.all,
                                     )
                                     if (m.id == vm.threadRootId) {
-                                        OnPlate { SectionLabel(when (list.size) { 1 -> "no replies yet"; 2 -> "1 reply"; else -> "${list.size - 1} replies" }, Modifier.padding(top = 8.dp).grounded()) }
+                                        OnPlate { SectionLabel(when (val n = messages.orEmpty().size - 1) { 0 -> "no replies yet"; 1 -> "1 reply"; else -> "$n replies" }, Modifier.padding(top = 8.dp).grounded()) }
                                     }
                                 }
                             }
@@ -418,8 +431,8 @@ private fun Conversation(
     if (plus) PlusSheet(buildList {
         if (!vm.isRoom || room?.can(Perm.ATTACH) == true) {
             add(PlusItem("Camera", FetchIcons.Camera) { plus = false; if (vm.cameraTaken()) scope.launch { snackbar.showSnackbar("The call is using the camera") } else vm.openCamera() })
-            add(PlusItem(if (Device.PC) "Photo or video" else "Gallery", FetchIcons.Image) { plus = false; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
-            add(PlusItem("File", FetchIcons.File) { plus = false; anyFile.launch(arrayOf("*/*")) })
+            add(PlusItem(if (Device.PC) "Photos or videos" else "Gallery", FetchIcons.Image) { plus = false; gallery() })
+            add(PlusItem("File", FetchIcons.File) { plus = false; arrayOf("*/*").let { if (most == 1) oneFile.launch(it) else anyFiles.launch(it) } })
             add(PlusItem("Video note", FetchIcons.Record) { plus = false; filming = true })
             add(PlusItem("Voice", FetchIcons.Mic) { plus = false; speaking = true })
             add(PlusItem("Sound", FetchIcons.Volume) { plus = false; sounding = true })
@@ -430,15 +443,12 @@ private fun Conversation(
         add(PlusItem("My look", FetchIcons.Palette) { plus = false; vm.sendLook() })
         add(PlusItem("Sticker", FetchIcons.Smile) { plus = false; panel = true })
     }, onDismiss = { plus = false })
-    previewing?.let { uri -> PhotoPreview(uri, composer.text, onSend = { text, shot -> vm.sendImage(shot, text) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { previewing = null }) }
-    // In slow mode a second photo would only be turned away.
-    val most = if ((room?.room?.slowmode ?: 0) > 0 && !moderator) 1 else SnapTray.MOST
     when (tray.view) {
         Tray.View.CAMERA -> SnapScreen(tray.shots, vm::newSnap, vm::snapped, vm::closeCamera, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = vm::closeCamera)
         Tray.View.REVIEW -> PhotoPreview(
             shots = tray.shots, caption = tray.caption ?: composer.text, onCaption = vm::captionSnaps, onDrawn = vm::redraw, onSend = vm::sendSnaps,
-            onProblem = { why -> scope.launch { snackbar.showSnackbar(why) } }, onDismiss = { discarding = true },
-            onMore = if (tray.shots.size < most) vm::openCamera else null, onRemove = vm::dropSnap, problem = tray.problem,
+            onProblem = { why -> scope.launch { snackbar.showSnackbar(why) } }, onDismiss = { if (tray.shots.all { it.picked }) vm.dropSnaps() else discarding = true },
+            onMore = if (tray.shots.size >= most) null else if (tray.shots.lastOrNull()?.picked == true) ::gallery else vm::openCamera, onRemove = vm::dropSnap, problem = tray.problem,
         )
         Tray.View.NONE -> Unit
     }
@@ -451,9 +461,9 @@ private fun Conversation(
     if (planning) EventSheet({ vm.plan(it); planning = false }, { planning = false })
     if (gaming) GameSheet({ kind, word -> vm.startGame(kind, word); gaming = false }, { gaming = false })
     if (sounding) SoundSheet(vm, room?.server, { scope.launch { snackbar.showSnackbar(it) } }, { sounding = false })
-    film?.let { (f, name) -> FilmViewer(f, name) { film = null } }
+    film?.let { (f, name) -> FilmViewer(f, name, { keep(f, name) }) { film = null } }
     making?.let { uri -> StickerEditor(uri, onSave = { n, data, sheet -> vm.addSticker(n, data, sheet) }, onProblem = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { making = null }) }
-    forwarding?.let { m -> ForwardSheet(vm.targets, onSend = { vm.forward(m, it); forwarding = null }, onDismiss = { forwarding = null }) }
+    forwarding?.let { all -> ForwardSheet(vm.targets, onSend = { vm.forward(all, it); forwarding = null }, onDismiss = { forwarding = null }) }
     if (later) ScheduleSheet(onPick = { vm.schedule(it); later = false }, onDismiss = { later = false })
     if (showWaiting) ScheduledSheet(waiting, onEdit = { vm.unschedule(it, true); showWaiting = false }, onDrop = { vm.unschedule(it, false) }, onDismiss = { showWaiting = false })
     if (polling) PollSheet(onCreate = { polling = false; vm.poll(it) }, onDismiss = { polling = false })
@@ -462,37 +472,53 @@ private fun Conversation(
         if (m.threadRootId != null) onOpenThread(vm.conversationId, m.threadRootId!!) else callbacks.onJumpTo(m.id)
     }, onDismiss = { showPinned = false })
 
-    actionsFor?.let { m ->
+    album?.let { ids ->
+        val all = shown?.firstOrNull { p -> !p.m.deleted && ids.any { it in p } }?.all
+        LaunchedEffect(all == null) { if (all == null) album = null }
+        if (all != null) PackScreen(
+            all, vm::attachment, { vm.keepAll(all) }, onOpen = { at -> viewer = all.map { m -> Leaf(m.id) { vm.attachment(m) } } to at },
+            onLongPress = { actionsFor = Piece(listOf(it)) }, onDismiss = { album = null },
+        )
+    }
+    viewer?.let { (leaves, at) -> ImageViewer(leaves, at, ::keep) { viewer = null } }
+    actionsFor?.let { p ->
+        val m = p.m
+        val many = p.all.size > 1
         MessageActions(
             m = m,
+            photos = p.all.size,
             canEdit = vm.canEdit(m),
             inThread = isThread,
             onDismiss = { actionsFor = null },
-            onReact = { vm.react(m, it); actionsFor = null },
-            onReply = { vm.reply(m); actionsFor = null },
-            onThread = { actionsFor = null; onOpenThread(vm.conversationId, m.id) },
+            onReact = { vm.react(p.all, it); actionsFor = null },
+            onReply = { vm.reply(m); actionsFor = null; album = null },
+            onThread = { actionsFor = null; album = null; callbacks.onOpenThread(m) },
             onCopy = { clipboard.setText(AnnotatedString(m.body)); actionsFor = null },
             onEdit = { vm.edit(m); actionsFor = null },
-            onDelete = { confirmDelete = m; actionsFor = null },
-            onRetry = { vm.retry(m); actionsFor = null },
+            onDelete = { confirmDelete = p; actionsFor = null },
+            onRetry = { vm.retry(p.all); actionsFor = null },
             canDelete = !vm.isRoom || m.mine || moderator,
-            onPin = if (moderator && m.kind != MessageKind.SYSTEM) ({ vm.pin(m, !m.pinned); actionsFor = null }) else null,
+            onPin = if (moderator && m.kind != MessageKind.SYSTEM) ({ if (m.pinned) p.all.filter { it.pinned }.forEach { vm.pin(it, false) } else vm.pin(m, true); actionsFor = null }) else null,
             canReact = !self && (!vm.isRoom || room?.can(Perm.REACT) == true),
-            onForward = if (vm.canForward(m)) ({ forwarding = m; actionsFor = null }) else null,
-            onSave = if (vm.canForward(m) && !self) ({ vm.save(m); actionsFor = null }) else null,
-            onCopyOut = ((m.effect as? Fx.File)?.let { files[it.hash]?.path } ?: m.attachment?.localPath?.takeIf { m.kind == MessageKind.IMAGE || m.effect is Fx.Round })?.let { path -> { copying = File(path); copyTo.launch(File(path).name); actionsFor = null } },
+            onForward = if (vm.canForward(m)) ({ forwarding = p.all; actionsFor = null }) else null,
+            onSave = if (vm.canForward(m) && !self) ({ vm.save(p.all); actionsFor = null }) else null,
+            onCopyOut = if (many && !m.deleted) ({
+                actionsFor = null
+                scope.launch { snackbar.showSnackbar(try { "Saved to ${vm.keepAll(p.all)}" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Couldn't save them: ${e.message}" }) }
+            }) else ((m.effect as? Fx.File)?.let { files[it.hash]?.path } ?: m.attachment?.localPath?.takeIf { m.kind == MessageKind.IMAGE || m.effect is Fx.Round })?.let { path -> { copying = File(path); copyTo.launch(File(path).name); actionsFor = null } },
             onKeepSound = if (m.effect is Fx.Clip) ({ vm.keepClip(m); actionsFor = null }) else null,
             onKeepSticker = if (m.effect is Fx.Sticker) ({ vm.keepSticker(m); actionsFor = null }) else null,
             keepable = look?.let { l -> pictureNames(m).mapNotNull { n -> (l.stickers[n].takeIf { m.sticker == n } ?: l.emoji[n])?.let { n to it } } }.orEmpty(),
             onKeepPicture = { n, b -> vm.keepServerPicture(n, b); actionsFor = null },
         )
     }
-    confirmDelete?.let { m ->
+    confirmDelete?.let { p ->
         DeleteDialog(
-            m = m,
+            m = p.m,
+            photos = p.all.size,
             inRoom = vm.isRoom,
-            onForMe = { vm.deleteForMe(m); confirmDelete = null },
-            onForEveryone = { vm.deleteForEveryone(m); confirmDelete = null },
+            onForMe = { vm.deleteForMe(p.all); confirmDelete = null },
+            onForEveryone = { vm.deleteForEveryone(p.all); confirmDelete = null },
             onDismiss = { confirmDelete = null },
         )
     }
@@ -531,13 +557,12 @@ private fun Conversation(
         LookSheet(
             own = d.own, ours = d.ours.takeIf { !vm.isRoom && !self }, usesOurs = d.usesShared,
             // On a server its look decides for everyone, and that has its own page.
-            canShare = !vm.isRoom && !self && !d.left, isGroup = d.isGroup, style = settings.bubbleStyle, usual = settings.globalChatBackground,
+            canShare = !vm.isRoom && !self && !d.left, isGroup = d.isGroup, style = settings.bubbleStyle, usual = settings.globalChatBackground, frame = frame,
             onPhoto = vm::draftBackground,
             onSave = { everyone, dress -> vm.saveLook(everyone, dress); showLook = false },
             onDismiss = { showLook = false },
         )
     }
-    viewer?.let { f -> ImageViewer(f) { viewer = null } }
     }
 }
 
@@ -559,6 +584,7 @@ private fun EmptyConversation(title: String, thread: Boolean, server: String?, t
 @Composable
 private fun MessageActions(
     m: Message,
+    photos: Int,
     canEdit: Boolean,
     inThread: Boolean,
     onDismiss: () -> Unit,
@@ -600,6 +626,7 @@ private fun MessageActions(
         SectionLabel("${if (m.mine) "you" else m.senderName} · ${Time.clock(m.createdAt)} · ${m.state.name.lowercase()}")
         val preview = when {
             m.deleted -> null
+            photos > 1 -> "$photos photos" + if (m.body.isBlank()) "" else " · ${m.body}"
             else -> describe(m)
         }
         if (!preview.isNullOrBlank()) {
@@ -618,9 +645,9 @@ private fun MessageActions(
             if (onKeepSound != null) ListRow("Save sound", icon = FetchIcons.Volume, onClick = onKeepSound)
             if (onKeepSticker != null) ListRow("Save sticker", icon = FetchIcons.Smile, onClick = onKeepSticker)
             keepable.take(4).forEach { (n, b) -> ListRow("Save :$n: as a sticker", icon = FetchIcons.Smile, onClick = { onKeepPicture(n, b) }) }
-            if (onCopyOut != null) ListRow("Save a copy", icon = FetchIcons.Download, onClick = onCopyOut)
+            if (onCopyOut != null) ListRow(if (photos > 1) "Download all" else "Save a copy", icon = FetchIcons.Download, onClick = onCopyOut)
             if (onForward != null) ListRow("Forward", icon = FetchIcons.Forward, onClick = onForward)
-            if (onSave != null) ListRow("Save message", icon = FetchIcons.Bookmark, onClick = onSave)
+            if (onSave != null) ListRow(if (photos > 1) "Save messages" else "Save message", icon = FetchIcons.Bookmark, onClick = onSave)
             if (m.body.isNotBlank() && (m.effect as? Fx)?.let { !it.secret && !Fx.onMedia(it) } != false) ListRow("Copy text", icon = FetchIcons.Copy, onClick = onCopy)
             if (onPin != null) ListRow(if (m.pinned) "Unpin" else "Pin", icon = FetchIcons.Pin, onClick = onPin)
             if (canEdit) ListRow("Edit", icon = FetchIcons.Edit, onClick = onEdit)
@@ -635,50 +662,24 @@ private fun MessageActions(
 private fun pictureNames(m: Message): List<String> = (listOfNotNull(m.sticker) + Regex(":([a-z0-9_]{2,24}):").findAll(m.body).map { it.groupValues[1] }).distinct()
 
 @Composable
-private fun DeleteDialog(m: Message, inRoom: Boolean, onForMe: () -> Unit, onForEveryone: () -> Unit, onDismiss: () -> Unit) {
+private fun DeleteDialog(m: Message, photos: Int, inRoom: Boolean, onForMe: () -> Unit, onForEveryone: () -> Unit, onDismiss: () -> Unit) {
+    val what = if (photos > 1) "$photos photos" else "message"
     if (inRoom && !m.deleted) {
         // Never accepted by the host, so it exists only here.
         val local = m.state == com.fetch.core.model.DeliveryState.FAILED
         ConfirmDialog(
-            "Delete message?", if (local) "It was never sent." else if (m.mine) "It disappears for everyone in this room." else "${m.senderName}'s message disappears for everyone in this room.",
+            "Delete $what?", if (local) (if (photos > 1) "They were never sent." else "It was never sent.") else if (photos > 1) "They disappear for everyone in this room." else if (m.mine) "It disappears for everyone in this room." else "${m.senderName}'s message disappears for everyone in this room.",
             "Delete", if (local) onForMe else onForEveryone, onDismiss, destructive = true,
         )
         return
     }
     if (!m.mine || m.deleted) {
-        ConfirmDialog("Delete message?", "It will be removed from this ${Device.NAME} only.", "Delete for me", onForMe, onDismiss, destructive = true)
+        ConfirmDialog("Delete $what?", (if (photos > 1) "They" else "It") + " will be removed from this ${Device.NAME} only.", "Delete for me", onForMe, onDismiss, destructive = true)
         return
     }
     FetchSheet(onDismiss = onDismiss) {
-        Text("Delete message", style = Fetch.type.title, color = Fetch.colors.text, modifier = Modifier.padding(16.dp))
-        ListRow("Delete for everyone", subtitle = "Their devices remove it as well", icon = FetchIcons.Trash, destructive = true, onClick = onForEveryone)
+        Text("Delete $what", style = Fetch.type.title, color = Fetch.colors.text, modifier = Modifier.padding(16.dp))
+        ListRow("Delete for everyone", subtitle = if (photos > 1) "Their devices remove them as well" else "Their devices remove it as well", icon = FetchIcons.Trash, destructive = true, onClick = onForEveryone)
         ListRow("Delete for me", icon = FetchIcons.Trash, onClick = onForMe)
-    }
-}
-
-@Composable
-private fun ImageViewer(file: File, onDismiss: () -> Unit) {
-    var image by remember(file) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(file) { image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { decodeSampled(file, 2400) } }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    WholeScreen(onDismiss) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            image?.let {
-                Image(
-                    it, "Photo", contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
-                            }
-                        }
-                        .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
-                )
-            }
-            // On its own dark ground: the picture behind it may be white.
-            IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White, size = 44.dp, modifier = Modifier.statusBarsPadding().padding(10.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape))
-        }
     }
 }

@@ -57,7 +57,7 @@ class MediaRepository @Inject constructor(
 ) {
     private val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).addInterceptor { chain ->
         // Only servers we chose ourselves are asked for the time. Downloads go wherever somebody's message says.
-        chain.proceed(chain.request()).also { r -> if (r.request.method in OWN) r.headers.getDate("Date")?.let { engine.heard(it.time) } }
+        chain.proceed(chain.request()).also { r -> if (r.request.method in OWN) r.headers.getDate("Date")?.let { if (!late(it.time)) engine.heard(it.time) } }
     }.build()
     /** For what takes longer than a photo. */
     private val patient = http.newBuilder().callTimeout(10, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS).build()
@@ -83,9 +83,9 @@ class MediaRepository @Inject constructor(
     }
 
     /** Sends a finished picture as it is, for instance one drawn into. */
-    suspend fun sendJpeg(conversationId: String, jpeg: ByteArray, w: Int, h: Int, caption: String, replyTo: String?, threadRoot: String? = null) = withContext(Dispatchers.IO) {
+    suspend fun sendJpeg(conversationId: String, jpeg: ByteArray, w: Int, h: Int, caption: String, replyTo: String?, threadRoot: String? = null, /** See [Body.Media.pack]. */ pack: String? = null) = withContext(Dispatchers.IO) {
         val local = File(dir, "img_${MessagingEngine.newId()}.jpg").apply { writeBytes(jpeg) }
-        val base = Body.Media(mime = "image/jpeg", size = jpeg.size.toLong(), caption = caption.trim(), width = w, height = h, replyTo = replyTo, threadRoot = threadRoot)
+        val base = Body.Media(mime = "image/jpeg", size = jpeg.size.toLong(), caption = caption.trim(), width = w, height = h, replyTo = replyTo, threadRoot = threadRoot, pack = pack)
         val body = ship(jpeg, base)
         keep(engine.sendMedia(conversationId, body, local.absolutePath), conversationId, body, local)
     }
@@ -303,11 +303,24 @@ class MediaRepository @Inject constructor(
         conversations.fillShared(conversationId, "image:${file.absolutePath}", conv.sharedAt)
     }
 
-    /** Asks a media server for the time. False if none can be reached. */
+    /** A server that is behind our own clock isn't believed by itself: a photo would count for a day that is over. */
+    private fun late(said: Long) = said < System.currentTimeMillis() - 600_000
+
+    /** Asks the media servers for the time until one isn't [late]. If all of them are, it is our clock that is wrong. False if none can be reached. */
     internal suspend fun askTime(): Boolean = withContext(Dispatchers.IO) {
         val quick = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
-        (listOf(settings.current().blossomServer) + Blossom.SERVERS).filter { it.isNotBlank() }.distinct()
-            .any { runCatching { quick.newCall(Request.Builder().url(it).head().build()).execute().close() }.isSuccess }
+        var reached = false
+        var behind: Pair<Long, Long>? = null
+        for (url in (listOf(settings.current().blossomServer) + Blossom.SERVERS).filter { it.isNotBlank() }.distinct()) {
+            val answer = runCatching { quick.newCall(Request.Builder().url(url).head().build()).execute().use { it.headers.getDate("Date")?.time } }
+            if (answer.isFailure) continue
+            reached = true
+            val said = answer.getOrNull() ?: continue
+            if (!late(said)) { engine.heard(said); return@withContext true }
+            if (behind == null) behind = said to android.os.SystemClock.elapsedRealtime()
+        }
+        behind?.let { (said, at) -> engine.heard(said + android.os.SystemClock.elapsedRealtime() - at) }
+        reached
     }
 
     /** Null if the server doesn't have it, or has something else. [most]: the most bytes worth waiting for. */

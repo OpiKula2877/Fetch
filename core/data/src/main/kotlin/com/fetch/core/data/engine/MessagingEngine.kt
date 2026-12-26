@@ -673,7 +673,7 @@ class MessagingEngine @Inject constructor(
             is Body.Media -> {
                 val att = AttachmentJ(
                     mime = b.mime, size = b.size, durationMs = b.durationMs, width = b.width, height = b.height,
-                    remoteUrl = b.url, sha256 = b.sha256, key = b.key?.b64(), waveform = b.waveform, caption = b.caption,
+                    remoteUrl = b.url, sha256 = b.sha256, key = b.key?.b64(), waveform = b.waveform, caption = b.caption, pack = b.pack?.take(MAX_PACK),
                     localPath = b.inline?.let { mediaSink?.invoke(c.messageId, b.mime, it) },
                 )
                 receiveMessage(sender, convId, c, kindOf(b), b.caption, b.replyTo, b.threadRoot, att.encode())
@@ -688,7 +688,7 @@ class MessagingEngine @Inject constructor(
             }
             is Body.StorySeen -> {
                 queueReceipt(sender.id, convId, c.messageId)
-                b.ids.take(Body.Story.MOST).forEach { id -> if (shownTo(id, sender.id) != null) stories.view(StoryViewEntity(id, sender.id, clock.now())) }
+                b.ids.take(Body.Story.MOST).forEach { id -> if (shownTo(id, sender.id) != null || late(id, sender.id)) stories.view(StoryViewEntity(id, sender.id, clock.now())) }
             }
             is Body.StoryNote -> {
                 queueReceipt(sender.id, convId, c.messageId)
@@ -781,6 +781,8 @@ class MessagingEngine @Inject constructor(
         }
     }
 
+    private val packs = PackNews()
+
     private suspend fun Batch.receiveMessage(
         sender: ContactEntity, convId: String, c: Content, kind: MessageKind, body: String,
         replyTo: String?, threadRoot: String?, attachment: String?,
@@ -802,7 +804,8 @@ class MessagingEngine @Inject constructor(
         } else if (!conv.muted) {
             val s = settings.current()
             val title = if (conv.type == ConversationType.GROUP.name) conv.title else sender.shownName
-            val said = previewOf(kind.name, body, m.fx).orEmpty()
+            if (packs.heard(c.body)) return
+            val said = previewOf(kind.name, body, m.fx, pack = c.body.packed).orEmpty()
             val text = if (conv.type == ConversationType.GROUP.name) "${sender.shownName}: $said" else said
             afterCommit += {
                 line.tell(LinkMsg.News.Kind.MESSAGE, convId, title, text)
@@ -877,12 +880,19 @@ class MessagingEngine @Inject constructor(
     suspend fun friends(): List<String> = contacts.accepted().filter { isFriend(it) }.map { it.id }
 
     /** Shows [b] to all friends except [hidden], who are remembered for the next one. */
-    suspend fun postStory(b: Body.Story, hidden: List<String> = emptyList()): Unit = locked {
+    suspend fun postStory(b: Body.Story, hidden: List<String> = emptyList()) {
+        // Which day it counts for is decided once, so the clock is looked at right before.
+        if (b.moment != null && phone == null) storyFiles?.askTime()
+        postNow(b, hidden)
+    }
+
+    private suspend fun postNow(b: Body.Story, hidden: List<String>): Unit = locked {
         val now = clock.now()
         var clean = b.clean(now) ?: throw FetchException("This story can't be shared")
         if (stories.get(b.id) != null) return@locked
         if (stories.count(me, now) >= Body.Story.MOST) throw FetchException("${Body.Story.MOST} stories at a time are the most. Delete one first")
         var before = emptyList<String>()
+        var replaced = emptyList<String>()
         if (clean.moment != null) {
             phone?.needs(MOMENTS_SINCE)
             val run = Streaks.posted(streak(me), today().number)
@@ -891,12 +901,13 @@ class MessagingEngine @Inject constructor(
             // Until midnight. The minute is for clocks that differ: over before it began it would be no story at all.
             clean = clean.copy(moment = MomentW(run.last, run), until = minOf(clean.until, maxOf(Streaks.end(run.last), now + 60_000)))
             // It takes the place of the first one in the archive as well.
-            if (phone == null) { keep(me, run); stories.dropKeptOf(run.last) }
+            if (phone == null) { keep(me, run); replaced = stories.keptOf(run.last); stories.dropKeptOf(run.last) }
         }
         clean = clean.copy(notes = true)
-        forget(before)
+        forget((before + replaced).distinct())
         stories.put(StoryEntity(b.id, me, mine = true, at = clean.at, until = clean.until, seen = true, hidden = hidden.joinToString("\n"), body = json(clean)))
-        if (phone == null) archive(clean)
+        // With a clock of ours that is ahead it would seem to be from after its day.
+        if (phone == null) archive(clean.moment?.takeIf { Streaks.day(clean.at) > it.day }?.let { clean.copy(at = minOf(time(), Streaks.end(it.day) - 1)) } ?: clean)
         contacts.setNoStories(hidden)
         // Made on a linked computer, its files aren't here yet.
         afterCommit += { storyFiles?.arrived(b.id) }
@@ -907,6 +918,35 @@ class MessagingEngine @Inject constructor(
 
     /** Our photo of the day stays with us. On a linked computer the phone says what is in the archive, since it decides which day counts. */
     private suspend fun archive(b: Body.Story) { b.moment?.let { stories.keep(KeptPhotoEntity(b.id, it.day, b.at, json(b))) } }
+
+    /**
+     * No photo belongs to a day that was over when it was taken. One that says so was filed by a wrong clock, or by a
+     * version that had other days: it moves to its own day, and that day counts for the run.
+     */
+    private suspend fun refile(): Unit = locked {
+        val today = today().number
+        val all = stories.allKept()
+        val taken = all.mapTo(HashSet()) { it.day }
+        var run = streak(me)
+        val before = run
+        // The latest first, so that it makes room for the one before.
+        all.forEach { k ->
+            val day = Streaks.day(k.at)
+            if (day <= k.day || day > today || day in taken) return@forEach
+            val b = runCatching { WireJson.decodeFromString(Body.serializer(), k.body) }.getOrNull() as? Body.Story ?: return@forEach
+            val m = b.moment ?: return@forEach
+            taken -= k.day; taken += day
+            stories.refile(k.id, day, json(b.copy(moment = m.copy(day = day))))
+            // The same photo may still be up.
+            stories.get(k.id)?.let { s -> story(s)?.let { up -> stories.put(s.copy(body = json(up.copy(moment = up.moment?.copy(day = day))))) } }
+        }
+        // Only what carries on where the run ends: a day that was missed stays missed.
+        taken.filter { it <= today }.sorted().forEach { day -> run?.takeIf { it.log.isNotEmpty() && !it.lost && it.last == day - 1 }?.let { run = Streaks.posted(it, day) } }
+        val now = run ?: return@locked
+        if (now == before) return@locked
+        keep(me, now)
+        friends(emptyList()).forEach { c -> if (c.modern && c.noStories != true) tellTracked(c, Body.Streak(now)) }
+    }
 
     /** Takes a photo out of the archive. Today's is still up, so it goes everywhere it is shown. */
     suspend fun dropKept(id: String) {
@@ -1011,6 +1051,15 @@ class MessagingEngine @Inject constructor(
     /** Our story [id], if [who] may see it. */
     private suspend fun shownTo(id: String, who: String): StoryEntity? = stories.get(id)?.takeIf { it.mine && !it.gone && it.until > clock.now() && who !in it.hidden.lines() }
 
+    /**
+     * Whether [who] may still have something to say about our photo of the day [id], which is only in the archive by now:
+     * they wrote it in time, and one of the two phones was off. Nobody else hears of it any more.
+     */
+    private suspend fun late(id: String, who: String): Boolean {
+        val k = stories.kept(id) ?: return false
+        return time() < Streaks.end(k.day) + 2 * Streaks.DAY && stories.get(id)?.let { who in it.hidden.lines() } != true
+    }
+
     private suspend fun storyAgain(id: String, who: String) {
         if (!onceIn(STORY_ASK, "again:$id:$who")) return
         val b = story(stories.get(id)) ?: return
@@ -1023,12 +1072,16 @@ class MessagingEngine @Inject constructor(
         }
     }
 
+    /** What was said about a photo and who liked it stays for as long as the photo is in the archive. */
     private suspend fun forget(ids: List<String>) {
         if (ids.isEmpty()) return
+        // A linked computer may not have heard yet that one of ours is in the archive. The phone says what goes.
+        val stay = stories.keptIds().toSet() + if (phone != null) stories.ours().map { it.id } else emptyList()
+        val over = ids.filter { it !in stay }
         stories.delete(ids)
-        stories.deleteViews(ids)
-        stories.deleteNotes(ids)
-        stories.deleteStrayNotes(clock.now() - 2 * 86_400_000L)
+        stories.deleteViews(over)
+        stories.deleteNotes(over)
+        if (phone == null) stories.deleteStrayNotes(clock.now() - 2 * 86_400_000L)
         outbox.deleteForMessages(ids)
         storyFiles?.tidy()
     }
@@ -1117,18 +1170,21 @@ class MessagingEngine @Inject constructor(
     private fun namesMe(story: String, tags: List<TagW>) = NoteW.tag(story, me).let { m -> tags.any { it.who == m } }
 
     private suspend fun Batch.onNote(from: ContactEntity, b: Body.StoryNote) {
-        val s = shownTo(b.story, from.id) ?: return
+        val s = shownTo(b.story, from.id)
+        if (s == null && !late(b.story, from.id)) return
         val had = stories.note(b.id)
         if (b.text.isBlank()) {
             if (had != null && (had.byId != from.id || had.gone)) return
             // Taken back before it got here.
-            stories.put((had ?: StoryNoteEntity(b.id.take(64), s.id, me, from.id, "", clock.now(), "")).copy(gone = true, text = ""))
-            return pass(s, gone = listOf(b.id), except = from.id)
+            stories.put((had ?: StoryNoteEntity(b.id.take(64), b.story, me, from.id, "", clock.now(), "")).copy(gone = true, text = ""))
+            if (s != null) pass(s, gone = listOf(b.id), except = from.id)
+            return
         }
-        val there = stories.notes(s.id)
+        val there = stories.notes(b.story)
         if (had != null || b.id.length > 64 || there.count { it.byId == from.id } >= NoteW.EACH || there.size >= NoteW.MOST) return
-        val n = StoryNoteEntity(b.id, s.id, me, from.id, from.displayName, b.at.coerceAtMost(clock.now()), b.text.trim().take(NoteW.MAX)).let { it.copy(tags = tagsJson(TagW.clean(it.text, b.tags))) }
+        val n = StoryNoteEntity(b.id, b.story, me, from.id, from.displayName, b.at.coerceAtMost(clock.now()), b.text.trim().take(NoteW.MAX)).let { it.copy(tags = tagsJson(TagW.clean(it.text, b.tags))) }
         stories.put(n)
+        if (s == null) return
         pass(s, listOf(n), except = from.id)
         tellAbout(s, if (namesMe(s.id, tagsOf(n))) "${from.shownName} mentioned you" else "${from.shownName} commented", n.text)
     }
@@ -1159,9 +1215,10 @@ class MessagingEngine @Inject constructor(
     }
 
     private suspend fun Batch.onLike(from: ContactEntity, b: Body.StoryLike) {
-        val s = shownTo(b.story, from.id) ?: return
-        stories.view(StoryViewEntity(s.id, from.id, clock.now()))
-        if (stories.liked(s.id, from.id, b.on) > 0 && b.on) tellAbout(s, "${from.shownName} gave you a heart", if (story(s)?.moment != null) "For your photo of the day" else "For your story")
+        val s = shownTo(b.story, from.id)
+        if (s == null && !late(b.story, from.id)) return
+        stories.view(StoryViewEntity(b.story, from.id, clock.now()))
+        if (stories.liked(b.story, from.id, b.on) > 0 && b.on && s != null) tellAbout(s, "${from.shownName} gave you a heart", if (story(s)?.moment != null) "For your photo of the day" else "For your story")
     }
 
     private suspend fun Batch.tellAbout(s: StoryEntity, title: String, text: String) {
@@ -1215,6 +1272,7 @@ class MessagingEngine @Inject constructor(
     private suspend fun storiesEnd() {
         // Before 1.5.0 there was no archive. What is still here goes into it before it is swept away.
         if (phone == null) runCatching { locked { stories.ours().forEach { s -> story(s)?.let { archive(it) } } } }
+        if (phone == null) runCatching { refile() }
         sweep()
     }
 
@@ -1258,10 +1316,19 @@ class MessagingEngine @Inject constructor(
             is Body.Text -> sendText(to, b.text, fx = b.fx, forwarded = marked)
             is Body.Media -> {
                 val local = AttachmentCodec.decode(m.attachmentJson)?.localPath
-                sendMedia(to, b.copy(replyTo = null, threadRoot = null, forwarded = marked), local)
+                sendMedia(to, b.copy(replyTo = null, threadRoot = null, forwarded = marked, pack = b.pack?.let { onward(it, m.id, to) }), local)
             }
             else -> throw FetchException("This message can't be forwarded")
         }
+    }
+
+    private class Onward(val from: String, val to: String) { val pack = newId(); val sent = mutableSetOf<String>() }
+    private var last: Onward? = null
+
+    /** Photos that came as one go on as one. Sent to the same chat a second time they are another one. */
+    @Synchronized private fun onward(pack: String, message: String, to: String): String {
+        last?.let { if (it.from == pack && it.to == to && it.sent.add(message)) return it.pack }
+        return Onward(pack, to).also { it.sent += message; last = it }.pack
     }
 
     /** Sends what was written on a linked computer, under the number it has there. A second time does nothing. */
@@ -1280,7 +1347,7 @@ class MessagingEngine @Inject constructor(
         val att = AttachmentJ(
             mime = body.mime, size = body.size, durationMs = body.durationMs, width = body.width, height = body.height,
             localPath = localPath, remoteUrl = body.url, sha256 = body.sha256, key = body.key?.b64(),
-            waveform = body.waveform, caption = body.caption,
+            waveform = body.waveform, caption = body.caption, pack = body.pack,
         )
         return sendMessage(conversationId, kindOf(body), body.caption, body.replyTo, body.threadRoot, att.encode(), body, id)
     }
@@ -1404,6 +1471,13 @@ class MessagingEngine @Inject constructor(
         deliverTracked(conv, Body.React(messageId, emoji, remove = existing))
     }
 
+    /** The same for photos that were sent at once: taken back where it was given, otherwise given to the first. */
+    suspend fun toggleReaction(all: List<String>, emoji: String) {
+        val conv = messages.get(all.firstOrNull() ?: return)?.let { conversations.get(it.conversationId) } ?: return
+        val mine = meIn(conv)
+        toggleReaction(all.firstOrNull { reactions.count(it, mine, emoji) > 0 } ?: all.first(), emoji)
+    }
+
     private var lastTypingSent = 0L
 
     suspend fun setTyping(conversationId: String, active: Boolean) {
@@ -1421,9 +1495,10 @@ class MessagingEngine @Inject constructor(
     /** [until]: only what had arrived by then. */
     suspend fun markRead(conversationId: String, until: Long = Long.MAX_VALUE) {
         val unread = messages.unread(conversationId).filter { it.receivedAt <= until }
+        if (unread.isNotEmpty()) messages.markRead(unread.map { it.id }, clock.now())
+        // Also when there was nothing to read: what it was about may have been deleted. What came after [until] stays.
+        if (messages.unread(conversationId).isEmpty()) notifier.cancel(conversationId)
         if (unread.isEmpty()) return
-        messages.markRead(unread.map { it.id }, clock.now())
-        notifier.cancel(conversationId)
         phone?.let { return it.tell(Act.Read(conversationId, unread.maxOf { m -> m.receivedAt })) }
         line.tell(LinkMsg.News.Kind.SEEN, conversationId)
         if (!settings.current().sendReadReceipts) return
@@ -1956,7 +2031,7 @@ class MessagingEngine @Inject constructor(
                 Body.Media(
                     mime = a.mime, size = a.size, caption = a.caption, inline = inline, url = a.remoteUrl, sha256 = a.sha256,
                     key = a.key?.unb64(), durationMs = a.durationMs, width = a.width, height = a.height, waveform = a.waveform,
-                    replyTo = m.replyToId, threadRoot = m.threadRootId, fxw = (m.body(m.extraJson) as? Body.Media)?.fxw, forwarded = m.forwarded, root = m.fxRef.takeIf { m.fx != Fx.FILE },
+                    replyTo = m.replyToId, threadRoot = m.threadRootId, fxw = (m.body(m.extraJson) as? Body.Media)?.fxw, forwarded = m.forwarded, root = m.fxRef.takeIf { m.fx != Fx.FILE }, pack = a.pack,
                 )
             }
             MessageKind.POLL.name, MessageKind.STICKER.name ->

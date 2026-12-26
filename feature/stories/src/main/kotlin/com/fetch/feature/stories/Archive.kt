@@ -62,7 +62,10 @@ private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 internal fun dated(day: Long): String = DATE.format(LocalDate.ofEpochDay(day))
 
 /** When it was taken: what the clock said where we were, or in Prague if that was the same. */
-internal fun taken(s: Story): String = s.place?.clock(s.at, Streaks.ZONE) ?: CLOCK.format(Instant.ofEpochMilli(s.at).atZone(Streaks.ZONE))
+internal fun taken(s: Story): String = s.place?.clock(s.at, Streaks.ZONE) ?: clockIn(s.at)
+
+/** The time by the clock the days go by. */
+internal fun clockIn(at: Long): String = CLOCK.format(Instant.ofEpochMilli(at).atZone(Streaks.ZONE))
 
 /** The months from that of the day [first] to that of [today], the latest first. */
 internal fun months(first: Long?, today: Long): List<YearMonth> {

@@ -22,6 +22,10 @@ object Computer {
         /** Little windows for new messages, and their sound. */
         val popups: Boolean = true,
         val sound: Boolean = true,
+        /** The folder the last file was picked from, and how the files there are shown. */
+        val folder: String? = null,
+        val rows: Boolean = false,
+        val order: String = "",
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

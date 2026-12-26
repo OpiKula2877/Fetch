@@ -2,7 +2,6 @@ package com.fetch.core.designsystem
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,17 +12,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class Preset(val key: String, val label: String, /** Moves, and can stand behind the whole app. */ val alive: Boolean = false) {
@@ -44,6 +48,16 @@ enum class Preset(val key: String, val label: String, /** Moves, and can stand b
     STARS("stars", "Stars"),
 }
 
+/** How a photo lies behind a chat: at a [zoom] of 0 all of it is seen, at 100 it just fills the place. [x] and [y] say which part, from 0 to 1000. */
+data class Place(val zoom: Int = 100, val x: Int = 500, val y: Int = 500) {
+    /** How large a photo of [wide] by [tall] is drawn in a place of this size. */
+    fun size(wide: Int, tall: Int, w: Float, h: Float): Size {
+        val fit = minOf(w / wide, h / tall); val fill = maxOf(w / wide, h / tall)
+        val k = if (zoom <= 100) fit + (fill - fit) * zoom / 100f else fill * zoom / 100f
+        return Size(wide * k, tall * k)
+    }
+}
+
 /** A background that comes as bytes with the server instead of from this phone's storage. */
 const val SHARED_PICTURE = "image"
 
@@ -56,7 +70,7 @@ fun presetOf(value: String?): Preset? =
  * text keeps a 7:1 contrast over its average brightness.
  */
 @Composable
-fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null, /** A sample on a small tile. */ small: Boolean = false, dim: Int? = null) {
+fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteArray? = null, tint: Color? = null, /** A sample on a small tile. */ small: Boolean = false, dim: Int? = null, place: Place = Place()) {
     val c = Fetch.colors
     val ink = tint ?: Color.White
     val scene = presetOf(value)?.takeIf { it.alive }
@@ -65,8 +79,8 @@ fun ChatBackground(value: String?, modifier: Modifier = Modifier, picture: ByteA
     if (scene != null) return Box(modifier.fillMaxSize().scenery(quiet = !small && shade == null, scene = scene, tint = tint, small = small, full = shade != null)) { Shade(shade) }
     Box(modifier.fillMaxSize().background(c.bg)) {
         when {
-            value == SHARED_PICTURE -> if (picture != null) PhotoBackground(picture.contentHashCode(), shade) { loadWithLuminance(picture) }
-            value.startsWith("image:") -> value.removePrefix("image:").substringBefore("?v=").let { path -> PhotoBackground(path, shade) { loadWithLuminance(path) } }
+            value == SHARED_PICTURE -> if (picture != null) PhotoBackground(picture.contentHashCode(), shade, place) { loadWithLuminance(picture) }
+            value.startsWith("image:") -> value.removePrefix("image:").substringBefore("?v=").let { path -> PhotoBackground(path, shade, place) { loadWithLuminance(path) } }
             else -> when (presetOf(value)) {
                 Preset.GRID -> Canvas(Modifier.fillMaxSize()) { grid(if (tint == null) c.hairline else ink.copy(alpha = 0.09f)) }
                 Preset.DOTS -> Canvas(Modifier.fillMaxSize()) { dots(if (tint == null) c.stroke else ink.copy(alpha = 0.17f)) }
@@ -169,19 +183,30 @@ private fun GlyphRain(ink: Color) {
 }
 
 @Composable
-private fun PhotoBackground(key: Any, shade: Float?, load: () -> Pair<ImageBitmap, Float>?) {
+private fun PhotoBackground(key: Any, shade: Float?, place: Place, load: () -> Photo?) {
     val c = Fetch.colors
-    var image by remember(key) { mutableStateOf<Pair<ImageBitmap, Float>?>(null) }
+    var image by remember(key) { mutableStateOf<Photo?>(null) }
     LaunchedEffect(key) {
         image = withContext(Dispatchers.IO) { load() }
     }
-    val (bmp, lum) = image ?: return
-    Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    val (bmp, lum, small) = image ?: return
+    Canvas(Modifier.fillMaxSize().clipToBounds()) {
+        val s = place.size(bmp.width, bmp.height, size.width, size.height)
+        val whole = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        // What a photo leaves free is filled with its own colours, out of focus and darker.
+        if (s.width < size.width - 1 || s.height < size.height - 1) { drawImage(small, dstSize = whole, filterQuality = FilterQuality.High); drawRect(Color.Black.copy(alpha = 0.45f)) }
+        drawImage(
+            bmp, dstOffset = IntOffset(((size.width - s.width) * place.x / 1000f).roundToInt(), ((size.height - s.height) * place.y / 1000f).roundToInt()),
+            dstSize = IntSize(s.width.roundToInt(), s.height.roundToInt()), filterQuality = FilterQuality.Medium,
+        )
+    }
     // Left to us: black enough that the lightest text stays readable, with a floor that keeps photos calm.
     Shade(shade ?: maxOf(0.45f, Contrast.scrimFor(c.text, lum, target = 7f)))
 }
 
-private fun loadWithLuminance(path: String): Pair<ImageBitmap, Float>? = runCatching {
+private data class Photo(val image: ImageBitmap, val luminance: Float, val small: ImageBitmap)
+
+private fun loadWithLuminance(path: String): Photo? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     var sample = 1
@@ -190,10 +215,10 @@ private fun loadWithLuminance(path: String): Pair<ImageBitmap, Float>? = runCatc
     BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })?.withLuminance()
 }.getOrNull()
 
-private fun loadWithLuminance(bytes: ByteArray): Pair<ImageBitmap, Float>? =
+private fun loadWithLuminance(bytes: ByteArray): Photo? =
     runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.withLuminance() }.getOrNull()
 
-private fun android.graphics.Bitmap.withLuminance(): Pair<ImageBitmap, Float> {
+private fun android.graphics.Bitmap.withLuminance(): Photo {
     val bmp = this
     // 95th-percentile luminance of a small thumbnail: a few bright spots shouldn't be ignored.
     val thumb = android.graphics.Bitmap.createScaledBitmap(bmp, 24, 24, true)
@@ -201,5 +226,5 @@ private fun android.graphics.Bitmap.withLuminance(): Pair<ImageBitmap, Float> {
         val p = thumb.getPixel(i % 24, i / 24)
         Contrast.luminance(Color(p))
     }.sorted()
-    return bmp.asImageBitmap() to lums[(lums.size * 0.95f).toInt().coerceAtMost(lums.size - 1)]
+    return Photo(bmp.asImageBitmap(), lums[(lums.size * 0.95f).toInt().coerceAtMost(lums.size - 1)], thumb.asImageBitmap())
 }

@@ -56,7 +56,7 @@ internal fun forwardable(m: MessageEntity): Boolean =
         m.fx !in setOf(Fx.SEALED, Fx.GAME, Fx.MOVE)
 
 /** One line about a message, for lists, replies and notifications. */
-fun previewOf(kind: String?, body: String?, fx: String?, deleted: Boolean = false): String? = when {
+fun previewOf(kind: String?, body: String?, fx: String?, deleted: Boolean = false, pack: Boolean = false): String? = when {
     kind == null -> null
     deleted -> "Message deleted"
     fx == Fx.STICKER -> "Sticker"
@@ -65,12 +65,27 @@ fun previewOf(kind: String?, body: String?, fx: String?, deleted: Boolean = fals
     fx == Fx.FILE -> "File · $body"
     fx == Fx.THEME -> "A look to try on"
     kind == MessageKind.VOICE.name -> "Voice message"
-    kind == MessageKind.IMAGE.name -> if (body.isNullOrBlank()) "Photo" else "Photo · $body"
+    kind == MessageKind.IMAGE.name -> (if (pack) "Photos" else "Photo").let { if (body.isNullOrBlank()) it else "$it · $body" }
     kind == MessageKind.FILE.name -> "File"
     kind == MessageKind.STICKER.name -> "Sticker"
     kind == MessageKind.POLL.name -> "Poll · $body"
     kind == MessageKind.TEXT.name -> body?.let(::plain)
     else -> body
+}
+
+internal val Body?.packed: Boolean get() = (this as? Body.Media)?.pack != null
+
+/** Ten photos sent at once are one piece of news, not ten. */
+internal class PackNews {
+    private val told = LinkedHashSet<String>()
+
+    /** Whether [body] only adds to photos we have spoken of already. Words under them are news again. */
+    @Synchronized fun heard(body: Body?): Boolean {
+        val m = body as? Body.Media ?: return false
+        val first = told.add(m.pack ?: return false)
+        if (told.size > 50) told.remove(told.first())
+        return !first && m.caption.isBlank()
+    }
 }
 
 /** Marked-up words without their marks; spoilers stay covered. */

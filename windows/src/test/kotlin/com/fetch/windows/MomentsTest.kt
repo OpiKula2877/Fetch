@@ -139,6 +139,45 @@ class MomentsTest {
         }
     }
 
+    @Test fun `comments and hearts stay with a photo in the archive`() = World().use { w ->
+        runBlocking {
+            val ada = w.account("Ada"); val bruno = w.account("Bruno")
+            befriend(ada, bruno); knowing(ada, bruno)
+            val pc = w.link(ada)
+            w.clock(20, ada, bruno, pc)
+            val id = ada.moment()
+            until("Bruno has it") { bruno.moments().friends.single().ring.stories.map { it.id } == listOf(id) }
+            bruno.parts.stories.seen(id); bruno.parts.stories.like(id, true); bruno.parts.stories.comment(id, "Lovely")
+            suspend fun Account.has() = parts.stories.notes(id).first().map { it.text } == listOf("Lovely") && parts.stories.viewers(id).first().singleOrNull()?.liked == true
+            until("Ada and her computer have both") { ada.has() && pc.has() }
+            w.clock(8, ada, bruno, pc, days = 1)
+            listOf(ada, bruno).forEach { a -> a.parts.database.stories().let { s -> s.put(s.get(id)!!.copy(until = System.currentTimeMillis() - 1)) }; until("swept away") { a.parts.database.stories().get(id) == null } }
+            delay(800)
+            assertTrue("still there", ada.has() && pc.has())
+            assertTrue("not at Bruno's", bruno.parts.stories.notes(id).first().isEmpty())
+            ada.parts.stories.dropKept(id)
+            until("gone with the photo") { listOf(ada, pc).all { it.parts.stories.notes(id).first().isEmpty() && it.parts.stories.viewers(id).first().isEmpty() } }
+        }
+    }
+
+    @Test fun `a photo filed under the day before moves to its own`() = World().use { w ->
+        runBlocking {
+            var ada = w.account("Ada")
+            val id = ada.moment()
+            val dao = ada.parts.database.stories()
+            val kept = dao.kept(id)!!
+            val day = Streaks.day(kept.at)
+            assertEquals("filed right to begin with", day, kept.day)
+            // As a wrong clock would have left it.
+            dao.refile(id, day - 1, kept.body.replace("\"d\":$day", "\"d\":${day - 1}"))
+            dao.put(StreakEntity(ada.me, day - 1, "p", 0, 0))
+            assertEquals(day - 1, ada.parts.stories.archive.first().single().day)
+            w.close("Ada"); ada = w.reopen("Ada")
+            until("on its own day") { ada.parts.stories.archive.first().single().day == day }
+            assertEquals(StreakW(day - 1, "pp"), ada.runOf(ada.me))
+        }
+    }
+
     @Test fun `it ends at midnight by itself, and counts for friends who were offline`() = World().use { w ->
         runBlocking {
             val ada = w.account("Ada"); val bruno = w.account("Bruno")

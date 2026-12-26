@@ -14,7 +14,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.fetch.windows.Files
 import com.fetch.windows.Shield
+import java.io.File
 
 /** What Fetch runs on: the Windows half of the phone's file of the same name. */
 object Device {
@@ -28,6 +30,14 @@ object Device {
     /** There is no other app to hand a text to, so it goes to the clipboard. */
     fun share(context: Context, text: String, title: String) {
         java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+    }
+
+    /** Puts a copy of a picture or a film into the downloads and says where that is. Nothing there is ever replaced. */
+    fun keep(context: Context, file: File, name: String, mime: String): String? {
+        val dir = Files.downloads.apply { mkdirs() }
+        val free = generateSequence(1) { it + 1 }.map { n -> File(dir, if (n == 1) name else "${name.substringBeforeLast('.')} ($n).${name.substringAfterLast('.')}") }.first { !it.exists() }
+        try { file.copyTo(free) } catch (e: Exception) { free.delete(); throw e }
+        return "Downloads"
     }
 
     fun openNotificationSettings(context: Context) {

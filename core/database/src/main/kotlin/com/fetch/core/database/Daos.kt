@@ -737,8 +737,8 @@ interface StoryDao {
     @Query("DELETE FROM story_notes WHERE authorId = :author")
     suspend fun deleteNotesOf(author: String)
 
-    /** Comments can arrive before their story, and stay behind when it never comes. */
-    @Query("DELETE FROM story_notes WHERE at < :before AND storyId NOT IN (SELECT id FROM stories)")
+    /** Comments can arrive before their story, and stay behind when it never comes. Those in the archive stay with their photo. */
+    @Query("DELETE FROM story_notes WHERE at < :before AND storyId NOT IN (SELECT id FROM stories) AND storyId NOT IN (SELECT id FROM kept_photos)")
     suspend fun deleteStrayNotes(before: Long)
 
     // our own photos of the day, for good
@@ -755,8 +755,17 @@ interface StoryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun keep(p: KeptPhotoEntity): Long
 
+    @Query("SELECT * FROM kept_photos ORDER BY day DESC, at DESC")
+    suspend fun allKept(): List<KeptPhotoEntity>
+
+    @Query("UPDATE kept_photos SET day = :day, body = :body WHERE id = :id")
+    suspend fun refile(id: String, day: Long, body: String)
+
     @Query("DELETE FROM kept_photos WHERE id = :id")
     suspend fun dropKept(id: String)
+
+    @Query("SELECT id FROM kept_photos WHERE day = :day")
+    suspend fun keptOf(day: Long): List<String>
 
     @Query("DELETE FROM kept_photos WHERE day = :day")
     suspend fun dropKeptOf(day: Long)

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,8 +63,11 @@ import com.fetch.core.model.Message
 import com.fetch.core.protocol.Fx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /** 0:07, 12:30 or 1:02:03. */
@@ -155,8 +159,59 @@ private fun kindIcon(mime: String): ImageVector = when {
 
 // ───────────────────────── playing videos ─────────────────────────
 
+/** What a file is by how it begins. Every picture we get is called .jpg, whatever it is. */
+internal fun kindOf(file: File): String {
+    val b = ByteArray(12)
+    val n = file.inputStream().use { it.read(b) }
+    fun at(i: Int, text: String) = n >= i + text.length && text.indices.all { b[i + it] == text[it].code.toByte() }
+    return when {
+        at(1, "PNG") -> "image/png"
+        at(0, "GIF8") -> "image/gif"
+        at(0, "RIFF") && at(8, "WEBP") -> "image/webp"
+        at(4, "ftyp") -> "video/mp4"
+        b[0] == 0x1A.toByte() && b[1] == 0x45.toByte() -> "video/webm"
+        else -> "image/jpeg"
+    }
+}
+
+/** A name for something that was sent without one. */
+internal fun keptName(mime: String): String =
+    "Fetch_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "." + mime.substringAfter('/').replace("jpeg", "jpg")
+
+/** Saves what fills the screen. [keep] says where it went, or null if it asked the person instead. */
 @Composable
-fun FilmViewer(file: File, name: String, onDismiss: () -> Unit) {
+internal fun KeepBtn(keep: suspend () -> String?, onSaid: (String) -> Unit, modifier: Modifier = Modifier, size: Dp = 40.dp) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(done) { if (done) { delay(2_500); done = false } }
+    IconBtn(if (done) FetchIcons.Check else FetchIcons.Download, if (done) "Saved" else "Download", {
+        // Pressed twice it would be there twice.
+        if (!busy && !done) {
+            busy = true
+            scope.launch {
+                try { keep()?.let { done = true; onSaid("Saved to $it") } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { onSaid("Couldn't save it: ${e.message ?: "no reason given"}") }
+                finally { busy = false }
+            }
+        }
+    }, modifier, tint = Color.White, size = size)
+}
+
+/** A few words over a picture that fills the screen. The usual place for them is behind it. */
+@Composable
+internal fun Said(text: String?, onOver: () -> Unit, modifier: Modifier = Modifier) {
+    LaunchedEffect(text) { if (text != null) { delay(2_500); onOver() } }
+    if (text != null) Text(
+        text, style = Fetch.type.small, color = Color.White,
+        modifier = modifier.navigationBarsPadding().padding(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+fun FilmViewer(file: File, name: String, keep: suspend () -> String?, onDismiss: () -> Unit) {
+    var said by remember { mutableStateOf<String?>(null) }
     val state = remember(file) { FilmState() }
     var controls by remember { mutableStateOf(true) }
     LaunchedEffect(controls, state.playing) { if (controls && state.playing) { delay(2_800); controls = false } }
@@ -167,7 +222,8 @@ fun FilmViewer(file: File, name: String, onDismiss: () -> Unit) {
             if (controls || !state.playing) {
                 Row(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.4f)).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White)
-                    Text(name, style = Fetch.type.label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp))
+                    Text(name, style = Fetch.type.label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                    KeepBtn(keep, { said = it })
                 }
                 Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.4f)).navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBtn(if (state.playing) FetchIcons.Pause else FetchIcons.Play, if (state.playing) "Pause" else "Play", state::toggle, tint = Color.White)
@@ -185,6 +241,7 @@ fun FilmViewer(file: File, name: String, onDismiss: () -> Unit) {
                     Text(clock(state.duration), style = Fetch.type.meta, color = Color.White, modifier = Modifier.padding(end = 10.dp))
                 }
             }
+            Said(said, { said = null }, Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp))
         }
     }
 }

@@ -79,7 +79,7 @@ data class Story(
     /** It moves, and this is where. [soundMs] is how long it is then. */
     val film: FilmW? = null,
 ) {
-    override fun equals(other: Any?) = other is Story && other.id == id && other.seen == seen && other.until == until && other.liked == liked && other.open == open
+    override fun equals(other: Any?) = other is Story && other.id == id && other.seen == seen && other.until == until && other.liked == liked && other.open == open && other.day == day
     override fun hashCode() = id.hashCode()
 }
 

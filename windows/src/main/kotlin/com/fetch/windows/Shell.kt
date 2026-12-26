@@ -220,6 +220,8 @@ fun Shell(desk: Desk, keys: Keys, grip: Grip, moves: WindowMoves, goals: Mutable
                     }
                     val farewell by desk.farewell.collectAsStateWithLifecycle()
                     farewell?.let { name -> NoticeDialog("$name was unlinked", "The phone let go of this computer, so the copy of its chats here is gone.") { desk.farewell.value = null } }
+                    // It would lie over the lock, so it waits behind it like everything else.
+                    CompositionLocalProvider(LocalLocked provides (locked && me != null && !welcome)) { FilePickerHost() }
                     if (s.grain) Grain(alpha = 0.035f)
                     if (s.crtEffect) Box(Modifier.fillMaxSize().scanlines(alpha = 0.12f))
                     // It leaves the title bar alone, so the window can be moved and closed meanwhile.

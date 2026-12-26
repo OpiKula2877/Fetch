@@ -71,9 +71,12 @@ import com.fetch.core.protocol.TagW
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** What everybody has written under a story, and a place to write. [typing]: the keyboard comes up with it. */
+/**
+ * What everybody has written under a story, and a place to write. [typing]: the keyboard comes up with it.
+ * [over]: its day is over, so there is nobody left to write to.
+ */
 @Composable
-internal fun Comments(story: Story, notes: List<StoryNote>, vm: StoriesViewModel, typing: Boolean, onDismiss: () -> Unit) = FetchSheet(onDismiss) {
+internal fun Comments(story: Story, notes: List<StoryNote>, vm: StoriesViewModel, typing: Boolean, over: Boolean = false, onDismiss: () -> Unit) = FetchSheet(onDismiss) {
     val c = Fetch.colors
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
@@ -97,7 +100,7 @@ internal fun Comments(story: Story, notes: List<StoryNote>, vm: StoriesViewModel
     if (typing) LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
     Column(Modifier.imePadding().testTag("comments")) {
         Text("Comments", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
-        Text("Everybody who sees ${if (story.day != null) "this photo" else "this story"} can read them.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Text(if (over) "They stay here with your photo. Only you can read them now." else "Everybody who sees ${if (story.day != null) "this photo" else "this story"} can read them.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         LazyColumn(Modifier.heightIn(max = 340.dp), list) {
             items(notes, key = { it.id }) { n ->
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
@@ -106,7 +109,7 @@ internal fun Comments(story: Story, notes: List<StoryNote>, vm: StoriesViewModel
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (n.mine) "You" else n.name, style = Fetch.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            Text(age(n.at), style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(start = 8.dp))
+                            Text(if (over) clockIn(n.at) else age(n.at), style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(start = 8.dp))
                         }
                         Text(remember(n, c) { marked(n.text, n.names.map { it.from to it.to }, c.text, n.names.filter { it.me }.map { it.from to it.to }, c.accent.copy(alpha = 0.18f)) }, style = Fetch.type.body, color = c.textSecondary)
                     }
@@ -115,6 +118,7 @@ internal fun Comments(story: Story, notes: List<StoryNote>, vm: StoriesViewModel
             }
         }
         if (notes.isEmpty()) Text("Nobody has written anything yet.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        if (over) { Spacer(Modifier.padding(top = 12.dp)); return@Column }
         val at = asked(text)
         val offers = if (at == null) emptyList() else offers(text.text.substring(at + 1, text.selection.end), people)
         fun take(p: Taggable) {

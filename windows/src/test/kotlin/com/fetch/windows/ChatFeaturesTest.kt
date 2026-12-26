@@ -148,7 +148,7 @@ class ChatFeaturesTest {
         val photo = picture(File(dir, "sunset.jpg"))
         Files.picked = { photo }
         assertTrue("the title bar moves the window", grip.free(500, 8))
-        plus("Photo or video"); rest(500)
+        plus("Photos or videos"); rest(500)
         assertTrue("not while something covers it", !grip.free(500, 8))
         click("Send"); wait("the photo", 25) { t.got().any { it.kind == MessageKind.IMAGE } }; rest(700)
         assertTrue(grip.free(500, 8))
@@ -163,7 +163,7 @@ class ChatFeaturesTest {
         val dir = t.w.folder("things").apply { mkdirs() }
         val photo = picture(File(dir, "sunset.jpg"))
         Files.picked = { photo }
-        plus("Photo or video"); rest(600); shot("chat/preview"); click("Send")
+        plus("Photos or videos"); rest(600); shot("chat/preview"); click("Send")
         wait("the photo", 25) { t.got().any { it.kind == MessageKind.IMAGE } }
         rest(600)
         val doc = File(dir, "notes.pdf").apply { writeBytes(ByteArray(2_300_000) { (it * 31).toByte() }) }

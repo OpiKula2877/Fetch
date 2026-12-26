@@ -15,19 +15,17 @@ object ActivityResultContracts {
         override suspend fun ask(input: Array<String>): Uri? = Files.open(Files.kinds(input.toList()))?.let(Uri::fromFile)
     }
 
+    class OpenMultipleDocuments : ActivityResultContract<Array<String>, List<Uri>> {
+        override suspend fun ask(input: Array<String>): List<Uri> = Files.openMany(Files.kinds(input.toList()), MOST).map(Uri::fromFile)
+        private companion object { const val MOST = 20 }
+    }
+
     class CreateDocument(private val mime: String) : ActivityResultContract<String, Uri?> {
         override suspend fun ask(input: String): Uri? = Files.save(input)?.let(Uri::fromFile)
     }
 
     class PickVisualMedia : ActivityResultContract<PickVisualMediaRequest, Uri?> {
-        override suspend fun ask(input: PickVisualMediaRequest): Uri? = Files.open(
-            when (val t = input.type) {
-                ImageOnly -> Files.PICTURES
-                ImageAndVideo -> Files.PICTURES + Files.VIDEOS
-                VideoOnly -> Files.VIDEOS
-                is SingleMimeType -> Files.kinds(listOf(t.mime))
-            },
-        )?.let(Uri::fromFile)
+        override suspend fun ask(input: PickVisualMediaRequest): Uri? = Files.open(input.type.kinds)?.let(Uri::fromFile)
 
         sealed interface VisualMediaType
         data object ImageOnly : VisualMediaType
@@ -35,4 +33,16 @@ object ActivityResultContracts {
         data object VideoOnly : VisualMediaType
         data class SingleMimeType(val mime: String) : VisualMediaType
     }
+
+    class PickMultipleVisualMedia(private val maxItems: Int) : ActivityResultContract<PickVisualMediaRequest, List<Uri>> {
+        override suspend fun ask(input: PickVisualMediaRequest): List<Uri> = Files.openMany(input.type.kinds, maxItems).map(Uri::fromFile)
+    }
+
+    private val PickVisualMedia.VisualMediaType.kinds: List<String>?
+        get() = when (this) {
+            PickVisualMedia.ImageOnly -> Files.PICTURES
+            PickVisualMedia.ImageAndVideo -> Files.PICTURES + Files.VIDEOS
+            PickVisualMedia.VideoOnly -> Files.VIDEOS
+            is PickVisualMedia.SingleMimeType -> Files.kinds(listOf(mime))
+        }
 }

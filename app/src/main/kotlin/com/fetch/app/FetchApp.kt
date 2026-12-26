@@ -140,6 +140,13 @@ class FetchApp : Application() {
                 drawWidget(list, open)
             }
         }
+        // The number on the icon goes by the notifications, so none may outlive its messages.
+        scope.launch {
+            kotlinx.coroutines.flow.combine(chats.conversations().map { l -> l.map { it.id to it.unread } }, servers.attention) { list, rooms -> list to rooms }.distinctUntilChanged().collectLatest {
+                kotlinx.coroutines.delay(400)
+                notifier.tidy(chats::waits)
+            }
+        }
         com.fetch.core.data.engine.EngineTrace.enabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) scope.launch {
             engine.relayStatus.collect { st ->
@@ -149,7 +156,7 @@ class FetchApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 engine.setForeground(true)
-                notifier.cancelAvailable()
+                notifier.cancelUpdate()
                 if (identity.hasIdentity) scope.launch { lookForUpdate(Releases.WHEN_OPENED) }
                 scope.launch {
                     val s = settings.current()
@@ -233,7 +240,11 @@ class FetchApp : Application() {
     }
 
     /** A new version has just taken over. The old one was on screen a moment ago, so say where it went. */
-    fun onUpdated() = notifier.updated(updates.installed)
+    fun onUpdated() {
+        // Opened straight from the installer: there is nothing left to say.
+        if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        notifier.updated(updates.installed)
+    }
 
     fun refreshWidget() {
         scope.launch { val s = settings.current(); drawWidget(chats.conversations().first(), s.notificationPreview && !s.appLockEnabled) }

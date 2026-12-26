@@ -84,6 +84,8 @@ fun blend(a: Color, b: Color?): Brush = Brush.linearGradient(listOf(a, b ?: a))
 
 /** A bubble in colours somebody picked, with a text that can be read on them. */
 class BubblePaint private constructor(first: Color, second: Color?, val text: Color) {
+    /** So dark that on a dark ground only a line round it shows where it ends. */
+    val dark = listOfNotNull(first, second).any { Contrast.luminance(it) < 0.012f }
     val brush: Brush = blend(first, second)
 
     companion object {
@@ -114,7 +116,7 @@ fun Tag(text: String, modifier: Modifier = Modifier) {
  * type. [none] offers "no colour" as 0, which is also what an untouched field shows.
  *
  * The knob follows the finger on its own and [onChange] comes once, when it is let go: whoever saves the colour or
- * paints the whole app with it does so a single time. [onDrag] tells the colour on the way, at most once a frame, for
+ * paints the whole app with it does so a single time. An [exact] colour can also be made darker, all the way to black. [onDrag] tells the colour on the way, at most once a frame, for
  * a preview that is cheap to draw.
  */
 @Composable
@@ -126,23 +128,30 @@ fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: 
     var mine by remember { mutableStateOf<Long?>(null) }
     var hue by remember { mutableFloatStateOf(hsv(value)[0]) }
     var strength by remember { mutableFloatStateOf(hsv(value)[1]) }
+    var light by remember { mutableFloatStateOf(if (exact && value != 0L) hsv(value)[2] else 1f) }
     var held by remember { mutableStateOf(false) }
-    LaunchedEffect(value) { if (!held && value != mine) { val v = hsv(value); if (v[1] > 0.02f) hue = v[0]; strength = v[1]; mine = null } }
+    fun follow(v: FloatArray) {
+        if (v[1] > 0.02f) hue = v[0]
+        // Black has no colour of its own left; the knob stays where it was.
+        if (v[2] > 0.02f) strength = v[1]
+        if (exact) light = v[2]
+    }
+    LaunchedEffect(value) { if (!held && value != mine) { if (value == 0L) { strength = 0f; light = 1f } else follow(hsv(value)); mine = null } }
     // A mouse can move a thousand times a second; a preview is only seen once a frame.
     LaunchedEffect(held) { if (held) snapshotFlow { mine }.conflate().collect { v -> if (v != null) tell?.invoke(v); withFrameNanos { } } }
     val lens by animateFloatAsState(if (held) 1f else 0.55f, spring(dampingRatio = 0.6f, stiffness = 420f), label = "lens")
     val shown = if (held) mine ?: value else value
     val empty = shown == 0L && none
     val awake by animateFloatAsState(if (empty) 0.5f else 1f, label = "awake")
-    fun place(h: Float, st: Float) { hue = h.coerceIn(0f, 359.9f); strength = st.coerceIn(0f, 1f); mine = argb(hue, strength) }
+    fun place(h: Float, st: Float) { hue = h.coerceIn(0f, 359.9f); strength = st.coerceIn(0f, 1f); if (light < 0.1f) light = 1f; mine = argb(hue, strength, light) }
     fun pick(h: Float, st: Float) { place(h, st); mine?.let(change) }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = Fetch.type.body, color = c.text, modifier = Modifier.weight(1f))
-            if (none && !empty) Icon(FetchIcons.Close, "No colour", tint = c.textMuted, modifier = Modifier.clip(CircleShape).clickable { mine = 0; change(0) }.padding(10.dp).size(12.dp))
+            if (none && !empty) Icon(FetchIcons.Close, "No colour", tint = c.textMuted, modifier = Modifier.clip(CircleShape).clickable { mine = 0; light = 1f; change(0) }.padding(10.dp).size(12.dp))
             Box(Modifier.size(12.dp).drawBehind { drawCircle(if (empty) c.surfaceHighest else shown.let { if (exact) Color(it) else it.tint(c.text) }); if (exact) drawCircle(c.strokeStrong, style = Stroke(1.dp.toPx())) })
             Spacer(Modifier.width(8.dp))
-            ColourCode(label, if (empty) null else shown) { v -> val h = hsv(v); hue = h[0]; strength = h[1]; mine = v; change(v) }
+            ColourCode(label, if (empty) null else shown) { v -> follow(hsv(v)); mine = v; change(v) }
         }
         Spacer(
             Modifier.fillMaxWidth().height(104.dp)
@@ -189,20 +198,26 @@ fun ColourField(label: String, value: Long, onChange: (Long) -> Unit, modifier: 
                     CanvasDrawScope().draw(this, layoutDirection, Canvas(sheet), size) { for (y in 0 until rows) for (x in 0 until columns) dot(x, y, 1.5f * density, 0.66f) }
                     val reach = 46.dp.toPx()
                     onDrawBehind {
-                        drawImage(sheet, alpha = awake)
+                        val lit = awake * (0.3f + 0.7f * light)
+                        drawImage(sheet, alpha = lit)
                         if (empty) return@onDrawBehind
                         val knob = Offset(r + hue / 360f * wide, r + (1 - strength) * tall)
                         for (y in ((knob.y - reach - r) / down).toInt().coerceAtLeast(0)..((knob.y + reach - r) / down).toInt().coerceAtMost(rows - 1))
                             for (x in ((knob.x - reach - r) / across).toInt().coerceAtLeast(0)..((knob.x + reach - r) / across).toInt().coerceAtMost(columns - 1)) {
                                 val near = 1 - hypot(r + x * across - knob.x, r + y * down - knob.y) / reach
-                                if (near > 0) dot(x, y, (1.5f + 3.8f * near * near * lens) * density, (0.66f + 0.34f * near) * awake)
+                                if (near > 0) dot(x, y, (1.5f + 3.8f * near * near * lens) * density, (0.66f + 0.34f * near) * lit)
                             }
                         val big = (7f + 5f * lens) * density
                         drawCircle(c.bg, big + 2.5f * density, knob)
-                        drawCircle(Color(argb(hue, strength)), big, knob)
+                        drawCircle(Color(argb(hue, strength, light)), big, knob)
+                        if (light < 0.35f) drawCircle(c.strokeStrong, big, knob, style = Stroke(1.dp.toPx()))
                     }
                 },
         )
+        if (exact && !empty) Slide(
+            "Darkness", 1 - light, Brush.horizontalGradient(listOf(Color(argb(hue, strength)), Color.Black)), Color(argb(hue, strength, light)), says = "$label: darkness",
+            onDone = { mine?.let(change); held = false },
+        ) { light = 1 - it; mine = argb(hue, strength, light); held = true }
     }
 }
 
@@ -240,12 +255,13 @@ private fun hex(value: Long) = "%06X".format(value and 0xFFFFFF)
 
 private fun hsv(value: Long) = FloatArray(3).also { android.graphics.Color.colorToHSV(value.toInt(), it) }
 
-private fun argb(hue: Float, saturation: Float): Long = Color.hsv(hue.coerceIn(0f, 360f) % 360f, saturation.coerceIn(0f, 1f), 1f).toArgb().toLong() and 0xFFFFFFFFL
+private fun argb(hue: Float, saturation: Float, light: Float = 1f): Long = Color.hsv(hue.coerceIn(0f, 360f) % 360f, saturation.coerceIn(0f, 1f), light.coerceIn(0f, 1f)).toArgb().toLong() and 0xFFFFFFFFL
 
-/** A slim slider on a coloured track. [value] runs from 0 to 1. */
+/** A slim slider on a coloured track. [value] runs from 0 to 1. [onDone] comes once it is let go. */
 @Composable
-fun Slide(label: String, value: Float, track: Brush, knob: Color, labelWidth: Dp = 64.dp, onChange: (Float) -> Unit) {
+fun Slide(label: String, value: Float, track: Brush, knob: Color, labelWidth: Dp = 64.dp, says: String = label, onDone: () -> Unit = {}, onChange: (Float) -> Unit) {
     val c = Fetch.colors
+    val done by rememberUpdatedState(onDone)
     val change by rememberUpdatedState(onChange)
     // Under the finger the knob doesn't wait for what it changes.
     var live by remember { mutableStateOf<Float?>(null) }
@@ -254,16 +270,16 @@ fun Slide(label: String, value: Float, track: Brush, knob: Color, labelWidth: Dp
         Canvas(
             Modifier.weight(1f).height(28.dp)
                 .semantics {
-                    contentDescription = label
+                    contentDescription = says
                     progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
-                    setProgress { change(it.coerceIn(0f, 1f)); true }
+                    setProgress { change(it.coerceIn(0f, 1f)); done(); true }
                 }
                 .pointerInput(Unit) {
                     fun at(x: Float) = ((x - 11.dp.toPx()) / (size.width - 22.dp.toPx())).coerceIn(0f, 1f).let { live = it; change(it) }
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume(); at(down.position.x)
-                        try { horizontalDrag(down.id) { it.consume(); at(it.position.x) } } finally { live = null }
+                        try { horizontalDrag(down.id) { it.consume(); at(it.position.x) } } finally { live = null; done() }
                     }
                 },
         ) {
@@ -272,6 +288,7 @@ fun Slide(label: String, value: Float, track: Brush, knob: Color, labelWidth: Dp
             val x = 11.dp.toPx() + (live ?: value).coerceIn(0f, 1f) * (size.width - 22.dp.toPx())
             drawCircle(c.bg, 11.dp.toPx(), Offset(x, size.height / 2))
             drawCircle(knob, 8.dp.toPx(), Offset(x, size.height / 2))
+            if (Contrast.luminance(knob) < 0.05f) drawCircle(c.strokeStrong, 8.dp.toPx(), Offset(x, size.height / 2), style = Stroke(1.dp.toPx()))
         }
     }
 }

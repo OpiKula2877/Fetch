@@ -69,8 +69,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.fetch.core.model.DeliveryState
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.fetch.core.designsystem.Device
 import java.io.File
 import javax.inject.Inject
 
@@ -281,11 +284,11 @@ class ConversationViewModel @Inject constructor(
 
     suspend fun search(text: String): List<FoundMessage> = chats.search(text, conversationId)
 
-    fun forward(m: Message, to: List<Target>) = launchCatching {
-        to.forEach { engine.forward(m.id, it.id) }
+    fun forward(all: List<Message>, to: List<Target>) = launchCatching {
+        to.forEach { t -> all.forEach { engine.forward(it.id, t.id) } }
         _errors.send(if (to.size == 1) "Sent to ${to[0].title}" else "Sent to ${to.size} chats")
     }
-    fun save(m: Message) = launchCatching { engine.forward(m.id, MessagingEngine.SAVED); _errors.send("Saved") }
+    fun save(all: List<Message>) = launchCatching { all.forEach { engine.forward(it.id, MessagingEngine.SAVED) }; _errors.send("Saved") }
 
     // ── games, events, looks ──
 
@@ -347,16 +350,15 @@ class ConversationViewModel @Inject constructor(
         launchCatching { media.sendVoice(conversationId, file, durationMs, waveform, reply, threadRootId) }
     }
 
-    fun sendImage(shot: Shot, caption: String) {
-        val s = _composer.value
-        _composer.update { ComposerState(textVersion = it.textVersion + 1) }
-        launchCatching {
-            if (shot.lines.isEmpty()) media.sendImage(conversationId, shot.uri, caption, s.replyTo?.id, threadRootId)
-            else {
-                val (jpeg, w, h) = withContext(Dispatchers.IO) { finished(context, shot) } ?: error("Couldn't read that image")
-                media.sendJpeg(conversationId, jpeg, w, h, caption, s.replyTo?.id, threadRootId)
-            }
+    /** What was chosen from the gallery: photos wait to be looked at, a video goes at once. [most]: how many photos fit into one go. */
+    fun pick(uris: List<Uri>, most: Int) {
+        val (films, photos) = uris.distinct().partition(::isVideo)
+        if (photos.isNotEmpty()) {
+            val room = most - tray.value.shots.size
+            snaps.change(conversationId, threadRootId) { t -> t.copy(shots = (t.shots + photos.map { Shot(it, picked = true) }).distinctBy { it.uri }.take(most), view = Tray.View.REVIEW) }
+            if (photos.size > room) launchCatching { _errors.send(if (most == 1) "Only one photo at a time here" else "$most photos are the most at once") }
         }
+        sendFiles(films)
     }
 
     // ── camera ──
@@ -374,7 +376,7 @@ class ConversationViewModel @Inject constructor(
     /** Without the last one there is nothing to look at, so the camera is back for another try. */
     fun dropSnap(shot: Shot) {
         snaps.drop(conversationId, threadRootId, listOf(shot))
-        snaps.change(conversationId, threadRootId) { if (it.shots.isEmpty()) it.copy(view = Tray.View.CAMERA, problem = null) else it }
+        snaps.change(conversationId, threadRootId) { if (it.shots.isEmpty()) it.copy(view = if (shot.picked) Tray.View.NONE else Tray.View.CAMERA, problem = null, pack = null) else it }
     }
     fun dropSnaps() {
         snaps.drop(conversationId, threadRootId, tray.value.shots)
@@ -395,12 +397,24 @@ class ConversationViewModel @Inject constructor(
     val preparing: StateFlow<Float?> = _preparing.asStateFlow()
 
     fun isVideo(uri: Uri) = context.contentResolver.getType(uri)?.startsWith("video") == true
-    fun sendFile(uri: Uri) {
-        if (_preparing.value != null) return launchCatching { _errors.send("One file at a time: the last one isn't ready yet") }
+    /** One after the other: each is copied first, and they arrive in the order they were chosen. */
+    private val queue = Mutex()
+    fun sendFile(uri: Uri) = sendFiles(listOf(uri))
+    fun sendFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         val reply = _composer.value.replyTo?.id
         _composer.update { it.copy(replyTo = null) }
-        _preparing.value = 0f
-        launchCatching { try { media.sendFile(conversationId, uri, reply, threadRootId) { _preparing.value = it } } finally { _preparing.value = null } }
+        launchCatching {
+            queue.withLock {
+                uris.forEachIndexed { i, uri ->
+                    _preparing.value = 0f
+                    try { media.sendFile(conversationId, uri, reply.takeIf { i == 0 }, threadRootId) { _preparing.value = it } }
+                    // One that can't be read doesn't hold back the rest.
+                    catch (e: CancellationException) { throw e } catch (e: Exception) { _errors.send(e.message ?: "Couldn't send that file") }
+                    finally { _preparing.value = null }
+                }
+            }
+        }
     }
     fun sendRound(file: File, durationMs: Long) {
         val reply = _composer.value.replyTo?.id
@@ -414,16 +428,32 @@ class ConversationViewModel @Inject constructor(
         withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(to)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("Couldn't write there") }
         _errors.send("Saved")
     }
+    /** Puts a picture or a film among the device's own and says where; null if the person has to point at a place. [name]: null if it never had one. */
+    suspend fun keep(file: File, name: String?): String? = withContext(Dispatchers.IO) {
+        val mime = kindOf(file)
+        Device.keep(context, file, name?.takeIf { '.' in it } ?: keptName(mime), mime)
+    }
     fun newRoundFile(): File = media.newRecordingFile("mp4")
 
     fun newRecordingFile(): File = media.newRecordingFile()
 
     suspend fun attachment(m: Message): File? = runCatching { media.fetch(m.id) }.getOrNull()
 
-    fun react(m: Message, emoji: String) = launchCatching { engine.toggleReaction(m.id, emoji) }
-    fun retry(m: Message) = launchCatching { engine.retry(m.id) }
-    fun deleteForEveryone(m: Message) = launchCatching { engine.deleteForEveryone(m.id) }
-    fun deleteForMe(m: Message) = launchCatching { engine.deleteForMe(m.id) }
+    /** Saves all of these photos and says where. */
+    suspend fun keepAll(all: List<Message>): String {
+        var where: String? = null
+        var missing = 0
+        all.forEach { m ->
+            val f = attachment(m)
+            if (f == null) missing++ else where = keep(f, null) ?: error("this Android only saves them one at a time. Open one of them")
+        }
+        return (where ?: error("they aren't here yet")) + if (missing > 0) ", but $missing aren't here yet" else ""
+    }
+
+    fun react(all: List<Message>, emoji: String) = launchCatching { engine.toggleReaction(all.map { it.id }, emoji) }
+    fun retry(all: List<Message>) = launchCatching { all.filter { it.state == DeliveryState.FAILED }.forEach { engine.retry(it.id) } }
+    fun deleteForEveryone(all: List<Message>) = launchCatching { all.forEach { engine.deleteForEveryone(it.id) } }
+    fun deleteForMe(all: List<Message>) = launchCatching { all.forEach { engine.deleteForMe(it.id) } }
     fun setDisappearing(seconds: Long) = launchCatching { engine.setDisappearing(conversationId, seconds) }
     fun setMuted(muted: Boolean) = launchCatching { chats.setMuted(conversationId, muted) }
     fun screenshot() = launchCatching { engine.screenshotTaken(conversationId) }

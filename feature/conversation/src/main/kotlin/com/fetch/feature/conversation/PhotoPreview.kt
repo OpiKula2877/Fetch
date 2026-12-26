@@ -72,6 +72,8 @@ import com.fetch.core.designsystem.Slide
 import com.fetch.core.designsystem.WholeScreen
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** A line drawn over a photo. Points and width are parts of the photo's width, so they fit any size of it. */
@@ -79,17 +81,9 @@ class Line(val color: Color, val width: Float, val points: List<Offset>)
 
 private val INKS = listOf(Color.White, Color.Black, Color(0xFFE5484D), Color(0xFFF5A524), Color(0xFF45C46B), Color(0xFF4AA8FF), Color(0xFFB277FF))
 
-/** A look at one photo from the gallery before it goes. */
-@Composable
-fun PhotoPreview(uri: Uri, startCaption: String, onSend: (caption: String, shot: Shot) -> Unit, onProblem: (String) -> Unit, onDismiss: () -> Unit) {
-    var shot by remember(uri) { mutableStateOf(Shot(uri)) }
-    var caption by remember { mutableStateOf(startCaption) }
-    PhotoPreview(listOf(shot), caption, { caption = it }, { shot = it }, { onSend(caption, shot); onDismiss() }, onProblem = { onProblem(it); onDismiss() }, onDismiss = onDismiss)
-}
-
 /**
- * A look at the photos before they go, all at once. The pencil stays away until it is asked for. [onMore] and
- * [onRemove] are there when the photos come from the camera; [problem] says why they came back.
+ * A look at the photos before they go, all at once. The pencil stays away until it is asked for. [onMore]
+ * takes or chooses another one; [problem] says why they came back.
  */
 @Composable
 fun PhotoPreview(
@@ -106,8 +100,9 @@ fun PhotoPreview(
 ) {
     val c = Fetch.colors
     val context = LocalContext.current
-    // The newest one: it has just been taken.
-    var picked by remember { mutableStateOf(shots.lastOrNull()?.uri) }
+    // The newest one: it has just been taken. Chosen ones are looked at from the first.
+    val chosen = shots.lastOrNull()?.picked == true
+    var picked by remember { mutableStateOf((if (chosen) shots.firstOrNull() else shots.lastOrNull())?.uri) }
     val shot = shots.firstOrNull { it.uri == picked } ?: shots.lastOrNull() ?: return
     var photo by remember(shot.uri) { mutableStateOf<Bitmap?>(null) }
     var drawing by remember { mutableStateOf(false) }
@@ -116,7 +111,7 @@ fun PhotoPreview(
     val now by rememberUpdatedState(shot)
     LaunchedEffect(shot.uri) {
         photo = withContext(Dispatchers.IO) { upright(context, shot.uri, MediaRepository.MAX_IMAGE) }
-        if (photo == null) onProblem("Couldn't read that image")
+        if (photo == null) { onProblem("Couldn't read that image"); if (shot.picked) onRemove?.invoke(shot) }
     }
     WholeScreen(onDismiss) {
         Column(Modifier.fillMaxSize().background(c.bg).navigationBarsPadding().imePadding().testTag("photo_preview")) {
@@ -172,7 +167,7 @@ fun PhotoPreview(
                     Slide("Pencil", thick, Brush.linearGradient(listOf(c.surfaceHighest, c.strokeStrong)), c.text) { thick = it }
                 } else {
                     if (problem != null) Text(problem, style = Fetch.type.small, color = c.danger)
-                    if (onMore != null || shots.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), reverseScrolling = true), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onMore != null || shots.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), reverseScrolling = !chosen), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (shots.size > 1) shots.forEachIndexed { i, s ->
                             key(s.uri) { Thumb(s, Modifier.size(52.dp).clickable { picked = s.uri }.semantics { contentDescription = "Photo ${i + 1} of ${shots.size}"; selected = s.uri == shot.uri }, chosen = s.uri == shot.uri) }
                         }
@@ -180,8 +175,8 @@ fun PhotoPreview(
                             Modifier.height(52.dp).clip(RoundedCornerShape(14.dp)).background(c.surfaceHighest).border(0.5.dp, c.stroke, RoundedCornerShape(14.dp)).clickable(onClick = onMore).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(FetchIcons.Camera, null, tint = c.text, modifier = Modifier.size(18.dp))
-                            Text("Take another", style = Fetch.type.bodyStrong, color = c.text)
+                            Icon(if (chosen) FetchIcons.Image else FetchIcons.Camera, null, tint = c.text, modifier = Modifier.size(18.dp))
+                            Text(if (chosen) "Add more" else "Take another", style = Fetch.type.bodyStrong, color = c.text)
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,13 +190,16 @@ fun PhotoPreview(
     }
 }
 
+/** Each is read whole to be made small, so not twenty at a time. */
+private val few = Semaphore(2)
+
 /** A small picture of a photo, drawing included. */
 @Composable
 internal fun Thumb(shot: Shot, modifier: Modifier, chosen: Boolean = false) {
     val c = Fetch.colors
     val context = LocalContext.current
     var small by remember(shot.uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(shot.uri) { small = withContext(Dispatchers.IO) { upright(context, shot.uri, 200) } }
+    LaunchedEffect(shot.uri) { small = few.withPermit { withContext(Dispatchers.IO) { upright(context, shot.uri, 200) } } }
     val picture = remember(small, shot.lines) { small?.let { (if (shot.lines.isEmpty()) it else bake(it, shot.lines)).asImageBitmap() } }
     val shape = RoundedCornerShape(14.dp)
     Box(modifier.clip(shape).background(c.surface).border(if (chosen) 2.dp else 0.5.dp, if (chosen) c.text else c.stroke, shape)) {

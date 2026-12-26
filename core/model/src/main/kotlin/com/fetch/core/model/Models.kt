@@ -121,6 +121,8 @@ data class Attachment(
     val sha256: String? = null,
     val key: String? = null,
     val waveform: List<Int>? = null,
+    /** The same for photos that were sent at once. */
+    val pack: String? = null,
 )
 
 data class Message(

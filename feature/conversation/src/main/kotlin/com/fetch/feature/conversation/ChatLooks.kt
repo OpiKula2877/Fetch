@@ -1,7 +1,27 @@
 package com.fetch.feature.conversation
 
 import com.fetch.core.designsystem.plated
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import com.fetch.core.designsystem.Place
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,7 +34,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,6 +91,8 @@ internal val LocalOverPicture = compositionLocalOf { false }
 /** The colours from before the chat's own. */
 private val LocalUsual = staticCompositionLocalOf<FetchColors?> { null }
 
+internal fun ChatLook.place() = Place(zoom, x, y)
+
 private fun ChatDress.covers() = background != null && presetOf(background) != Preset.NONE
 
 /** Everything inside wears the look of this chat. */
@@ -102,6 +123,8 @@ internal fun LookSheet(
     own: ChatDress, ours: ChatDress?, usesOurs: Boolean, canShare: Boolean, isGroup: Boolean, style: BubbleStyle,
     /** What is behind chats that have no background of their own. */
     usual: String?,
+    /** How wide the chat is for its height: a photo is cut to that, so the sample has the same shape. */
+    frame: Float,
     onPhoto: suspend (Uri) -> String?,
     onSave: (everyone: Boolean, ChatDress) -> Unit,
     onDismiss: () -> Unit,
@@ -115,9 +138,10 @@ internal fun LookSheet(
     val now = if (everyone) forAll else forMe
     fun set(d: ChatDress) { if (everyone) forAll = d else forMe = d }
     fun look(f: (ChatLook) -> ChatLook) = set(now.copy(look = f(now.look)))
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) scope.launch { onPhoto(uri)?.let { set(now.copy(background = it)) } } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) scope.launch { onPhoto(uri)?.let { set(now.copy(background = it, look = now.look.copy(zoom = 100, x = 500, y = 500))) } } }
     // On the way only the sample changes. A field tells its colour once, when it is let go.
     var trying by remember { mutableStateOf<ChatLook?>(null) }
+    val isPhoto = now.background?.let { !it.startsWith("preset:") } == true
     val all = if (isGroup) "Everybody here" else "Both of you"
 
     FetchSheet(onDismiss = onDismiss) {
@@ -126,7 +150,7 @@ internal fun LookSheet(
             Pill(all, everyone, { everyone = true })
             Pill("Just me", !everyone, { everyone = false })
         }
-        ChatColours(now.copy(look = trying ?: now.look)) { LookSample(now.background ?: usual, now.background != null, trying ?: now.look, style) }
+        ChatColours(now.copy(look = trying ?: now.look)) { LookSample(now.background ?: usual, now.background != null, trying ?: now.look, style, frame, onPlace = if (!isPhoto) null else { p, over -> val l = now.look.copy(zoom = p.zoom, x = p.x, y = p.y); if (over) { trying = null; look { l } } else trying = l }) }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("look_choices")) {
             SectionLabel("background", Modifier.padding(top = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -150,6 +174,20 @@ internal fun LookSheet(
                 }
                 Text("${now.look.dim} %", style = Fetch.type.meta, color = c.textSecondary, textAlign = TextAlign.End, modifier = Modifier.width(40.dp))
             }
+            if (isPhoto) {
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val zoom = (trying ?: now.look).zoom
+                    Box(Modifier.weight(1f)) {
+                        Slide("Size", zoom / ChatLook.MAX_ZOOM.toFloat(), Brush.horizontalGradient(listOf(c.strokeStrong, c.strokeStrong)), c.text, says = "Size of the photo", onDone = { trying?.let { l -> trying = null; look { l } } }) { v ->
+                            // Where it just fills the chat is easy to hit.
+                            val z = (v * ChatLook.MAX_ZOOM).toInt().let { if (it in 90..110) 100 else it }
+                            if (z != (trying ?: now.look).zoom) trying = (trying ?: now.look).copy(zoom = z)
+                        }
+                    }
+                    Text(if (zoom == 0) "whole" else if (zoom == 100) "fills" else "$zoom %", style = Fetch.type.meta, color = c.textSecondary, textAlign = TextAlign.End, modifier = Modifier.width(40.dp))
+                }
+                Text("Drag the photo in the sample to move it.", style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+            }
             SectionLabel("messages", Modifier.padding(top = 8.dp))
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 fun drop(f: (ChatLook) -> ChatLook) { trying = null; look(f) }
@@ -169,26 +207,60 @@ internal fun LookSheet(
     }
 }
 
-/** Two messages on the background, as they would stand in the chat. */
+/** The chat in small, in the shape it has on this screen, so that a photo is cut the same way. [onPlace] moves the photo; its last call says so. */
 @Composable
-private fun LookSample(background: String?, own: Boolean, look: ChatLook, style: BubbleStyle) {
+private fun LookSample(background: String?, own: Boolean, look: ChatLook, style: BubbleStyle, frame: Float, onPlace: ((Place, over: Boolean) -> Unit)?) {
     val c = Fetch.colors
     val paint = LocalChatPaint.current
     val minimal = style == BubbleStyle.MINIMAL
-    val shape = RoundedCornerShape(when (style) { BubbleStyle.ROUNDED -> 18.dp; BubbleStyle.SHARP -> 4.dp; BubbleStyle.MINIMAL -> 10.dp })
-    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(132.dp).clip(RoundedCornerShape(12.dp)).border(0.5.dp, c.stroke, RoundedCornerShape(12.dp)).testTag("look_sample")) {
-        ChatBackground(background, dim = if (own) look.dim else null)
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            val got = Modifier.clip(shape)
-            Text(
-                "Did you change something?", style = Fetch.type.body, color = paint.theirs?.text ?: c.text,
-                modifier = (paint.theirs?.let { got.background(it.brush) } ?: got.background(c.surfaceHigh).border(0.5.dp, c.stroke, shape)).padding(horizontal = 12.dp, vertical = 7.dp),
-            )
-            val sent = Modifier.align(Alignment.End).clip(shape)
-            Text(
-                "Maybe. Do you like it?", style = Fetch.type.body, color = paint.mine?.text ?: if (minimal) c.text else c.onAccent,
-                modifier = (paint.mine?.let { sent.background(it.brush) } ?: if (minimal) sent.background(c.surfaceHighest) else sent.background(blend(c.accent, c.accent2))).padding(horizontal = 12.dp, vertical = 7.dp),
-            )
+    val shape = RoundedCornerShape(when (style) { BubbleStyle.ROUNDED -> 11.dp; BubbleStyle.SHARP -> 3.dp; BubbleStyle.MINIMAL -> 7.dp })
+    val path = background?.takeIf { it.startsWith("image:") }?.removePrefix("image:")?.substringBefore("?v=")
+    val photo by produceState<IntSize?>(null, path) { value = path?.let { withContext(Dispatchers.IO) { val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(it, o); if (o.outWidth > 0 && o.outHeight > 0) IntSize(o.outWidth, o.outHeight) else null } } }
+    val now by rememberUpdatedState(look.place())
+    val place by rememberUpdatedState(onPlace)
+    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.heightIn(max = 250.dp).aspectRatio(frame.coerceIn(0.4f, 2.4f), matchHeightConstraintsFirst = frame < 1.2f).clip(RoundedCornerShape(12.dp)).border(0.5.dp, c.strokeStrong, RoundedCornerShape(12.dp)).testTag("look_sample")
+                .then(if (onPlace == null) Modifier else Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(); down.consume()
+                        var p = now
+                        // Kept as they are: rounded at every step, slow fingers would get nowhere.
+                        var x = p.x.toFloat(); var y = p.y.toFloat(); var zoom = p.zoom.toFloat()
+                        do {
+                            val e = awaitPointerEvent()
+                            val (pw, ph) = photo ?: continue
+                            val pan = e.calculatePan()
+                            zoom = (zoom * e.calculateZoom()).coerceIn(if (e.calculateZoom() == 1f) 0f else 1f, ChatLook.MAX_ZOOM.toFloat())
+                            val s = Place(zoom.roundToInt()).size(pw, ph, size.width.toFloat(), size.height.toFloat())
+                            val freeX = size.width - s.width; val freeY = size.height - s.height
+                            if (abs(freeX) > 1) x = (x + pan.x / freeX * 1000).coerceIn(0f, 1000f)
+                            if (abs(freeY) > 1) y = (y + pan.y / freeY * 1000).coerceIn(0f, 1000f)
+                            p = Place(zoom.roundToInt(), x.roundToInt(), y.roundToInt())
+                            place?.invoke(p, false)
+                            e.changes.forEach { it.consume() }
+                        } while (e.changes.any { it.pressed })
+                        place?.invoke(p, true)
+                    }
+                }.semantics { contentDescription = "The chat in small: drag to move the photo" }),
+        ) {
+            ChatBackground(background, dim = if (own) look.dim else null, place = if (own) look.place() else Place())
+            // The bars above and below lie on the picture there too.
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(0.1f).background(c.bg.copy(alpha = c.cover)))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.09f).background(c.bg.copy(alpha = c.cover)))
+            Column(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                val got = Modifier.widthIn(max = 150.dp).clip(shape)
+                fun Modifier.edge(p: BubblePaint?) = if (p?.dark == true) border(0.5.dp, c.stroke, shape) else this
+                Text(
+                    "Did you change something?", style = Fetch.type.meta, color = paint.theirs?.text ?: c.text,
+                    modifier = (paint.theirs?.let { got.background(it.brush).edge(it) } ?: got.background(c.surfaceHigh).border(0.5.dp, c.stroke, shape)).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                val sent = Modifier.align(Alignment.End).widthIn(max = 150.dp).clip(shape)
+                Text(
+                    "Do you like it?", style = Fetch.type.meta, color = paint.mine?.text ?: if (minimal) c.text else c.onAccent,
+                    modifier = (paint.mine?.let { sent.background(it.brush).edge(it) } ?: if (minimal) sent.background(c.surfaceHighest) else sent.background(blend(c.accent, c.accent2))).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }

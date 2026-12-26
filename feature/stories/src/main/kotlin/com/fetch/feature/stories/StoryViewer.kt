@@ -137,6 +137,8 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
         ?: daily?.let { d -> (d.friends + d.mine).firstNotNullOfOrNull { f -> f.ring.stories.firstOrNull { it.id == id } } }
     fun live(id: String) = find(id) != null
     val latest = find(story.id) ?: story
+    /** In the archive, and nobody else has it any more. */
+    val over = archive && (story.day ?: 0) < vm.today()
     val notes by remember(story.id) { vm.notes(story.id) }.collectAsStateWithLifecycle(emptyList())
     /** Null while closed. True: with the keyboard. */
     var comments by remember(story.id) { mutableStateOf(if (first == story.id && !archive) false else null) }
@@ -282,21 +284,23 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
                     if (!held) {
                         Head(ring, face, story, archive, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.statusBarsPadding()))
                         Foot(story, reading, { reading = !reading }, Modifier.align(Alignment.BottomCenter).then(if (wide) Modifier else Modifier.navigationBarsPadding())) {
-                            if (archive) {
-                                // Today's is still up. What it says there is on the page of today.
-                                if ((story.day ?: 0) < vm.today()) {
+                            if (ring.mine) {
+                                val seen by remember(story.id) { vm.viewers(story.id) }.collectAsStateWithLifecycle(emptyList())
+                                val hearts = seen.count { it.liked }
+                                if (!archive) Chip(if (seen.isEmpty()) "Nobody has seen it yet" else "Seen by ${seen.size}", FetchIcons.Eye) { viewers = true }
+                                // With an older version it was forgotten who saw it.
+                                else if (seen.isNotEmpty()) {
+                                    Chip("Seen by ${seen.size}", FetchIcons.Eye) { viewers = true }
+                                    if (hearts > 0) { Spacer(Modifier.width(6.dp)); Chip(if (hearts == 1) "1 heart" else "$hearts hearts", FetchIcons.HeartFull) { viewers = true } }
+                                } else if (over) {
                                     Icon(FetchIcons.Lock, null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(12.dp))
                                     Text("Only you can see it", style = Fetch.type.meta, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.padding(start = 6.dp))
                                 }
                                 Spacer(Modifier.weight(1f))
-                                IconBtn(FetchIcons.Trash, "Delete this photo", { deleting = true }, tint = Color.White)
-                            } else if (ring.mine) {
-                                val seen by remember(story.id) { vm.viewers(story.id) }.collectAsStateWithLifecycle(emptyList())
-                                Chip(if (seen.isEmpty()) "Nobody has seen it yet" else "Seen by ${seen.size}", FetchIcons.Eye) { viewers = true }
-                                Spacer(Modifier.weight(1f))
-                                if (latest.open) CommentsBtn(notes.size) { comments = false }
-                                if (story.day == null) IconBtn(FetchIcons.Plus, "Add another", onAdd, tint = Color.White)
-                                IconBtn(FetchIcons.Trash, "Delete this story", { deleting = true }, tint = Color.White)
+                                if (if (archive && over) notes.isNotEmpty() else latest.open) CommentsBtn(notes.size) { comments = false }
+                                if (archive) IconBtn(FetchIcons.Trash, "Delete this photo", { deleting = true }, tint = Color.White)
+                                else if (story.day == null) IconBtn(FetchIcons.Plus, "Add another", onAdd, tint = Color.White)
+                                if (!archive) IconBtn(FetchIcons.Trash, "Delete this story", { deleting = true }, tint = Color.White)
                                 if (viewers) FetchSheet({ viewers = false }) {
                                     Text(if (seen.isEmpty()) "Nobody has seen it yet" else "Seen by ${seen.size}", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                     if (seen.isEmpty()) Text("Friends who turned read receipts off aren't listed.", style = Fetch.type.small, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -321,7 +325,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
         }
         if (deleting && archive && (story.day ?: 0) < vm.today()) ConfirmDialog("Delete this photo?", "Nobody else has it any more, so it is gone for good. Your streak stays as it is.", "Delete", destructive = true, onConfirm = { deleting = false; vm.dropKept(story.id) { problem = it } }, onDismiss = { deleting = false })
         else if (deleting) ConfirmDialog(if (story.day == null) "Delete this story?" else "Delete this photo?", "It disappears for everybody who could see it." + if (story.day == vm.today()) " Today doesn't count for your streak unless you add another one before midnight." else if (story.day != null) " Its day doesn't count for your streak any more." else "", "Delete", destructive = true, onConfirm = { deleting = false; vm.drop(story.id) }, onDismiss = { deleting = false })
-        comments?.let { typing -> Comments(story, notes, vm, typing) { comments = null } }
+        comments?.let { typing -> Comments(story, notes, vm, typing, over) { comments = null } }
         problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
     }
 }

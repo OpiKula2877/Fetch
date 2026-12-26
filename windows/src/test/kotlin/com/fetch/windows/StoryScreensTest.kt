@@ -1,5 +1,9 @@
 package com.fetch.windows
 
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Offset
@@ -318,7 +322,7 @@ class StoryScreensTest {
             press("Delete this comment"); wait("taken back") { runBlocking { bruno.parts.stories.notes(bruno.moments().mine.ring.stories.single().id).first().isEmpty() } }
             escape(); escape(); wait("the viewer is closed") { !tagged("story_viewer") }
             assertFalse("only while it is open", Shield.up); shot("moments_seen_pc")
-            click("Delete"); waitText("Delete today's photo?"); last("Delete")
+            press("Delete today's photo"); waitText("Delete today's photo?"); last("Delete")
             waitText("No photo today yet"); assertEquals(6, runBlocking { ada.runOf(ada.me)!!.count })
             press("Back from photos of the day"); wait("closed") { !tagged("moments") }
         }
@@ -391,6 +395,37 @@ class StoryScreensTest {
             waitText("Alps"); waitText("Comments"); escape(); escape(); wait("closed") { !tagged("story_viewer") }
             ada.parts.stories.wanted.value = com.fetch.core.data.engine.MessagingEngine.MOMENTS
             waitText("No photo today yet")
+        }
+    }
+
+    /** What is drawn on that button, and whether any of it has a colour. The pictures of these people have none. */
+    private fun Stage.look(label: String): Pair<List<Int>, Boolean> {
+        val b = ui.onAllNodesWithContentDescription(label).onFirst().fetchSemanticsNode().boundsInRoot
+        val i = ui.captureToImage().toAwtImage()
+        val all = (b.top.toInt() until b.bottom.toInt()).flatMap { y -> (b.left.toInt() until b.right.toInt()).map { x -> i.getRGB(x, y) and 0xFFFFFF } }
+        return all to all.any { v -> val c = listOf(v shr 16, v shr 8 and 255, v and 255); c.max() - c.min() > 60 }
+    }
+
+    /** How many places changed so much that it can't be the stars far behind them. */
+    private fun changed(a: List<Int>, b: List<Int>) = a.zip(b).count { (x, y) -> listOf(16, 8, 0).any { kotlin.math.abs((x shr it and 255) - (y shr it and 255)) > 50 } }
+
+    @Test fun `a ring has a colour and moves until everything was seen`() = World().use { w ->
+        val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno"); val clara = w.account("Clara")
+        runBlocking {
+            befriend(ada, bruno); befriend(ada, clara)
+            bruno.post("Alps"); clara.post("One"); clara.post("Two"); clara.post("Three")
+            until("there") { ada.shows(bruno.me).size == 1 && ada.shows(clara.me).size == 3 }
+            ada.parts.stories.seen(ada.shows(clara.me).first().id)
+        }
+        stage(desk, 1000, 420, 2f) {
+            wait("the rings") { has("Bruno, new story") && has("Clara, new story") }; rest(900)
+            val before = look("Bruno, new story"); shot("halo_a"); assertTrue("green, as the accent is grey", before.second)
+            rest(700); val moved = changed(before.first, look("Bruno, new story").first); assertTrue("it moves: $moved", moved > 200); shot("halo_b")
+            runBlocking { ada.parts.settings.update { it.copy(accent = 0xFFA98BFF, accent2 = 0xFFFF7AB6) } }; rest(900); shot("halo_accent")
+            runBlocking { ada.parts.stories.seen(ada.shows(bruno.me).single().id) }
+            wait("seen") { has("Bruno, story") }; rest(900)
+            val after = look("Bruno, story"); assertFalse("no colour any more", after.second)
+            rest(700); val still = changed(after.first, look("Bruno, story").first); assertTrue("and it stands: $still", still < 20); shot("halo_seen")
         }
     }
 

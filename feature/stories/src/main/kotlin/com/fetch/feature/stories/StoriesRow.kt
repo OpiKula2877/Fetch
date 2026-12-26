@@ -32,13 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -141,7 +134,7 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
 }
 
-/** The way to the photos of the day, with the run we are in. Green while friends have one we haven't seen. */
+/** The way to the photos of the day, with the run we are in. It has a ring while friends have one we haven't seen. */
 @Composable
 private fun Daily(m: Moments, vm: StoriesViewModel, onClick: () -> Unit) {
     // It may stay on screen over midnight.
@@ -157,9 +150,9 @@ private fun Daily(m: Moments, vm: StoriesViewModel, onClick: () -> Unit) {
         }.combinedClickable(remember { MutableInteractionSource() }, null, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(60.dp).halo(if (fresh) listOf(true) else emptyList()), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.size(51.dp).clip(CircleShape).background(c.surfaceHigh).border(if (fresh) 2.dp else 0.5.dp, if (fresh) c.live else c.stroke, CircleShape),
+                Modifier.size(51.dp).clip(CircleShape).background(c.surfaceHigh).border(0.5.dp, c.stroke, CircleShape),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Icon(FetchIcons.Flame, null, tint = if (missing) c.textMuted else c.accent, modifier = Modifier.size(if (now > 0) 17.dp else 21.dp))
@@ -171,11 +164,10 @@ private fun Daily(m: Moments, vm: StoriesViewModel, onClick: () -> Unit) {
     }
 }
 
-/** A picture with a ring around it, one part for each story. */
+/** A picture with a ring around it, one part for each story, see [halo]. */
 @Composable
 private fun Ring(r: StoryRing, face: String, modifier: Modifier = Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = Fetch.colors
-    val bright = remember(c.accent, c.accent2) { c.accent2?.let { Brush.linearGradient(listOf(c.accent, it)) } ?: SolidColor(c.accent) }
     val what = when { r.mine && r.stories.isEmpty() -> "Add to your story"; r.fresh -> "${r.name}, new story"; else -> if (r.mine) r.name else "${r.name}, story" }
     Column(
         modifier.width(70.dp).clearAndSetSemantics {
@@ -185,18 +177,7 @@ private fun Ring(r: StoryRing, face: String, modifier: Modifier = Modifier, onHo
         }.combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = onHold, onClick = onClick).rightClick(onHold),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(60.dp).drawBehind {
-            val n = r.stories.size
-            if (n == 0) return@drawBehind
-            val w = 2.dp.toPx(); val side = size.minDimension - w
-            // Many stories leave no room for gaps as wide as those between two.
-            val gap = if (n == 1) 0f else (150f / n).coerceAtMost(14f)
-            val one = 360f / n
-            r.stories.forEachIndexed { i, s ->
-                val seen = s.seen || r.mine
-                drawArc(if (seen) SolidColor(c.strokeStrong) else bright, -90f + i * one + gap / 2, one - gap, false, Offset(w / 2, w / 2), Size(side, side), style = Stroke(if (seen) w * 0.75f else w, cap = StrokeCap.Round))
-            }
-        }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(60.dp).halo(r.stories.map { !it.seen && !r.mine }), contentAlignment = Alignment.Center) {
             Avatar(face, r.avatar, size = 51.dp)
             if (r.mine) Box(Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(c.bg).padding(2.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
                 Icon(FetchIcons.Plus, null, tint = c.onAccent, modifier = Modifier.size(10.dp))

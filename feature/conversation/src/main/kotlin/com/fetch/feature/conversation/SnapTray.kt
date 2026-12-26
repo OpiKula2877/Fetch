@@ -3,6 +3,7 @@ package com.fetch.feature.conversation
 import android.content.Context
 import android.net.Uri
 import com.fetch.core.data.MediaRepository
+import com.fetch.core.data.engine.MessagingEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,9 +23,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /** A photo on its way out, with what was drawn over it. */
-data class Shot(val uri: Uri, val lines: List<Line> = emptyList())
+data class Shot(val uri: Uri, val lines: List<Line> = emptyList(), /** Somebody's own file from the gallery, which stays where it is. */ val picked: Boolean = false)
 
-/** The photos taken in one chat. */
+/** The photos taken or chosen in one chat. */
 data class Tray(
     val shots: List<Shot> = emptyList(),
     /** Null until something is written, so that the words waiting in the chat can become the caption. */
@@ -36,12 +37,14 @@ data class Tray(
     val problem: String? = null,
     /** What the ones that came back were an answer to. */
     val replyTo: String? = null,
+    /** What they were to be sent as together, if some of them left already. */
+    val pack: String? = null,
 ) {
     enum class View { NONE, CAMERA, REVIEW }
 }
 
 /**
- * Photos from the camera until they are sent. They exist nowhere else, so they outlive a turned phone and a closed
+ * Photos until they are sent. Those from the camera exist nowhere else, so they outlive a turned phone and a closed
  * chat, and one that couldn't be sent comes back instead of being lost.
  */
 @Singleton
@@ -66,26 +69,28 @@ class SnapTray @Inject constructor(@ApplicationContext private val context: Cont
         gone.forEach(::delete)
     }
 
-    private fun delete(shot: Shot) { shot.uri.path?.let { File(it).delete() } }
+    private fun delete(shot: Shot) { if (!shot.picked) shot.uri.path?.let { File(it).delete() } }
 
     /** Sends everything in the tray, in the order it was taken. The caption goes under the last one. */
     fun send(chat: String, thread: String?, caption: String, replyTo: String?) {
         val t = tray(chat, thread)
         var all = emptyList<Shot>()
-        t.update { now -> all = now.shots; now.copy(shots = emptyList(), caption = null, view = Tray.View.NONE, leaving = now.leaving + now.shots.size, problem = null, replyTo = null) }
+        var before: String? = null
+        t.update { now -> all = now.shots; before = now.pack; now.copy(shots = emptyList(), caption = null, view = Tray.View.NONE, leaving = now.leaving + now.shots.size, problem = null, replyTo = null, pack = null) }
         if (all.isEmpty()) return
+        val pack = before ?: MessagingEngine.newId().takeIf { all.size > 1 }
         scope.launch {
             door.withLock {
                 all.forEachIndexed { i, shot ->
                     val answer = replyTo.takeIf { i == 0 }
                     val sent = runCatching {
                         val (jpeg, w, h) = finished(context, shot) ?: error("Couldn't read that image")
-                        media.sendJpeg(chat, jpeg, w, h, if (i == all.lastIndex) caption else "", answer, thread)
+                        media.sendJpeg(chat, jpeg, w, h, if (i == all.lastIndex) caption else "", answer, thread, pack)
                     }
                     sent.exceptionOrNull()?.let { e ->
                         if (e is CancellationException) throw e
                         val left = all.drop(i)
-                        t.update { it.copy(shots = left + it.shots, caption = it.caption ?: caption, view = if (it.view == Tray.View.CAMERA) it.view else Tray.View.REVIEW, leaving = it.leaving - left.size, problem = e.message ?: "Something went wrong", replyTo = answer) }
+                        t.update { it.copy(shots = left + it.shots, caption = it.caption ?: caption, view = if (it.view == Tray.View.CAMERA) it.view else Tray.View.REVIEW, leaving = it.leaving - left.size, problem = e.message ?: "Something went wrong", replyTo = answer, pack = pack) }
                         return@withLock
                     }
                     delete(shot)
@@ -97,6 +102,6 @@ class SnapTray @Inject constructor(@ApplicationContext private val context: Cont
 
     companion object {
         /** As many as fit into one go. A server takes more than thirty messages in ten seconds for a flood. */
-        const val MOST = 10
+        const val MOST = 20
     }
 }

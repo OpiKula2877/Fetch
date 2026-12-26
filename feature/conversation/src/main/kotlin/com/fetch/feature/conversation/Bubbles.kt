@@ -98,6 +98,8 @@ interface BubbleCallbacks {
     fun onOpenThread(m: Message)
     fun onRetry(m: Message)
     fun onOpenImage(file: File)
+    /** One of the photos sent together with [m], or all of them. */
+    fun onOpenPack(m: Message, at: Int?)
     fun onJumpTo(id: String)
     fun onToggleVoice(m: Message, file: File)
     fun onVote(m: Message, options: List<Int>)
@@ -117,6 +119,8 @@ fun MessageItem(
     progress: Float,
     highlighted: Boolean,
     cb: BubbleCallbacks,
+    /** Every message [m] stands for. */
+    all: List<Message> = listOf(m),
 ) {
     val c = Fetch.colors
     val haptics = LocalHapticFeedback.current
@@ -194,7 +198,7 @@ fun MessageItem(
                 Spacer(Modifier.width(4.dp))
                 Text("forwarded", style = Fetch.type.meta, color = c.textMuted)
             }
-            Bubble(m, pos, style, playing, progress, cb, Modifier.offset { bursts?.push(m.id)?.let { IntOffset((it.x * density).roundToInt(), (it.y * density).roundToInt()) } ?: IntOffset.Zero }.onGloballyPositioned { place = it.boundsInRoot() }.combinedClickable(
+            Bubble(m, all, pos, style, playing, progress, cb, Modifier.offset { bursts?.push(m.id)?.let { IntOffset((it.x * density).roundToInt(), (it.y * density).roundToInt()) } ?: IntOffset.Zero }.onGloballyPositioned { place = it.boundsInRoot() }.combinedClickable(
                 onClick = { if (m.state == DeliveryState.FAILED) cb.onRetry(m) },
                 onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); cb.onLongPress(m) },
             ).rightClick { cb.onLongPress(m) })
@@ -235,7 +239,7 @@ private fun shapeFor(mine: Boolean, pos: RunPosition, style: BubbleStyle): Shape
 }
 
 @Composable
-private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Boolean, progress: Float, cb: BubbleCallbacks, modifier: Modifier) {
+private fun Bubble(m: Message, all: List<Message>, pos: RunPosition, style: BubbleStyle, playing: Boolean, progress: Float, cb: BubbleCallbacks, modifier: Modifier) {
     val c = Fetch.colors
     val shape = shapeFor(m.mine, pos, style)
     val paint = LocalChatPaint.current.let { if (m.mine) it.mine else it.theirs }
@@ -261,7 +265,7 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
             .width(IntrinsicSize.Max) // children can then fill the widest line, so the time sits in the corner
             .clip(shape)
             .then(if (own != null) Modifier.background(own.brush) else if (onAccent) Modifier.background(blend(c.accent, c.accent2)) else Modifier.background(bg))
-            .then(if (own == null && (!m.mine || m.deleted || minimal) && !sticker) Modifier.border(0.5.dp, c.stroke, shape) else Modifier)
+            .then(if (own?.dark == true || own == null && (!m.mine || m.deleted || minimal) && !sticker) Modifier.border(0.5.dp, c.stroke, shape) else Modifier)
             .padding(if (isImage) 3.dp else 0.dp),
     ) {
         if (m.replyToId != null && !m.deleted) {
@@ -269,7 +273,7 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
         }
         when {
             m.deleted -> Text(
-                "message deleted",
+                if (all.size > 1) "${all.size} photos deleted" else "message deleted",
                 style = Fetch.type.small.copy(fontStyle = FontStyle.Italic),
                 color = c.textMuted,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -280,7 +284,7 @@ private fun Bubble(m: Message, pos: RunPosition, style: BubbleStyle, playing: Bo
             fx is Fx.Clip -> ClipBody(m, fx, fg, sub, playing, progress, cb)
             fx != null && fx.drawn -> EffectBody(m, fx, fg, sub)
             m.kind == MessageKind.VOICE -> VoiceBody(m, fg, sub, playing, progress, cb)
-            m.kind == MessageKind.IMAGE -> ImageBody(m, cb)
+            m.kind == MessageKind.IMAGE -> if (all.size > 1) PackBody(all, cb) { cb.onLongPress(m) } else ImageBody(m, cb)
             m.kind == MessageKind.POLL -> PollBody(m, fg, sub) { cb.onVote(m, it) }
             m.kind == MessageKind.STICKER -> StickerBody(m)
             m.title != null -> Text(m.title!!, style = Fetch.type.title, color = fg, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 9.dp))
@@ -465,6 +469,7 @@ private fun ClipBody(m: Message, fx: Fx.Clip, fg: Color, sub: Color, playing: Bo
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ImageBody(m: Message, cb: BubbleCallbacks) {
     val c = Fetch.colors
@@ -487,7 +492,7 @@ private fun ImageBody(m: Message, cb: BubbleCallbacks) {
             .aspectRatio(ratio)
             .clip(RoundedCornerShape(15.dp))
             .background(c.surfaceHighest)
-            .clickable(enabled = file != null) { file?.let(cb::onOpenImage) },
+            .combinedClickable(onClick = { file?.let(cb::onOpenImage) }, onLongClick = { cb.onLongPress(m) }),
         contentAlignment = Alignment.Center,
     ) {
         val img = image

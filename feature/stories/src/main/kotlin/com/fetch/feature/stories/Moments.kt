@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -177,13 +178,25 @@ private fun Mine(me: MomentFriend, vm: StoriesViewModel, run: StreakW?, photo: S
                 Spacer(Modifier.height(16.dp))
                 if (photo == null) FetchButton("Take a photo", onAdd, Modifier.fillMaxWidth(), icon = FetchIcons.Camera, enabled = adding)
                 else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FetchButton("Replace", onAdd, Modifier.weight(1f), secondary = true)
-                    FetchButton("Delete", onDelete, Modifier.weight(1f), secondary = true)
+                    // Words don't fit here on a narrow phone, or with larger text.
+                    Act(FetchIcons.Camera, "Take another photo instead", c.text, Modifier.weight(1f), onAdd)
+                    Act(FetchIcons.Trash, "Delete today's photo", c.danger, Modifier.weight(1f), onDelete)
                 }
             }
         }
         StreakFigures(now, run?.most ?: 0, run?.seen ?: 0, Modifier.padding(horizontal = 4.dp))
     }
+}
+
+/** A button that is a sign instead of a word. */
+@Composable
+private fun Act(icon: ImageVector, label: String, tint: Color, modifier: Modifier, onClick: () -> Unit) {
+    val c = Fetch.colors
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier.height(40.dp).clip(shape).background(c.surfaceHigh).border(0.5.dp, c.stroke, shape).clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = tint, modifier = Modifier.size(18.dp)) }
 }
 
 /** The way to our own photos of all days. */
@@ -241,7 +254,7 @@ private fun Colour(name: String, colour: Color, modifier: Modifier, onClick: () 
     }
 }
 
-/** Somebody with their streak. Green around the picture means there is a photo to open, and it fades once we have seen it. */
+/** Somebody with their streak. A ring around the picture means there is a photo to open, and it turns grey once we have seen it. */
 @Composable
 private fun Friend(f: MomentFriend, now: Int, onClick: () -> Unit) {
     val c = Fetch.colors
@@ -250,7 +263,7 @@ private fun Friend(f: MomentFriend, now: Int, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = photo != null, role = Role.Button, onClickLabel = "Open the photo of ${f.ring.name}", onClick = onClick).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(50.dp).then(if (photo != null) Modifier.border(2.dp, if (f.ring.fresh) c.live else c.live.copy(alpha = 0.4f), CircleShape) else Modifier), contentAlignment = Alignment.Center) { Avatar(f.ring.name, f.ring.avatar, size = 41.dp) }
+        Box(Modifier.size(50.dp).halo(if (photo != null) listOf(f.ring.fresh) else emptyList()), contentAlignment = Alignment.Center) { Avatar(f.ring.name, f.ring.avatar, size = 41.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(f.ring.name, style = Fetch.type.body, color = if (photo != null) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -259,7 +272,7 @@ private fun Friend(f: MomentFriend, now: Int, onClick: () -> Unit) {
                 style = Fetch.type.meta, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
             )
         }
-        if (now > 0) { Spacer(Modifier.width(10.dp)); Flame(now, if (photo != null) c.live else c.textMuted) }
+        if (now > 0) { Spacer(Modifier.width(10.dp)); Flame(now, if (photo != null) c.calling.first() else c.textMuted) }
         Spacer(Modifier.width(4.dp))
     }
 }

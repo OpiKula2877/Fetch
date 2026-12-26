@@ -191,7 +191,7 @@ class CallPresenter @Inject constructor(
 
     private suspend fun missed(r: CallRecord) {
         if (!settings.current().notificationsEnabled) return
-        val n = NotificationCompat.Builder(context, AndroidNotifier.CHANNEL_MESSAGES)
+        val n = NotificationCompat.Builder(context, AndroidNotifier.CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_fetch)
             .setContentTitle(if (r.video) "Missed video call" else "Missed call")
             .setContentText(r.callerName.ifEmpty { "Someone" } + " called you")

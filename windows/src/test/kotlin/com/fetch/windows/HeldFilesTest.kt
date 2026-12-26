@@ -35,6 +35,8 @@ class HeldFilesTest {
     @Test fun `settings and keys are kept although their files are being read`() = World().use { w ->
         val ada = w.account("Ada")
         runBlocking {
+            // The first change makes the file. On a busy computer nothing else may have done that yet.
+            ada.parts.settings.update { it.copy(sendTyping = !it.sendTyping) }
             hold(File(w.folder("Ada"), "files/datastore/fetch_settings.preferences_pb"), 500)
             ada.parts.settings.update { it.copy(notificationPreview = !it.notificationPreview) }
             val keys = w.folder("Ada").walk().filter { it.isFile && it.parentFile.name == "prefs" }.toList()
