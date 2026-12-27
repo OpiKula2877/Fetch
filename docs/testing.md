@@ -387,6 +387,14 @@ Problems this testing found, now fixed:
 
 Not verified: a real phone, its camera and microphone, how the sound goes with the picture, an archive with hundreds of photos in a backup, and a day that really passes on a phone.
 
+## Version 1.5.1, several photos at once (2026-12-27)
+
+- **Emulator**: six photos chosen in Android's own picker, looked at and sent in one go. They stand in the chat as one block of four with "+2", open into all six, and "Download" put all six into the gallery.
+- **Windows**: seven photos chosen in Fetch's own window arrive at the other account as one block, and are deleted together. The sample of a chat's look matches the chat, and message colours go down to black.
+- **All tests**: 331 unit tests, once more with the new version number. The day before, on the same code with the old number: 136 on Windows, 22 of the data layer, 19 of the interface and 4 of calls in the emulator. 22 of those on Windows, on photos, picking files, updates and older versions, ran again with the new number.
+
+Not verified: a real phone, and the release build with the installer, which weren't made yet.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.
