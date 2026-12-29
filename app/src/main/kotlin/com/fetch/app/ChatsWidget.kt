@@ -57,7 +57,7 @@ class ChatsWidget : AppWidgetProvider() {
                         return@forEachIndexed
                     }
                     v.setViewVisibility(face, View.VISIBLE)
-                    v.setImageViewBitmap(face, face(c))
+                    v.setImageViewBitmap(face, face(c.title, c.avatar, c.type == ConversationType.GROUP))
                     v.setTextViewText(name, c.title)
                     v.setTextViewText(line, (if (c.lastMessageMine) "You: " else "") + c.lastMessage.orEmpty())
                     v.setViewVisibility(count, if (c.unread > 0) View.VISIBLE else View.GONE)
@@ -70,13 +70,13 @@ class ChatsWidget : AppWidgetProvider() {
 
         private operator fun IntArray.component5() = this[4]
 
-        private fun face(c: Conversation): Bitmap {
-            val side = 96
+        /** A picture of somebody, or the first letters of the name. */
+        internal fun face(title: String, avatar: ByteArray?, group: Boolean, side: Int = 96, back: Int = 0xFF1E2024.toInt()): Bitmap {
             val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = 0xFF1E2024.toInt() }
-            val r = if (c.type == ConversationType.GROUP) side * 0.3f else side / 2f
-            val picture = c.avatar?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = back }
+            val r = if (group) side * 0.3f else side / 2f
+            val picture = avatar?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
             if (picture != null) {
                 val k = side / minOf(picture.width, picture.height).toFloat()
                 p.shader = BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
@@ -85,8 +85,8 @@ class ChatsWidget : AppWidgetProvider() {
             }
             canvas.drawRoundRect(0f, 0f, side.toFloat(), side.toFloat(), r, r, p)
             if (picture == null) {
-                p.color = 0xFFC9CBD1.toInt(); p.textSize = 32f; p.textAlign = Paint.Align.CENTER
-                canvas.drawText(c.title.filter { it.isLetterOrDigit() }.take(2).uppercase(), side / 2f, side / 2f - (p.ascent() + p.descent()) / 2, p)
+                p.color = 0xFFC9CBD1.toInt(); p.textSize = side / 3f; p.textAlign = Paint.Align.CENTER
+                canvas.drawText(title.filter { it.isLetterOrDigit() }.take(2).uppercase(), side / 2f, side / 2f - (p.ascent() + p.descent()) / 2, p)
             }
             return out
         }

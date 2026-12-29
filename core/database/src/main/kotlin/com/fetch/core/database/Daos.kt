@@ -92,6 +92,7 @@ data class ConversationRow(
     val unread: Int,
     val peerPresence: String?,
     val peerAvatar: ByteArray?,
+    val left: Boolean,
 )
 
 @Dao
@@ -101,7 +102,7 @@ interface ConversationDao {
         SELECT c.id, c.type, COALESCE(p.nickname, c.title) AS title, c.avatar, c.peerId, c.muted, c.pinned, c.disappearingSeconds, c.lastMessageAt,
             m.body AS lastBody, m.kind AS lastKind, m.mine AS lastMine, m.deleted AS lastDeleted, m.system AS lastSystem, m.fx AS lastFx,
             (SELECT COUNT(*) FROM messages u WHERE u.conversationId = c.id AND u.mine = 0 AND u.readAt IS NULL AND u.kind != 'SYSTEM') AS unread,
-            p.presence AS peerPresence, p.avatar AS peerAvatar
+            p.presence AS peerPresence, p.avatar AS peerAvatar, c.left
         FROM conversations c
         LEFT JOIN messages m ON m.id = (
             SELECT id FROM messages WHERE conversationId = c.id AND threadRootId IS NULL AND NOT (deleted = 1 AND fx IS 'bomb') ORDER BY createdAt DESC LIMIT 1

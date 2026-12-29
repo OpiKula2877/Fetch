@@ -38,9 +38,6 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.toSize
 import kotlin.math.exp
 
-/** A tap that still travels through the scene. */
-internal class Touch(val at: Offset, val born: Double)
-
 /**
  * What moves behind the app. There is one for the whole window, with one clock: each screen paints its own piece of
  * it, so they fit together and one screen can slide over another without a seam.
@@ -54,16 +51,14 @@ class SceneState internal constructor() {
     internal var plate by mutableFloatStateOf(0.85f)
     internal var size by mutableStateOf(Size.Zero)
     internal var origin by mutableStateOf(Offset.Zero)
-    /** Seconds as the scene counts them, and as a watch does. */
+    /** Seconds as the scene counts them. */
     internal var time by mutableDoubleStateOf(37.9)
-    internal var watch by mutableDoubleStateOf(0.0)
     /** How far lists were scrolled, following softly. */
     internal var drift by mutableFloatStateOf(0f)
     internal var scrolled = 0f
     /** The mouse, away from the middle, from -1 to 1. */
     internal var lean by mutableStateOf(Offset.Zero)
     internal var pointer = Offset.Zero
-    internal var touches by mutableStateOf(emptyList<Touch>())
     /** How many places show something that moves. Without any the clock rests, so the plain background costs nothing. */
     internal var shown by mutableIntStateOf(0)
 }
@@ -87,7 +82,7 @@ fun SceneHost(key: String, strength: Int, speed: Int, tinted: Boolean, plate: In
     SideEffect { set(s) }
     val moving = running && speed > 0 && s.shown > 0
     LaunchedEffect(moving, speed) {
-        if (!moving) { s.touches = emptyList(); return@LaunchedEffect }
+        if (!moving) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             beat(last / 1_000_000)
@@ -96,11 +91,9 @@ fun SceneHost(key: String, strength: Int, speed: Int, tinted: Boolean, plate: In
                 val by = ((now - last) / 1e9).coerceIn(0.0, 0.1)
                 last = now
                 s.time += by * speed / 100
-                s.watch += by
                 val soft = (1 - exp(-by * 7)).toFloat()
                 if (s.drift != s.scrolled) s.drift += (s.scrolled - s.drift) * soft
                 if (s.lean != s.pointer) s.lean += (s.pointer - s.lean) * (soft * 0.4f)
-                if (s.touches.isNotEmpty() && s.watch - s.touches.first().born > Waves.LAST) s.touches = s.touches.drop(1)
             }
         }
     }
@@ -114,7 +107,6 @@ fun SceneHost(key: String, strength: Int, speed: Int, tinted: Boolean, plate: In
             while (true) {
                 val e = awaitPointerEvent(PointerEventPass.Initial)
                 val at = e.changes.firstOrNull()?.position ?: continue
-                if (e.type == PointerEventType.Press) s.touches = (s.touches + Touch(at, s.watch)).takeLast(3)
                 if (e.type == PointerEventType.Move && !e.changes.first().pressed && size.width > 0) s.pointer = Offset(at.x / size.width * 2 - 1, at.y / size.height * 2 - 1)
             }
         }

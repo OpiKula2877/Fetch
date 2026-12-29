@@ -4,6 +4,9 @@ import com.fetch.core.designsystem.plated
 import com.fetch.core.designsystem.plate
 import com.fetch.core.designsystem.InSight
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.model.Rank
+import com.fetch.core.designsystem.RankMedal
+import androidx.compose.material3.Icon
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -132,9 +135,11 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     cutting?.let { src ->
         BannerEditor(src, avatar, name.ifBlank { "?" }, look, { part -> scope.launch { vm.cutBanner(src, part)?.let { banner = it }; cutting = null } }, { cutting = null })
     }
+    val run by vm.run.collectAsStateWithLifecycle()
+    val most = run?.most ?: 0
     // Exactly what contacts will see, updated with every tap below.
     InSight(Modifier.wide().testTag("profile_preview")) {
-        ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, draft ?: look, about = about, onPicture = { photo.launch(images) }, onBanner = { wide.launch(images) })
+        ProfileHeader(id, name.ifBlank { "?" }, avatar, Modifier.padding(bottom = 18.dp), banner, motion, draft ?: look, about = about, rank = Rank.of(most, look.rank), onPicture = { photo.launch(images) }, onBanner = { wide.launch(images) })
     }
     Spacer(Modifier.height(14.dp))
     Group {
@@ -148,8 +153,10 @@ internal fun ProfilePage(vm: SettingsViewModel) {
         ListRow("Save a banner template", subtitle = "A PNG that shows which part is used", icon = FetchIcons.Download, onClick = { template.launch("fetch-banner.png") })
         if (banner != null) ListRow("Remove banner", icon = FetchIcons.Close, onClick = { banner = null })
     }
-    val run by vm.run.collectAsStateWithLifecycle()
-    run?.let { s -> Group("photos of the day") { StreakFigures(vm.current(s), s.most, s.seen, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) } }
+    Group("photos of the day") {
+        run?.let { s -> StreakFigures(vm.current(s), s.most, s.seen, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), Rank.of(s.most, look.rank)) }
+        Ranks(most, look.rank) { look = look.copy(rank = it) }
+    }
     val framed = plated()
     Column(if (framed) Modifier.wide().plate().padding(horizontal = 10.dp, vertical = 12.dp) else Modifier.padding(bottom = 8.dp)) {
         FetchTextField(name, { name = it.take(40) }, label = "Name")
@@ -184,6 +191,35 @@ internal fun ProfilePage(vm: SettingsViewModel) {
     Note("Your profile goes to your contacts, end-to-end encrypted. Servers you're on get it too, except the banner.")
     Spacer(Modifier.height(16.dp))
     FetchButton("Save", { vm.saveProfile(name, about, IdentityRepository.Pictures(avatar, banner, motion), look) }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+}
+
+/** All ranks there are, those that somebody with a longest run of [most] can wear and those they can't yet. */
+@Composable
+private fun Ranks(most: Int, chosen: Int, onPick: (Int) -> Unit) {
+    val c = Fetch.colors
+    val mine = Rank.of(most, chosen)
+    val best = Rank.earned(most).lastOrNull()
+    var asked by remember { mutableStateOf<Rank?>(null) }
+    val at = rememberLazyListState()
+    // The days are known a moment after the page.
+    LaunchedEffect(most) { mine?.let { at.scrollToItem(it.ordinal) } }
+    LazyRow(state = at, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+        item { Tile("None", chosen == Rank.HIDDEN, { onPick(Rank.HIDDEN); asked = null }, size = DpSize(84.dp, 84.dp), what = "Rank") { Icon(FetchIcons.Close, null, tint = c.icon, modifier = Modifier.size(18.dp)) } }
+        items(Rank.entries) { r ->
+            val has = r.days <= most
+            Tile("${r.days} days", r == mine, { asked = r; if (has) onPick(if (r == best) Rank.HIGHEST else r.days) }, size = DpSize(84.dp, 84.dp), what = "Rank") { InSight { RankMedal(r, size = 72.dp, lit = has) } }
+        }
+    }
+    val about = asked ?: mine
+    Text(
+        when {
+            about == null -> if (best == null) "Your first rank comes with a streak of ${Rank.entries.first().days} days." else "Your profile shows no rank."
+            about.days <= most -> "${about.label}. ${about.line}" + if (about == best) " The next one takes its place by itself." else ""
+            about.secret -> "A secret, until your streak is ${about.days} days long."
+            else -> "${about.label}. Yours after ${about.days} days in a row."
+        },
+        style = Fetch.type.small, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 /** Large moving samples in a row. Only those in sight are drawn. */

@@ -107,7 +107,11 @@ internal fun FileBody(m: Message, fx: Fx.File, fg: Color, sub: Color, cb: Bubble
     val status = when (state.stage) {
         FileState.Stage.READY -> fileSize(a.size) + (a.durationMs?.let { " · ${clock(it)}" } ?: "")
         FileState.Stage.LOADING -> "${fileSize(state.done)} of ${fileSize(a.size)}" + (state.from?.let { " · from $it" } ?: "")
-        FileState.Stage.WAITING -> if (state.done > 0) "${fileSize(state.done)} of ${fileSize(a.size)} · waiting for someone who has it" else "waiting for someone who has it"
+        FileState.Stage.WAITING -> (if (state.done > 0) "${fileSize(state.done)} of ${fileSize(a.size)} · " else "") + when {
+            state.from == null -> "waiting for someone who has it"
+            state.noWay -> "no direct connection to ${state.from}, trying again"
+            else -> "connecting to ${state.from}"
+        }
         FileState.Stage.OFFERED -> fileSize(a.size) + (a.durationMs?.let { " · ${clock(it)}" } ?: "") + if (state.done > 0) " · paused" else ""
     }
     val action = if (ready) (if (video) FetchIcons.Play else kindIcon(a.mime)) else if (busy) FetchIcons.Close else FetchIcons.Download
@@ -150,7 +154,7 @@ private fun FileKnob(icon: ImageVector, label: String, part: Float?, fg: Color, 
     }
 }
 
-private fun kindIcon(mime: String): ImageVector = when {
+internal fun kindIcon(mime: String): ImageVector = when {
     mime.startsWith("image") -> FetchIcons.Image
     mime.startsWith("video") -> FetchIcons.Video
     mime.startsWith("audio") -> FetchIcons.Music

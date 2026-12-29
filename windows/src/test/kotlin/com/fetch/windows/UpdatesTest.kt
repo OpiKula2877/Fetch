@@ -46,6 +46,8 @@ class UpdatesTest {
         val asked = mutableListOf<String>()
         val ranges = mutableListOf<String?>()
         @Volatile var breakAt: Int? = null
+        /** So many bytes every tenth of a second. */
+        @Volatile var slow: Long? = null
         init {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -57,7 +59,7 @@ class UpdatesTest {
                     val from = range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
                     val answer = if (from > 0) MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes $from-${file.size - 1}/${file.size}") else MockResponse()
                     // A connection that breaks: less comes than was announced.
-                    return breakAt?.let { answer.setBody(okio.Buffer().write(file, from, it - from)) } ?: answer.setBody(okio.Buffer().write(file, from, file.size - from))
+                    return breakAt?.let { answer.setBody(okio.Buffer().write(file, from, it - from)) } ?: answer.setBody(okio.Buffer().write(file, from, file.size - from)).apply { slow?.let { throttleBody(it, 100, java.util.concurrent.TimeUnit.MILLISECONDS) } }
                 }
             }
             server.start()
@@ -205,6 +207,32 @@ class UpdatesTest {
                 click("Update"); wait("the installer") { ran.size == 1 }
             }
             assertFalse("a film on the whole screen isn't covered", News(Tones()) { false }.update(ada.id))
+        } finally { s.close(); home.deleteRecursively() }
+    }
+
+    /** How far it is can be seen in the settings, and nowhere else. */
+    @Test fun `the settings show how far a download is`() = World().use { w ->
+        val big = ByteArray(12_000_000) { (it * 7).toByte() }
+        val s = site(big, sign("9.0.0", big)).apply { slow = 120_000 }
+        val desk = w.desk("Ada"); val ada = desk.current.value!!
+        val at = "http://127.0.0.1:${s.server.port}/"
+        val home = kotlin.io.path.createTempDirectory("updates").toFile()
+        Updates.feed = "${at}latest"; Updates.home = at; Updates.key = pair.public.toHex(); Updates.installed = "1.2.0"; Updates.run = { }
+        Updates.open(home)
+        try {
+            stage(desk, 1000, 760) {
+                waitText("Messages")
+                val load = CoroutineScope(Dispatchers.IO).launch { ada.parts.updates.check(now = false, 0) }
+                wait("the download") { (Updates.state.value as? UpdateState.Loading)?.let { it.done > 0.05f } == true }
+                rest(400); assertFalse("quiet everywhere else", sees("Downloading", part = true) || sees(" %", part = true)); shot("update/loading_chats")
+                ui.runOnUiThread { keys.go(Paths.settings(SettingsPage.ROOT)) }
+                waitText("Downloading a new version"); assertTrue(sees(" %", part = true)); rest(400); shot("update/loading_root")
+                click("About"); waitText("Downloading Fetch 9.0.0"); waitText("left", part = true); rest(300); shot("update/loading_about")
+                assertTrue(sees("of 12.0 MB", part = true)); assertTrue(has("Download"))
+                val first = (Updates.state.value as UpdateState.Loading).done
+                wait("it goes on") { (Updates.state.value as? UpdateState.Loading)?.let { it.done > first } != false }
+                wait("the end", 40) { load.isCompleted }; waitText(UPDATE_READY); rest(300); shot("update/loading_ready")
+            }
         } finally { s.close(); home.deleteRecursively() }
     }
 }

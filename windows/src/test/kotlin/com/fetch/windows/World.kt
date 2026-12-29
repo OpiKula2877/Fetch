@@ -10,13 +10,14 @@ import java.io.File
 import java.nio.file.Files
 
 object Quiet : Notifier {
-    override fun message(conversationId: String, title: String, text: String, avatar: ByteArray?) = Unit
+    override fun message(conversationId: String, title: String, text: String, avatar: ByteArray?, thread: String?) = Unit
     override fun contactRequest(contactId: String, name: String) = Unit
     override fun joinRequest(serverId: String, serverName: String, name: String) = Unit
     override fun serverNews(serverId: String, title: String, text: String) = Unit
     /** What was said about stories and photos of the day. */
     val said = java.util.concurrent.CopyOnWriteArrayList<String>()
-    override fun story(id: String, title: String, text: String) { said += "$title: $text" }
+    override fun story(id: String, title: String, text: String, heart: Boolean) { said += "$title: $text" }
+    override fun cancelStory(id: String, hearts: Boolean) = Unit
     override fun cancel(conversationId: String) = Unit
     override fun cancelServer(serverId: String) = Unit
 }

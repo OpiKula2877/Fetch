@@ -313,7 +313,9 @@ class LinkHost @Inject constructor(
         c.mark = m.mark
         me?.let { if (it.mark != m.mark) c.tell(it) }
         settleRelays()
-        if (new) { changed.value++; files.again() }
+        if (new) changed.value++
+        // One that was away only for a moment wasn't missed here.
+        if (new || m.fresh) files.again()
         lookAround()
     }
 

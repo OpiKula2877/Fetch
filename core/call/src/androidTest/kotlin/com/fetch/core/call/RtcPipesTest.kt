@@ -43,7 +43,7 @@ class RtcPipesTest {
         val mine = java.util.concurrent.CopyOnWriteArrayList<Pipe>()
         val core: ShareCore = ShareCore(
             this, { to, s: PeerSignal -> phones.getValue(to.id).let { p -> p.scope.launch { p.core.onSignal(party.identity, s) } } },
-            { o, e -> pipes.open(o, e).also { mine += it } }, scope, patience = ShareCore.Patience(again = 1_000),
+            { _, o, e -> pipes.open(o, e).also { mine += it } }, scope, patience = ShareCore.Patience(again = 1_000),
         )
         init { phones[name] = this }
         override suspend fun sources(hash: String) = phones.values.filter { it !== this }.map { Shelf.Source(it.party, "") }

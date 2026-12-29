@@ -25,6 +25,9 @@ class TestRelay : AutoCloseable {
     private val listening = HashMap<WebSocket, HashMap<String, List<JsonObject>>>()
     /** Lets a test lose events on their way in. */
     @Volatile var drop: (JsonObject) -> Boolean = { false }
+    /** How long an event is on its way, in milliseconds. Real relays are far away. */
+    @Volatile var lag = 0L
+    private val post = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "slow relay").apply { isDaemon = true } }
     /** Lets a test turn new blobs away. */
     @Volatile var full = false
     /** What time the media server says it is. Null: nothing. */
@@ -66,7 +69,7 @@ class TestRelay : AutoCloseable {
                         webSocket.send(buildJsonArray { add(JsonPrimitive("OK")); add(JsonPrimitive(id)); add(JsonPrimitive(true)); add(JsonPrimitive("")) }.toString())
                         if (drop(e) || events.any { it["id"] == e["id"] }) return
                         if (e.getValue("kind").jsonPrimitive.int !in 20_000..29_999) events += e
-                        listening.forEach { (w, subs) -> subs.forEach { (sub, filters) -> if (filters.any { fits(it, e) }) w.send(event(sub, e)) } }
+                        listening.forEach { (w, subs) -> subs.forEach { (sub, filters) -> if (filters.any { fits(it, e) }) carry(w, event(sub, e)) } }
                     }
                     "REQ" -> {
                         val sub = m[1].jsonPrimitive.content
@@ -82,6 +85,8 @@ class TestRelay : AutoCloseable {
         }
     }
 
+    private fun carry(to: WebSocket, text: String) { if (lag == 0L) to.send(text) else post.schedule({ to.send(text) }, lag, java.util.concurrent.TimeUnit.MILLISECONDS) }
+
     private fun event(sub: String, e: JsonObject) = JsonArray(listOf(JsonPrimitive("EVENT"), JsonPrimitive(sub), e)).toString()
 
     private fun fits(f: JsonObject, e: JsonObject): Boolean = f.all { (k, v) ->
@@ -96,5 +101,5 @@ class TestRelay : AutoCloseable {
         }
     }
 
-    override fun close() { runCatching { server.shutdown() } }
+    override fun close() { post.shutdownNow(); runCatching { server.shutdown() } }
 }

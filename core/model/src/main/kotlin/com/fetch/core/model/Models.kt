@@ -42,6 +42,8 @@ data class ProfileLook(
     val effect: ProfileEffect = ProfileEffect.NONE,
     /** Key of the pattern or creature in the banner. Empty is the pattern everybody starts with. */
     val banner: String = "",
+    /** Days of the [Rank] they picked, [Rank.HIGHEST] or [Rank.HIDDEN]. */
+    val rank: Int = Rank.HIGHEST,
 ) {
     val plain: Boolean get() = this == ProfileLook()
 }
@@ -92,8 +94,10 @@ data class Conversation(
     val peerId: String?,
     val typing: List<String> = emptyList(),
     val presence: PresenceStatus? = null,
+    /** A group we are no longer in. */
+    val left: Boolean = false,
 ) {
-    override fun equals(other: Any?) = other is Conversation && other.id == id && other.title == title &&
+    override fun equals(other: Any?) = other is Conversation && other.left == left && other.id == id && other.title == title &&
         other.lastMessage == lastMessage && other.lastMessageAt == lastMessageAt && other.unread == unread &&
         other.muted == muted && other.pinned == pinned && other.typing == typing && other.presence == presence &&
         other.disappearingSeconds == disappearingSeconds && other.avatar.contentEqualsNullable(avatar)

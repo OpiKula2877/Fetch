@@ -17,9 +17,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.lerp
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -30,52 +28,25 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** How a tap spreads: a ring that pushes things outwards as it passes. */
-internal object Waves {
-    const val LAST = 1.7
-    private const val PACE = 430f
-    private const val WIDE = 74f
-
-    /** Force of a wave [away] dp from where it began, [age] seconds ago: 0 to 1. */
-    fun force(away: Float, age: Float): Float {
-        if (age < 0 || age > LAST) return 0f
-        val gap = abs(away - age * PACE) / WIDE
-        return if (gap >= 1) 0f else (1 - gap) * (1 - gap) * (1 - age / LAST.toFloat())
-    }
-}
-
 /** Shapes and buffers one surface needs again for each picture. */
 internal class SceneKit {
     private var grid = FloatArray(0)
 
     fun DrawScope.scene(p: Preset, world: Size, s: SceneState, c: FetchColors, ink: Color?, power: Float, still: Boolean) {
-        val touches = if (still) emptyList() else s.touches
         val drift = if (still) 0f else s.drift
         val lean = if (still) Offset.Zero else s.lean
         when (p) {
-            Preset.SPACE -> space(world, s.time, s.watch, touches, drift, lean, c, ink, power)
-            Preset.LEAF -> leaves(world, s.time, s.watch, touches, drift, lean, ink ?: Color(0xFF74B86C), power)
-            Preset.LINKS -> links(world, s.time, s.watch, touches, lean, ink ?: Color(0xFFD5DCEA), power)
-            Preset.CONTOURS -> contours(world, s.time, s.watch, touches, drift, ink ?: Color(0xFFB4BFD2), power)
-            Preset.SHOWER -> shower(world, s.time, s.watch, touches, lean, ink ?: Color(0xFFBECBE0), power)
+            Preset.SPACE -> space(world, s.time, drift, lean, c, ink, power)
+            Preset.LEAF -> leaves(world, s.time, drift, lean, ink ?: Color(0xFF74B86C), power)
+            Preset.LINKS -> links(world, s.time, lean, ink ?: Color(0xFFD5DCEA), power)
+            Preset.CONTOURS -> contours(world, s.time, drift, ink ?: Color(0xFFB4BFD2), power)
+            Preset.SHOWER -> shower(world, s.time, lean, ink ?: Color(0xFFBECBE0), power)
             Preset.MOIRE -> moire(world, s.time, lean, ink ?: Color(0xFFDCE2EE), power)
             else -> Unit
         }
     }
 
-    /** Where a point goes while waves pass it. */
-    private fun DrawScope.pushed(x: Float, y: Float, watch: Double, touches: List<Touch>, by: Float): Offset {
-        var dx = 0f; var dy = 0f
-        for (t in touches) {
-            val ox = x - t.at.x; val oy = y - t.at.y
-            val away = hypot(ox, oy).coerceAtLeast(1f)
-            val f = Waves.force(away / density, (watch - t.born).toFloat()) * by * density / away
-            dx += ox * f; dy += oy * f
-        }
-        return Offset(x + dx, y + dy)
-    }
-
-    private fun DrawScope.space(world: Size, time: Double, watch: Double, touches: List<Touch>, drift: Float, lean: Offset, c: FetchColors, ink: Color?, power: Float) {
+    private fun DrawScope.space(world: Size, time: Double, drift: Float, lean: Offset, c: FetchColors, ink: Color?, power: Float) {
         val d = density
         val w = world.width; val h = world.height
         val star = ink ?: Color(0xFFF2F5FF)
@@ -91,7 +62,7 @@ internal class SceneKit {
             val y = wrap(noise(i, 3) * h + drift * near * 0.16f - lean.y * near * 12 * d, h)
             val glow = 0.78f + 0.22f * sin(time * (0.5 + z) + i).toFloat()
             val colour = if (ink != null) star else if (i % 7 == 0) Color(0xFFFFE3C4) else if (i % 5 == 0) Color(0xFFBBD0FF) else star
-            drawCircle(colour.copy(alpha = ((0.13f + 0.72f * near) * glow * power).coerceIn(0f, 1f)), (0.45f + 0.95f * near) * d, pushed(x, y, watch, touches, 6 + 16 * near))
+            drawCircle(colour.copy(alpha = ((0.13f + 0.72f * near) * glow * power).coerceIn(0f, 1f)), (0.45f + 0.95f * near) * d, Offset(x, y))
         }
 
         // The edge of a planet. Its night side hides the stars, only the rim catches light.
@@ -120,7 +91,7 @@ internal class SceneKit {
         }
     }
 
-    private fun DrawScope.leaves(world: Size, time: Double, watch: Double, touches: List<Touch>, drift: Float, lean: Offset, ink: Color, power: Float) {
+    private fun DrawScope.leaves(world: Size, time: Double, drift: Float, lean: Offset, ink: Color, power: Float) {
         val d = density
         val cell = 122 * d
         val columns = ceil(world.width / cell).toInt() + 1
@@ -134,17 +105,16 @@ internal class SceneKit {
                 val big = when (kind) { 2 -> 27f; 6 -> 25f; else -> 34f + 17f * noise(n, 2) } * d
                 val x = (i + (if (r % 2 == 0) 0.1f else 0.6f) + (noise(n, 3) - 0.5f) * 0.3f) * cell - lean.x * big * 0.18f
                 val y = wrap(r * cell * 0.72f + (noise(n, 4) - 0.5f) * 22 * d - (time * 3.2 * d).toFloat() + drift * 0.1f * (0.5f + noise(n, 2)), tall) - cell * 0.5f
-                val at = pushed(x, y, watch, touches, 20f)
                 val sway = (noise(n, 5) - 0.5f) * 58 + 8 * sin(time * 0.42 + n).toFloat()
                 val alpha = ((0.2f + 0.22f * noise(n, 6)) * power).coerceAtMost(1f)
                 val stamp = Stamps.of(if (kind == 2 || kind == 6) kind else 0, big / d, d)
                 val fit = big / stamp.big; val half = stamp.image.width / 2f
-                withTransform({ translate(at.x, at.y); rotate(sway, Offset.Zero); scale(fit, fit, Offset.Zero) }) { drawImage(stamp.image, Offset(-half, -half), alpha = alpha, colorFilter = colour) }
+                withTransform({ translate(x, y); rotate(sway, Offset.Zero); scale(fit, fit, Offset.Zero) }) { drawImage(stamp.image, Offset(-half, -half), alpha = alpha, colorFilter = colour) }
             }
         }
     }
 
-    private fun DrawScope.links(world: Size, time: Double, watch: Double, touches: List<Touch>, lean: Offset, ink: Color, power: Float) {
+    private fun DrawScope.links(world: Size, time: Double, lean: Offset, ink: Color, power: Float) {
         val d = density
         val w = world.width; val h = world.height
         val count = (w * h / (d * d) / 6000f).toInt().coerceIn(18, 120)
@@ -155,8 +125,7 @@ internal class SceneKit {
             val far = (34 + 44 * noise(i, 3)) * d
             val x = w * (1.1f * spread(i + 1, 2) - 0.05f) + far * sin(time * (0.05 + 0.06 * noise(i, 1)) + i * 2.4).toFloat() - lean.x * noise(i, 4) * 14 * d
             val y = h * (1.1f * spread(i + 1, 3) - 0.05f) + far * cos(time * (0.05 + 0.06 * noise(i, 2)) + i * 1.7).toFloat() - lean.y * noise(i, 4) * 14 * d
-            val at = pushed(x, y, watch, touches, 24f)
-            grid[i * 2] = at.x; grid[i * 2 + 1] = at.y
+            grid[i * 2] = x; grid[i * 2 + 1] = y
         }
         for (i in 0 until count) for (j in 0 until i) {
             val dx = grid[i * 2] - grid[j * 2]; val dy = grid[i * 2 + 1] - grid[j * 2 + 1]
@@ -172,7 +141,7 @@ internal class SceneKit {
     }
 
     /** Lines of equal height over a land that slowly changes, found the way maps are drawn: square by square. */
-    private fun DrawScope.contours(world: Size, time: Double, watch: Double, touches: List<Touch>, drift: Float, ink: Color, power: Float) {
+    private fun DrawScope.contours(world: Size, time: Double, drift: Float, ink: Color, power: Float) {
         val d = density
         val cell = max(15 * d, sqrt(world.width * world.height / 4200f))
         val columns = ceil(world.width / cell).toInt() + 1
@@ -181,8 +150,7 @@ internal class SceneKit {
         val t = time.toFloat() % 100_000f
         for (r in 0 until rows) for (i in 0 until columns) {
             val x = i * cell / d / 100f; val y = (r * cell - drift * 0.12f) / d / 100f
-            var z = sin(x * 0.95f + t * 0.055f) + sin(y * 0.8f - t * 0.043f + x * 0.35f) + 0.7f * sin((x + y) * 0.62f + t * 0.031f) + 0.6f * sin(hypot(x - 2.6f, y - 4.4f) * 1.25f - t * 0.06f)
-            for (k in touches) z += 0.55f * Waves.force(hypot(i * cell - k.at.x, r * cell - k.at.y) / d, (watch - k.born).toFloat())
+            val z = sin(x * 0.95f + t * 0.055f) + sin(y * 0.8f - t * 0.043f + x * 0.35f) + 0.7f * sin((x + y) * 0.62f + t * 0.031f) + 0.6f * sin(hypot(x - 2.6f, y - 4.4f) * 1.25f - t * 0.06f)
             grid[r * columns + i] = z
         }
         val step = 0.3f
@@ -209,7 +177,7 @@ internal class SceneKit {
         }
     }
 
-    private fun DrawScope.shower(world: Size, time: Double, watch: Double, touches: List<Touch>, lean: Offset, ink: Color, power: Float) {
+    private fun DrawScope.shower(world: Size, time: Double, lean: Offset, ink: Color, power: Float) {
         val d = density
         val w = world.width; val h = world.height
         val wind = 0.07f + lean.x * 0.05f
@@ -228,7 +196,6 @@ internal class SceneKit {
             val near = noise(i, k + 40)
             ring(Offset(noise(i, k + 20) * w, h * (0.8f + 0.2f * near)), u, (12 + 30 * near) * d, ink, 0.42f * power)
         }
-        for (t in touches) { val u = ((watch - t.born) / Waves.LAST).toFloat(); if (u in 0f..1f) repeat(2) { ring(t.at, (u * (1 + it * 0.4f)).coerceAtMost(1f), 92 * d, ink, 0.5f * power) } }
     }
 
     private fun DrawScope.ring(at: Offset, u: Float, wide: Float, ink: Color, alpha: Float) {

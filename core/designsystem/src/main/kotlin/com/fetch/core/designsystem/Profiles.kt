@@ -67,6 +67,7 @@ import com.fetch.core.model.PictureFrame
 import com.fetch.core.model.PresenceStatus
 import com.fetch.core.model.ProfileEffect
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.model.Rank
 import kotlin.math.PI
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -476,6 +477,8 @@ fun ProfileHeader(
     line: String? = null,
     about: String = "",
     nameColors: Pair<Color, Color?>? = null,
+    /** What their photos of the day made of them. */
+    rank: Rank? = null,
     onPicture: (() -> Unit)? = null,
     onBanner: (() -> Unit)? = null,
     below: @Composable ColumnScope.() -> Unit = {},
@@ -505,6 +508,7 @@ fun ProfileHeader(
             Column(Modifier.plateAround(), horizontalAlignment = Alignment.CenterHorizontally) {
                 NameText(name, Fetch.type.display, first = first, second = second)
                 if (line != null) { Spacer(Modifier.height(3.dp)); Text(line, style = Fetch.type.meta, color = c.textMuted) }
+                if (rank != null) { Spacer(Modifier.height(9.dp)); RankTag(rank) }
                 if (about.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Text(about, style = Fetch.type.small, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)

@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,29 +98,36 @@ fun ForwardSheet(targets: Flow<List<Target>>, onSend: (List<Target>) -> Unit, on
     val all by targets.collectAsState(emptyList())
     val picked = remember { mutableStateListOf<String>() }
     var query by remember { mutableStateOf("") }
-    val shown = all.filter { t -> query.isBlank() || t.title.contains(query.trim(), true) || t.place?.contains(query.trim(), true) == true }
     FetchSheet(onDismiss = onDismiss) {
         Column(Modifier.imePadding()) {
             Text("Forward to", style = Fetch.type.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             FetchTextField(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), placeholder = "Search chats and rooms")
-            LazyColumn(Modifier.heightIn(max = 380.dp).testTag("forward_list")) {
-                items(shown, key = { it.id }) { t ->
-                    val on = t.id in picked
-                    Row(Modifier.fillMaxWidth().clickable { if (on) picked -= t.id else if (picked.size < 10) picked += t.id }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (t.type == ConversationType.SELF) Box(Modifier.size(34.dp).clip(CircleShape).background(c.surfaceHighest), contentAlignment = Alignment.Center) { Icon(FetchIcons.Bookmark, null, tint = c.text, modifier = Modifier.size(16.dp)) }
-                        else Avatar(t.place ?: t.title, t.avatar, size = 34.dp, square = t.type != ConversationType.DIRECT)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (t.type == ConversationType.ROOM) "# ${t.title}" else t.title, style = Fetch.type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (t.place != null) Text(t.place, style = Fetch.type.meta, color = c.textMuted, maxLines = 1)
-                        }
-                        Box(Modifier.size(20.dp).clip(CircleShape).background(if (on) c.accent else c.surface).border(0.5.dp, if (on) c.accent else c.strokeStrong, CircleShape), contentAlignment = Alignment.Center) {
-                            if (on) Icon(FetchIcons.Check, "Picked", tint = c.onAccent, modifier = Modifier.size(11.dp))
-                        }
-                    }
+            TargetList(all, query, picked, "forward_list", Modifier.heightIn(max = 380.dp))
+            FetchButton(if (picked.size > 1) "Send to ${picked.size}" else "Send", { onSend(all.filter { it.id in picked }) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), enabled = picked.isNotEmpty())
+        }
+    }
+}
+
+/** Chats to tick, up to ten of them. */
+@Composable
+internal fun TargetList(all: List<Target>, query: String, picked: SnapshotStateList<String>, tag: String, modifier: Modifier) {
+    val c = Fetch.colors
+    val shown = all.filter { t -> query.isBlank() || t.title.contains(query.trim(), true) || t.place?.contains(query.trim(), true) == true }
+    LazyColumn(modifier.testTag(tag)) {
+        items(shown, key = { it.id }) { t ->
+            val on = t.id in picked
+            Row(Modifier.fillMaxWidth().clickable { if (on) picked -= t.id else if (picked.size < 10) picked += t.id }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (t.type == ConversationType.SELF) Box(Modifier.size(34.dp).clip(CircleShape).background(c.surfaceHighest), contentAlignment = Alignment.Center) { Icon(FetchIcons.Bookmark, null, tint = c.text, modifier = Modifier.size(16.dp)) }
+                else Avatar(t.place ?: t.title, t.avatar, size = 34.dp, square = t.type != ConversationType.DIRECT)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (t.type == ConversationType.ROOM) "# ${t.title}" else t.title, style = Fetch.type.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (t.place != null) Text(t.place, style = Fetch.type.meta, color = c.textMuted, maxLines = 1)
+                }
+                Box(Modifier.size(20.dp).clip(CircleShape).background(if (on) c.accent else c.surface).border(0.5.dp, if (on) c.accent else c.strokeStrong, CircleShape), contentAlignment = Alignment.Center) {
+                    if (on) Icon(FetchIcons.Check, "Picked", tint = c.onAccent, modifier = Modifier.size(11.dp))
                 }
             }
-            FetchButton(if (picked.size > 1) "Send to ${picked.size}" else "Send", { onSend(all.filter { it.id in picked }) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), enabled = picked.isNotEmpty())
         }
     }
 }

@@ -36,10 +36,11 @@ object Paths {
 
 /** Where a notification leads. */
 sealed interface Goal {
-    data class Chat(val id: String) : Goal
+    /** [thread]: the message its thread is under. [at]: the message to open it at. */
+    data class Chat(val id: String, val thread: String? = null, val at: String? = null) : Goal
     data class Server(val id: String) : Goal
     data object Contacts : Goal
     data object Update : Goal
-    /** One of our stories, or MessagingEngine.MOMENTS. */
-    data class Story(val id: String) : Goal
+    /** As in [com.fetch.core.data.Wanted]. */
+    data class Story(val id: String, val hearts: Boolean = false) : Goal
 }

@@ -144,7 +144,8 @@ class MediaRepository @Inject constructor(
     private val filesDir: File get() = File(dir, "files").apply { mkdirs() }
     private fun home(hash: String, name: String) = File(File(filesDir, hash.take(40)), safeName(name))
 
-    private fun describe(uri: Uri): Pair<String, Long> {
+    /** Its name and how big it says it is, or 0. */
+    fun describe(uri: Uri): Pair<String, Long> {
         val row = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) (c.getString(0) ?: "file") to (if (c.isNull(1)) 0L else c.getLong(1)) else null
@@ -200,14 +201,14 @@ class MediaRepository @Inject constructor(
         db.files().upsert(FileEntity(root, file.name, body.mime, body.size, "READY", file.absolutePath, body.size, messageId, conversationId, System.currentTimeMillis()))
     }
 
-    /** Puts the file of a message on the list of things to get. */
-    suspend fun wantFile(messageId: String) = withContext(Dispatchers.IO) {
+    /** Puts the file of a message on the list of things to get, unless it is bigger than [most]. */
+    suspend fun wantFile(messageId: String, most: Long = Pieces.MAX_FILE) = withContext(Dispatchers.IO) {
         val m = messages.get(messageId) ?: throw FetchMediaException("That message is gone")
         val hash = m.fxRef ?: throw FetchMediaException("There is no file in that message")
         val a = AttachmentCodec.decode(m.attachmentJson) ?: return@withContext
         val known = db.files().get(hash)
         if (known?.state == "READY" && known.path?.let { File(it).exists() } == true) return@withContext
-        if (a.size <= 0 || a.size > Pieces.MAX_FILE) throw FetchMediaException("That file can't be loaded")
+        if (a.size <= 0 || a.size > most) throw FetchMediaException("That file can't be loaded")
         if (dir.usableSpace < a.size - (known?.done ?: 0) + SPARE) throw FetchMediaException("There isn't enough free space for it")
         db.files().upsert(FileEntity(hash, safeName(a.caption.ifEmpty { "file" }), a.mime, a.size, "WAITING", null, known?.takeIf { it.state != "READY" }?.done ?: 0, messageId, m.conversationId, System.currentTimeMillis()))
     }

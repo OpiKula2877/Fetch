@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.EmptyState
@@ -55,6 +56,7 @@ fun ContactsTab(
 ) {
     val lists by vm.lists.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.messages.collect(onShowMessage) }
+    LifecycleResumeEffect(lists.incoming.size) { vm.sawRequests(); onPauseOrDispose { } }
     val c = Fetch.colors
     if (lists.loaded && lists.accepted.isEmpty() && lists.incoming.isEmpty() && lists.outgoing.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.Center) {

@@ -199,9 +199,8 @@ class CallPresenter @Inject constructor(
             .setWhen(r.startedAt).setShowWhen(true)
             .setContentIntent(notifier.openApp(r.conversationId))
             .setAutoCancel(true)
-            .build()
         // Tagged per chat, so opening the chat clears it.
-        runCatching { notifier.manager.notify(MISSED, r.conversationId.hashCode(), n) }
+        notifier.post(MISSED, r.conversationId.hashCode(), AndroidNotifier.CHATS, n)
     }
 
     companion object {

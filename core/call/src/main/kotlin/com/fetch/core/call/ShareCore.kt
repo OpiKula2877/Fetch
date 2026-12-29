@@ -64,6 +64,9 @@ interface Shelf {
 /** Who a file is coming from right now. */
 data class Loading(val from: String)
 
+/** Somebody has the file, but there is no connection yet. [failed]: it was tried, and didn't work. */
+data class Reaching(val whom: String, val failed: Boolean)
+
 /**
  * Passing files on. The one who wants a file asks around in its chat ("who has it?"), takes the first who answers,
  * opens a direct connection and gets the pieces in order. Every piece is checked against the fingerprint in the
@@ -72,7 +75,7 @@ data class Loading(val from: String)
 class ShareCore(
     private val shelf: Shelf,
     private val send: suspend (Party, PeerSignal) -> Unit,
-    private val open: (offerer: Boolean, PipeEvents) -> Pipe,
+    private val open: (with: Party, offerer: Boolean, PipeEvents) -> Pipe,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val patience: Patience = Patience(),
@@ -99,7 +102,7 @@ class ShareCore(
         private val waiting = mutableListOf<IceW>()
         private var described = false
         private var sending: Job? = null
-        val pipe = open(offerer, this)
+        val pipe = open(with, offerer, this)
 
         override fun candidate(ice: IceW) { scope.launch { waiting += ice; flush() } }
         override fun open() { opened.complete(true) }
@@ -135,6 +138,8 @@ class ShareCore(
 
     private val _loading = MutableStateFlow<Map<String, Loading>>(emptyMap())
     val loading: StateFlow<Map<String, Loading>> = _loading.asStateFlow()
+    private val _reaching = MutableStateFlow<Map<String, Reaching>>(emptyMap())
+    val reaching: StateFlow<Map<String, Reaching>> = _reaching.asStateFlow()
     /** Files we are passing on at the moment. */
     val giving: Int get() = gifts.size
 
@@ -146,7 +151,7 @@ class ShareCore(
         val f = Fetch(hash)
         fetches[hash] = f
         f.job = scope.launch {
-            try { run(f) } finally { withContext(NonCancellable) { f.pull?.shut(); fetches.remove(hash, f); _loading.update { it - hash } } }
+            try { run(f) } finally { withContext(NonCancellable) { f.pull?.shut(); fetches.remove(hash, f); _loading.update { it - hash }; _reaching.update { it - hash } } }
         }
     }
 
@@ -158,10 +163,17 @@ class ShareCore(
     private suspend fun run(f: Fetch) {
         var pause = patience.again
         val bad = HashSet<String>()
+        var late: Shelf.Source? = null
         while (true) {
-            val source = f.offers.tryReceive().getOrNull() ?: ask(f, bad)
+            val source = late ?: f.offers.tryReceive().getOrNull() ?: ask(f, bad)
+            late = null
             if (source == null) {
-                select { f.wake.onReceive { pause = patience.again }; onTimeout(pause) { pause = (pause * 2).coerceAtMost(patience.longest) } }
+                // An answer may take longer than we wait for it, or come much later, once somebody has the file again.
+                late = select {
+                    f.offers.onReceive { it }
+                    f.wake.onReceive { pause = patience.again; null }
+                    onTimeout(pause) { pause = (pause * 2).coerceAtMost(patience.longest); null }
+                }
                 continue
             }
             if (source.party.id in bad) continue
@@ -192,9 +204,15 @@ class ShareCore(
         val part = shelf.part(f.hash) ?: return Outcome.UNWANTED
         val side = Side(UUID.randomUUID().toString().take(13), source.party, f.hash, source.conversation, true)
         f.pull = side
+        // Trying once more doesn't make it look better than it is.
+        _reaching.update { it + (f.hash to Reaching(source.party.name, it[f.hash]?.let { r -> r.failed && r.whom == source.party.name } == true)) }
         try {
             side.describe(true, side.pipe.offer())
-            if (withTimeoutOrNull(patience.connect) { side.opened.await() } != true) return Outcome.LOST
+            if (withTimeoutOrNull(patience.connect) { side.opened.await() } != true) {
+                _reaching.update { it + (f.hash to Reaching(source.party.name, true)) }
+                return Outcome.LOST
+            }
+            _reaching.update { it - f.hash }
             _loading.update { it + (f.hash to Loading(source.party.name)) }
             return receive(side, f.hash, part)
         } finally {

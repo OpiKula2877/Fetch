@@ -335,10 +335,12 @@ class LinkGuest @Inject constructor(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val heard = MutableStateFlow(0L)
 
-    private fun hello() = LinkMsg.Hello(updates.installed, mark, active, busy)
+    private fun hello() = LinkMsg.Hello(updates.installed, mark, active, busy, fresh = !there)
 
     private suspend fun greet() {
         while (true) {
+            // Right after the start nothing leaves yet, and the wait for an answer would be for nothing.
+            withTimeoutOrNull(ANSWER) { engine.connected.first { it } }
             val asked = now()
             road?.send(hello())
             // Twice without an answer, and it isn't there.
@@ -596,7 +598,7 @@ class LinkGuest @Inject constructor(
 
     private suspend fun onNews(n: LinkMsg.News) {
         when (n.kind) {
-            LinkMsg.News.Kind.SEEN -> return notifier.cancel(n.id)
+            LinkMsg.News.Kind.SEEN -> return n.story.let { if (it != null) notifier.cancelStory(it, n.heart) else notifier.cancel(n.id) }
             LinkMsg.News.Kind.SERVER_SEEN -> return notifier.cancelServer(n.id)
             else -> Unit
         }
@@ -606,12 +608,12 @@ class LinkGuest @Inject constructor(
             LinkMsg.News.Kind.MESSAGE -> if (engine.activeConversation != n.id) {
                 val c = db.conversations().get(n.id)
                 val picture = c?.avatar ?: c?.peerId?.let { db.contacts().get(it)?.avatar }
-                notifier.message(n.id, n.title, if (s.notificationPreview) n.text else "New message", picture)
+                notifier.message(n.id, n.title, if (s.notificationPreview) n.text else "New message", picture, n.thread)
             }
             LinkMsg.News.Kind.CONTACT -> notifier.contactRequest(n.id, n.title)
             LinkMsg.News.Kind.JOIN -> notifier.joinRequest(n.id, n.title, n.text)
             LinkMsg.News.Kind.SERVER -> notifier.serverNews(n.id, n.title, n.text)
-            LinkMsg.News.Kind.STORY -> notifier.story(n.id, n.title, if (s.notificationPreview) n.text else "Open Fetch to see it")
+            LinkMsg.News.Kind.STORY -> (n.story ?: n.id).let { if (engine.reading != it to n.heart) notifier.story(it, n.title, if (s.notificationPreview) n.text else "Open Fetch to see it", n.heart) }
             else -> Unit
         }
     }

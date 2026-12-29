@@ -85,6 +85,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.Story
 import com.fetch.core.data.StoryRing
+import com.fetch.core.data.Wanted
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Fetch
@@ -103,7 +104,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/** How long a photo stays. One with a longer sound stays for all of it. */
+/** How long a photo in a story stays. One with a longer sound stays for all of it. */
 private const val STAY = 6_000L
 
 private val MOVING = setOf(SongW.SPIN, SongW.BEAT, SongW.WAVE)
@@ -118,9 +119,12 @@ internal fun step(rings: List<StoryRing>, from: Spot, by: Int, live: (String) ->
     return (if (by > 0) all.drop(at + 1) else all.take(at.coerceAtLeast(0)).reversed()).firstOrNull { live(it.second) }?.first
 }
 
-/** Everybody's stories, starting with those of [start]. [archive]: our own photos of the day, which stay until somebody goes on. */
+/**
+ * Everybody's stories, starting with those of [start], at [first] if it is there. [archive]: our own photos of the day.
+ * [asked]: the comments of this one are asked for, or who gave it a heart. Photos of the day stay until somebody goes on.
+ */
 @Composable
-internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewModel, onChat: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit, first: String? = null, archive: Boolean = false) {
+internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewModel, onChat: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit, first: String? = null, archive: Boolean = false, asked: Wanted? = null) {
     val c = Fetch.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -139,9 +143,10 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     val latest = find(story.id) ?: story
     /** In the archive, and nobody else has it any more. */
     val over = archive && (story.day ?: 0) < vm.today()
+    val stays = archive || story.day != null
     val notes by remember(story.id) { vm.notes(story.id) }.collectAsStateWithLifecycle(emptyList())
     /** Null while closed. True: with the keyboard. */
-    var comments by remember(story.id) { mutableStateOf(if (first == story.id && !archive) false else null) }
+    var comments by remember(story.id) { mutableStateOf(if (asked?.id == story.id && !asked.hearts) false else null) }
     var problem by remember { mutableStateOf<String?>(null) }
 
     var picture by remember(story.id) { mutableStateOf<ImageBitmap?>(null) }
@@ -150,7 +155,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     val gone = remember(story.id) { mutableFloatStateOf(0f) }
     var held by remember { mutableStateOf(false) }
     var away by remember { mutableStateOf(false) }
-    var viewers by remember { mutableStateOf(false) }
+    var viewers by remember { mutableStateOf(asked?.id == story.id && asked.hearts) }
     var deleting by remember { mutableStateOf(false) }
     var reading by remember(story.id) { mutableStateOf(false) }
     var quiet by remember { mutableStateOf(!Sfx.loud(context)) }
@@ -161,6 +166,11 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
     var film by remember(story.id) { mutableStateOf<Pair<Running, ImageBitmap>?>(null) }
     val runs = film?.first?.state?.takeIf { !it.failed }
     val pull = remember { Animatable(0f) }
+
+    // What is being read needs no notification, neither one that hangs there nor a new one.
+    val reads = if (away) null else if (comments != null) false else if (viewers) true else null
+    DisposableEffect(story.id, reads) { vm.reading(reads?.let { story.id to it }); onDispose { vm.reading(null) } }
+    LaunchedEffect(story.id, reads, notes.size) { if (reads != null) vm.readAbout(story.id, reads) }
 
     fun go(by: Int) {
         val to = step(rings, spot, by, ::live)
@@ -200,7 +210,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
         do {
             if (gone.floatValue >= 1f) gone.floatValue = 0f
             while (gone.floatValue < 1f) { val now = withFrameMillis { it }; gone.floatValue += (now - last).coerceAtMost(100) / stay.toFloat(); last = now }
-        } while (archive)
+        } while (stays)
         move(1)
     }
 
@@ -282,7 +292,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
                     }
                     // Holding a finger on it takes everything away that isn't the picture.
                     if (!held) {
-                        Head(ring, face, story, archive, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.statusBarsPadding()))
+                        Head(ring, face, story, archive, stays, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.statusBarsPadding()))
                         Foot(story, reading, { reading = !reading }, Modifier.align(Alignment.BottomCenter).then(if (wide) Modifier else Modifier.navigationBarsPadding())) {
                             if (ring.mine) {
                                 val seen by remember(story.id) { vm.viewers(story.id) }.collectAsStateWithLifecycle(emptyList())
@@ -340,9 +350,9 @@ private fun CommentsBtn(n: Int, onClick: () -> Unit) = Row(
 }
 
 @Composable
-private fun Head(ring: StoryRing, face: String, story: Story, archive: Boolean, at: Int, gone: () -> Float, quiet: Boolean, onQuiet: () -> Unit, onClose: () -> Unit, modifier: Modifier) =
+private fun Head(ring: StoryRing, face: String, story: Story, archive: Boolean, stays: Boolean, at: Int, gone: () -> Float, quiet: Boolean, onQuiet: () -> Unit, onClose: () -> Unit, modifier: Modifier) =
     Column(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))).padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 26.dp)) {
-        if (!archive) Canvas(Modifier.fillMaxWidth().padding(end = 8.dp).height(2.5.dp)) {
+        if (!stays) Canvas(Modifier.fillMaxWidth().padding(end = 8.dp).height(2.5.dp)) {
             val n = ring.stories.size; val gap = (if (n > 12) 2.dp else 4.dp).toPx(); val w = (size.width - gap * (n - 1)) / n
             repeat(n) { i ->
                 val x = i * (w + gap)

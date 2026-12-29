@@ -49,7 +49,7 @@ internal fun DrawScope.wild(f: PictureFrame, own: Boolean, a: Color, b: Color, a
     }
 }
 
-private fun DrawScope.puff(img: ImageBitmap, x: Float, y: Float, side: Float, turn: Float, alpha: Float, tint: Color, glow: Boolean = false, tall: Float = 1f) {
+internal fun DrawScope.puff(img: ImageBitmap, x: Float, y: Float, side: Float, turn: Float, alpha: Float, tint: Color, glow: Boolean = false, tall: Float = 1f) {
     if (alpha < 0.01f) return
     val h = side * tall
     rotate(turn, Offset(x, y)) {
@@ -78,7 +78,7 @@ private fun DrawScope.clouds(light: Color, dark: Color, art: List<ImageBitmap>, 
 }
 
 /** Fire that starts on the circle's edge and is pulled up around it. */
-private fun DrawScope.flames(art: List<ImageBitmap>, ms: Long, front: Boolean) {
+internal fun DrawScope.flames(art: List<ImageBitmap>, ms: Long, front: Boolean) {
     val r = size.minDimension / 2
     repeat(if (front) 22 else 110) { i ->
         val k = if (front) i + 200 else i

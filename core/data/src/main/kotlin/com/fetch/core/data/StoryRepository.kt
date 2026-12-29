@@ -15,6 +15,7 @@ import com.fetch.core.database.FetchDatabase
 import com.fetch.core.database.StoryEntity
 import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.model.ContactState
+import com.fetch.core.model.Rank
 import com.fetch.core.protocol.Body
 import com.fetch.core.protocol.MomentW
 import com.fetch.core.protocol.SongW
@@ -112,8 +113,11 @@ data class StoryNote(val id: String, val name: String, val avatar: ByteArray?, v
     override fun hashCode() = id.hashCode()
 }
 
-/** Somebody's photo of today and their days in a row. [run] is null as long as there are none. */
-data class MomentFriend(val ring: StoryRing, val run: StreakW?)
+/** A story or photo of the day to open at its comments, or with [hearts] at who gave it one. Or MessagingEngine.MOMENTS: all photos of the day. */
+data class Wanted(val id: String, val hearts: Boolean = false)
+
+/** Somebody's photo of today and their days in a row. [run] is null as long as there are none. [rank] is the one they show. */
+data class MomentFriend(val ring: StoryRing, val run: StreakW?, val rank: Rank? = null)
 data class Moments(val mine: MomentFriend, val friends: List<MomentFriend>)
 
 /** Stories and their files: ours on their way out, those of friends on their way in. */
@@ -168,13 +172,13 @@ class StoryRepository @Inject constructor(
         val me = who?.id.orEmpty()
         val now = engine.today()
         val friends = contacts.filter { it.state == ContactState.ACCEPTED.name }
-            .map { MomentFriend(StoryRing(it.id, false, it.shownName, it.avatar, photos[it.id].orEmpty()), runs[it.id]) }
+            .map { MomentFriend(StoryRing(it.id, false, it.shownName, it.avatar, photos[it.id].orEmpty()), runs[it.id], Rank.of(runs[it.id]?.most ?: 0, it.look().rank)) }
             .sortedWith(compareByDescending<MomentFriend> { it.ring.stories.isNotEmpty() }.thenByDescending { it.ring.fresh }.thenByDescending { it.ring.stories.lastOrNull()?.at ?: 0 }.thenByDescending { Streaks.current(it.run, now.number, now.hour) }.thenBy { it.ring.name.lowercase() })
-        Moments(MomentFriend(StoryRing(me, true, who?.profile?.displayName.orEmpty(), who?.profile?.avatar, photos[me].orEmpty()), runs[me]), friends)
+        Moments(MomentFriend(StoryRing(me, true, who?.profile?.displayName.orEmpty(), who?.profile?.avatar, photos[me].orEmpty()), runs[me], Rank.of(runs[me]?.most ?: 0, who?.profile?.look?.rank ?: Rank.HIGHEST)), friends)
     }.distinctUntilChanged()
 
-    /** Where a tapped notification leads: one of our stories, or MessagingEngine.MOMENTS. */
-    val wanted = MutableStateFlow<String?>(null)
+    /** Where a tapped notification leads. */
+    val wanted = MutableStateFlow<Wanted?>(null)
 
     fun today() = engine.today()
     fun time() = engine.time()
@@ -382,6 +386,10 @@ class StoryRepository @Inject constructor(
     suspend fun drop(id: String) = engine.dropStory(id)
     suspend fun dropKept(id: String) = engine.dropKept(id)
     suspend fun seen(id: String) = engine.seenStory(id)
+
+    /** Somebody reads the comments under a story, or with true who gave it a heart. Null: no longer. */
+    fun reading(what: Pair<String, Boolean>?) { engine.reading = what }
+    suspend fun readAbout(id: String, hearts: Boolean = false) = engine.readAbout(id, hearts)
 
     /** The picture of a story, fetched if it isn't here yet. Null if it can't be had right now. */
     suspend fun picture(id: String): File? = file(id, Part.PICTURE)

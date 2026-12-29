@@ -3,12 +3,17 @@ package com.fetch.windows;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.EventQueue;
+import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
 import java.util.List;
 import javax.swing.JComponent;
 import javax.swing.JWindow;
@@ -23,17 +28,51 @@ import javax.swing.Timer;
 public final class Start {
     private static final int SIDE = 104;
     private static final long WAIT = 700;
+    /** How long the bubble may lie over a window of ours, in turns of the timer: five seconds. */
+    private static final int ENOUGH = 125;
 
     private static volatile boolean over;
     private static JWindow window;
     private static Timer pulse;
+    private static int covered;
 
     private Start() {}
 
     public static void main(String[] args) {
         System.setProperty("sun.awt.noerasebackground", "true");
         if (!List.of(args).contains("--hidden")) greet();
-        MainKt.main(args);
+        try {
+            MainKt.main(args);
+        } catch (Throwable e) {
+            note(e);
+            System.exit(1);
+        }
+        // Only a second copy gets here, after asking the first one to show itself. The bubble alone would keep it alive
+        // for good, on the screen beside the Fetch that runs.
+        System.exit(0);
+    }
+
+    /** Kinds and places only, in the same file as Pulse's. */
+    private static void note(Throwable e) {
+        e.printStackTrace();
+        try {
+            String home = System.getProperty("fetch.home"), data = System.getenv("LOCALAPPDATA");
+            File folder = home != null ? new File(home) : new File(data != null ? data : System.getProperty("user.home"), "Fetch");
+            StringBuilder s = new StringBuilder(LocalDateTime.now().withNano(0) + " Fetch didn't start\n");
+            for (Throwable c = e; c != null; c = c.getCause()) {
+                s.append("  ").append(c.getClass().getName()).append('\n');
+                for (StackTraceElement at : c.getStackTrace()) s.append("    at ").append(at).append('\n');
+            }
+            Files.writeString(new File(folder, "errors.txt").toPath(), s, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Whatever else may go wrong: a bubble over a window that is long there only stands in the way. */
+    private static void look() {
+        boolean there = false;
+        for (Frame f : Frame.getFrames()) there |= f.isShowing();
+        covered = there ? covered + 1 : 0;
+        if (covered > ENOUGH) done();
     }
 
     /**
@@ -50,7 +89,7 @@ public final class Start {
             made.getContentPane().add(face);
             made.setSize(SIDE, SIDE);
             made.setLocationRelativeTo(null);
-            Timer timer = new Timer(40, e -> face.repaint());
+            Timer timer = new Timer(40, e -> { face.repaint(); look(); });
             Runnable open = () -> {
                 if (over) { made.dispose(); return; }
                 window = made;
@@ -70,7 +109,7 @@ public final class Start {
         }
     }
 
-    /** The window is there. */
+    /** The window is there, or none will come. */
     public static void done() {
         over = true;
         EventQueue.invokeLater(() -> {

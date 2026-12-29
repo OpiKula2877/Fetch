@@ -54,6 +54,8 @@ sealed class LinkMsg {
         @SerialName("a") val active: Boolean = false,
         /** A call goes on there. */
         @SerialName("b") val busy: Boolean = false,
+        /** It just came, or came back: what was said to it before got lost. */
+        @SerialName("f") val fresh: Boolean = false,
     ) : LinkMsg()
 
     /** The phone's side of it: also who writes and who is there, which no table holds. */
@@ -119,7 +121,15 @@ sealed class LinkMsg {
 
     /** Something the phone would show a notification for. */
     @Serializable @SerialName("news")
-    data class News(@SerialName("k") val kind: Kind, @SerialName("i") val id: String, @SerialName("n") val title: String = "", @SerialName("x") val text: String = "") : LinkMsg() {
+    data class News(
+        @SerialName("k") val kind: Kind, @SerialName("i") val id: String, @SerialName("n") val title: String = "", @SerialName("x") val text: String = "",
+        /** The message it was written under. Since 1.5.2, as all below. */
+        @SerialName("th") val thread: String? = null,
+        /** Which story or photo of the day it is about. With SEEN: what was said about that one has been read. */
+        @SerialName("st") val story: String? = null,
+        /** It is about hearts, not comments. */
+        @SerialName("h") val heart: Boolean = false,
+    ) : LinkMsg() {
         @Serializable enum class Kind { MESSAGE, CONTACT, JOIN, SERVER, SEEN, SERVER_SEEN, /** Since 1.3.3. */ STORY }
     }
 
@@ -222,7 +232,7 @@ sealed class Act {
     /** [story] is finished, as in [Send]. [hidden]: friends who don't get it. */
     @Serializable @SerialName("story") data class PostStory(val story: Body.Story, val hidden: List<String> = emptyList()) : Act()
     @Serializable @SerialName("unstory") data class DropStory(val id: String) : Act()
-    @Serializable @SerialName("sawstory") data class SeenStory(val id: String) : Act()
+    @Serializable @SerialName("sawstory") data class SeenStory(val id: String, /** Since 1.5.2: not the story, but what was said about it. */ val news: Boolean = false, val hearts: Boolean = false) : Act()
     // Since 1.3.3. An older phone can't read these, so it has to say its version first.
     @Serializable @SerialName("likestory") data class LikeStory(val id: String, val on: Boolean) : Act()
     @Serializable @SerialName("note") data class Comment(val story: String, val id: String, val text: String, val tags: List<TagW> = emptyList()) : Act()

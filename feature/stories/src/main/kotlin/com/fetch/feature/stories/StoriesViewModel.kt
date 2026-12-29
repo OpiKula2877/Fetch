@@ -60,7 +60,7 @@ class StoriesViewModel @Inject constructor(
     val moments: StateFlow<Moments?> = stories.moments.state(null)
     /** Our own photos of the day, all of them. Only we have them. */
     val archive: StateFlow<List<Story>?> = stories.archive.state(null)
-    /** Where a tapped notification leads: one of our stories, or MessagingEngine.MOMENTS. */
+    /** Where a tapped notification leads. */
     val wanted = stories.wanted
     val stickers: StateFlow<List<StickerEntity>> = library.stickers.state(emptyList())
     val clips: StateFlow<List<ClipEntity>> = library.clips.state(emptyList())
@@ -78,6 +78,9 @@ class StoriesViewModel @Inject constructor(
     suspend fun taggable(id: String) = stories.taggable(id)
     fun dropComment(id: String) { viewModelScope.launch { runCatching { stories.dropComment(id) } } }
     fun like(id: String, on: Boolean, onProblem: (String) -> Unit) { viewModelScope.launch { try { stories.like(id, on) } catch (e: FetchException) { onProblem(e.message.orEmpty()) } } }
+    fun reading(what: Pair<String, Boolean>?) = stories.reading(what)
+    /** Its notifications go away, on all our devices. */
+    fun readAbout(id: String, hearts: Boolean = false) { viewModelScope.launch { runCatching { stories.readAbout(id, hearts) } } }
     fun time() = stories.time()
     fun today() = stories.today().number
     suspend fun spin(red: Boolean) = stories.spin(red)

@@ -44,6 +44,8 @@ private class Only(private val home: File) {
         home.mkdirs()
         lock = runCatching { RandomAccessFile(File(home, "lock"), "rw").channel.tryLock() }.getOrNull()
         if (lock == null) {
+            // There is nothing to wait for, so the bubble needn't come at all.
+            Start.done()
             Win.letOthersInFront()
             wish.writeText("")
             // The right to come to the front ends with the one who gave it.
@@ -149,7 +151,7 @@ fun main(args: Array<String>) {
                     onDispose { this@Window.window.removeWindowFocusListener(focus) }
                 }
                 LaunchedEffect(Unit) { pulse.draw() }
-                LaunchedEffect(shown) { if (shown) { withFrameNanos { }; Start.done() } }
+                LaunchedEffect(shown) { if (shown) withFrameNanos { }; Start.done() }
                 LaunchedEffect(shown) { if (!shown) desk.front(false) }
                 LaunchedEffect(waiting) { runCatching { badge(this@Window.window, waiting) } }
                 LaunchedEffect(raise) { if (raise > 0) { window.isMinimized = false; this@Window.window.toFront(); this@Window.window.requestFocus() } }

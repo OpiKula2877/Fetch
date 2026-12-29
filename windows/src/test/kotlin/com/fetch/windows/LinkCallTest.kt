@@ -145,4 +145,70 @@ class LinkCallTest {
             assertTrue(t.phone.texts(t.chat).isNotEmpty())
         }
     }
+
+    private suspend fun Account.whole(hash: String) = parts.database.files().get(hash)?.takeIf { it.state == "READY" }?.path?.let { File(it).readBytes() }
+
+    /**
+     * The computer sends a film into [chat], as it is called there, and Bruno asks for it in [his]. On mobile data the phone
+     * keeps no copy, so everything has to come from the computer, with the phone only passing words on.
+     */
+    private suspend fun World.film(t: Three, chat: String, his: String, before: suspend () -> Unit = {}, after: suspend () -> Unit = {}, /** Whether the phone has to load it after all. */ helps: Boolean = false, seconds: Int = 45) {
+        val film = File(folder("docs").apply { mkdirs() }, "film.mp4").apply { writeBytes(Random(3).nextBytes(3_000_000)) }
+        t.phone.parts.files.metered = { true }
+        t.pc.parts.media.sendFile(chat, Uri.fromFile(film), null)
+        until("Bruno hears of it") { t.bruno.parts.chats.timeline(his).first().any { it.attachment != null } }
+        val m = t.bruno.parts.chats.timeline(his).first().first { it.attachment != null }
+        val hash = t.pc.parts.database.files().observeAll().first().single().hash
+        before()
+        val since = System.currentTimeMillis()
+        t.bruno.parts.files.want(m.id)
+        after()
+        until("Bruno has it", seconds) { t.bruno.whole(hash)?.contentEquals(film.readBytes()) == true }
+        println("took ${System.currentTimeMillis() - since} ms")
+        if (!helps) assertNull("the phone has none", t.phone.parts.database.files().get(hash)?.path)
+    }
+
+    @Test fun `a film from the computer while the phone has none of it`() = World().use { w -> val t = w.three(); runBlocking { w.film(t, t.chat, t.his) } }
+
+    @Test fun `a film from the computer through slow relays`() = World().use { w -> val t = w.three(); runBlocking { w.film(t, t.chat, t.his, before = { w.relay.lag = 1_500 }) } }
+
+    @Test fun `a film from the computer in a group`() = World().use { w ->
+        val t = w.three()
+        runBlocking {
+            val g = t.phone.parts.engine.createGroup("Trio", listOf(t.bruno.me))
+            until("the group everywhere") { t.pc.parts.database.conversations().get(g) != null && t.bruno.parts.database.conversations().get(g) != null }
+            w.film(t, g, g)
+        }
+    }
+
+    @Test fun `a film from the computer on a server`() = World().use { w ->
+        val t = w.three()
+        runBlocking {
+            val s = t.phone.parts.servers.create("Crew", 0xFF8CC8FF)
+            until("the server on the computer") { t.pc.parts.servers.server(s).first() != null }
+            t.pc.parts.servers.invite(s, 0, 3_600_000)
+            until("a code") { t.pc.parts.servers.server(s).first()!!.invites.any { it.code != null } }
+            t.bruno.parts.servers.join(t.pc.parts.servers.server(s).first()!!.invites.first { it.code != null }.code!!)
+            until("somebody at the door") { t.pc.parts.servers.server(s).first()!!.requests.isNotEmpty() }
+            t.pc.parts.servers.admin(s, com.fetch.core.protocol.ServerOp.Decide(t.pc.parts.servers.server(s).first()!!.requests.single().id, true))
+            until("Bruno is in", 40) { t.bruno.parts.servers.server(s).first()?.rooms?.isNotEmpty() == true }
+            val room = t.bruno.parts.servers.server(s).first()!!.rooms.first { it.room.kind.name == "TEXT" }.conversationId
+            until("the room on the computer") { t.pc.parts.database.conversations().get(room) != null }
+            w.film(t, room, room)
+        }
+    }
+
+    @Test fun `there is no way from the computer to Bruno, so the phone helps out`() = World().use { w ->
+        val t = w.three()
+        runBlocking { w.film(t, t.chat, t.his, before = { t.pc.parts.files.reaches = { it != t.bruno.me } }, after = {
+            until("Bruno is told why", 40) { t.bruno.parts.files.states.first().values.any { it.noWay && it.from == "Ada" } }
+        }, helps = true, seconds = 75) }
+    }
+
+    @Test fun `a film is asked for while the computer sleeps`() = World().use { w ->
+        val t = w.three()
+        runBlocking {
+            w.film(t, t.chat, t.his, before = { w.close("pc") }, after = { delay(12_000); w.reopen("pc") }, seconds = 10)
+        }
+    }
 }

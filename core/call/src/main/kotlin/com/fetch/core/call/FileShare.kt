@@ -17,6 +17,7 @@ import com.fetch.core.protocol.PeerSignal
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -24,12 +25,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /** What is known about a file somebody sent. */
-data class FileState(val stage: Stage, val done: Long = 0, val path: String? = null, val from: String? = null) {
+data class FileState(val stage: Stage, val done: Long = 0, val path: String? = null, /** Who it comes from, or who has it while we wait. */ val from: String? = null, /** There was no way to [from]. */ val noWay: Boolean = false) {
     enum class Stage { OFFERED, WAITING, LOADING, READY }
 }
 
@@ -104,24 +106,30 @@ class FileShare @Inject constructor(
 
         override suspend fun part(hash: String): Shelf.Part? = files.get(hash)?.takeIf { it.state == WAITING || it.state == LOADING }?.let { Shelf.Part(media.partOf(hash), it.size, it.done) }
         override suspend fun progress(hash: String, done: Long) = files.progress(hash, done, SystemClock.now())
-        override suspend fun finished(hash: String) { files.get(hash)?.let { media.arrived(it) } }
+        // Once the file counts as ready nobody waits for it, and whoever got it is called off: that must not cut this short.
+        override suspend fun finished(hash: String) = withContext(NonCancellable) {
+            files.get(hash)?.let { media.arrived(it) }
+            // Now we can help those who asked before.
+            scope.launch { askers.values.filter { it.want.hash == hash }.forEach { a -> runCatching { core.onSignal(a.from, a.want) } } }
+            Unit
+        }
     }
 
-    private val core = ShareCore(
+    private val core: ShareCore = ShareCore(
         shelf,
         { to, signal -> if (own?.send(to, signal) != true) engine.sendPeer(to.identity, signal, to.room?.let { servers.keysIn(it) } ?: identity.keys()) },
-        { offerer, events -> pipes().open(offerer, events) },
+        { with, offerer, events -> if (!reaches(with.id)) throw CallException("No way there"); pipes().open(offerer, events) },
         scope,
     )
 
     /** By hash. Files nobody asked for aren't in it. */
-    val states: Flow<Map<String, FileState>> = combine(files.observeAll(), core.loading) { rows, live ->
+    val states: Flow<Map<String, FileState>> = combine(files.observeAll(), core.loading, core.reaching) { rows, live, reaching ->
         rows.associate { f ->
             val from = live[f.hash]?.from
             f.hash to when {
                 f.state == READY -> FileState(FileState.Stage.READY, f.size, f.path)
                 from != null -> FileState(FileState.Stage.LOADING, f.done, from = from)
-                f.state == WAITING || f.state == LOADING -> FileState(FileState.Stage.WAITING, f.done)
+                f.state == WAITING || f.state == LOADING -> FileState(FileState.Stage.WAITING, f.done, from = reaching[f.hash]?.whom, noWay = reaching[f.hash]?.failed == true)
                 else -> FileState(FileState.Stage.OFFERED, f.done)
             }
         }
@@ -165,15 +173,56 @@ class FileShare @Inject constructor(
                 val away = own?.takeIf { o -> o.here.none { it.id == from.sign } }
                 val asked = signal is PeerSignal.Want || signal is PeerSignal.Sdp && signal.offer
                 val conversation = (signal as? PeerSignal.Want)?.conversation ?: (signal as? PeerSignal.Sdp)?.conversation.orEmpty()
-                if (away != null && asked && shelf.give(from, signal.hash, conversation) == null) return@runCatching away.pass(from, signal)
+                if (away != null && asked && shelf.give(from, signal.hash, conversation) == null) {
+                    if (!remember(from, signal)) away.pass(from, signal)
+                    return@runCatching
+                }
                 core.onSignal(from, signal)
                 if (away != null && !asked) away.pass(from, signal)
             }
         }
     }
 
-    /** One of our own devices came, or has something new: whatever still waits is asked for again. */
-    fun again() { scope.launch { core.nudge() } }
+    /** Somebody who asked for a file that wasn't on this device. */
+    private class Asker(val from: IdentityW, val want: PeerSignal.Want, val at: Long, /** How often another device of ours was to connect to them. */ val tries: Int, /** When this device began to get the file for them. */ val helped: Long = 0)
+
+    /** Whoever gets no answer asks less and less often. So they are remembered, and hear from us once one of our devices has it. */
+    private val askers = LinkedHashMap<String, Asker>()
+
+    /** True if this device gets the file for them, so that nobody else has to answer. */
+    private suspend fun remember(from: IdentityW, signal: PeerSignal): Boolean {
+        val key = from.sign + signal.hash
+        val now = SystemClock.now()
+        askers.values.removeAll { now - it.at > REMEMBERED }
+        val before = askers[key]
+        if (signal !is PeerSignal.Want) { if (before != null) askers[key] = Asker(before.from, before.want, now, before.tries + 1, before.helped); return false }
+        val about = messages.withFile(signal.hash)
+        if (about.isEmpty()) return false
+        fun note(tries: Int, helped: Long) {
+            askers.remove(key)
+            while (askers.size >= MOST_ASKERS) askers.remove(askers.keys.first())
+            askers[key] = Asker(from, signal, now, tries, helped)
+        }
+        val tries = before?.tries ?: 0
+        val helped = before?.helped ?: 0
+        // Already on it. They hear from us when it is here.
+        if (helped > 0 && (now - helped < SOON || signal.hash in core.loading.value)) { note(0, helped); return true }
+        // They keep coming back, so there is no way between them and our computer. There may be one through here.
+        val m = about.firstOrNull { it.mine }
+        val help = tries >= TRIES && m != null && runCatching { if (metered()) media.wantFile(m.id, MOST_ON_MOBILE) else media.wantFile(m.id) }.isSuccess
+        // Counted anew: should this fail as well, our computer gets its next chance.
+        note(if (tries >= TRIES) 0 else tries, if (help) now else 0)
+        return help
+    }
+
+    /** One of our own devices came, or has something new: whatever still waits is asked for again, by us and by others. */
+    fun again() {
+        scope.launch {
+            core.nudge()
+            val o = own ?: return@launch
+            askers.values.filter { SystemClock.now() - it.at < REMEMBERED }.forEach { a -> runCatching { o.pass(a.from, a.want) } }
+        }
+    }
 
     /** A file one of our computers sent: a copy here, so people get it when that computer is off. Not over somebody's mobile data. */
     suspend fun keepCopy(messageId: String) { if (!metered()) runCatching { media.wantFile(messageId) } }
@@ -194,9 +243,13 @@ class FileShare @Inject constructor(
 
     suspend fun cancel(hash: String) = files.setState(hash, OFFERED, SystemClock.now())
 
-    private fun metered(): Boolean {
+    /** Whether there can be a direct way to somebody. Changed only by tests. */
+    var reaches: (String) -> Boolean = { true }
+
+    /** Whether this device is on somebody's mobile data. Changed only by tests. */
+    var metered: () -> Boolean = {
         val m = context.getSystemService(ConnectivityManager::class.java)
-        return m.getNetworkCapabilities(m.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+        m.getNetworkCapabilities(m.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
     }
 
     private companion object {
@@ -206,5 +259,13 @@ class FileShare @Inject constructor(
         const val READY = "READY"
         /** Asking a crowd costs every relay on the way a message each. */
         const val MOST = 20
+        const val REMEMBERED = 3_600_000L
+        const val MOST_ASKERS = 64
+        /** Connections break for other reasons too. */
+        const val TRIES = 2
+        /** How long getting it may take to begin. */
+        const val SOON = 30_000L
+        /** What a phone loads over mobile data only to pass it on. */
+        const val MOST_ON_MOBILE = 200_000_000L
     }
 }

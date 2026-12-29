@@ -64,6 +64,7 @@ class FetchApp : Application() {
 
     /** Fetches the pictures of stories as they come. */
     @Inject lateinit var stories: StoryRepository
+    @Inject lateinit var sharePeople: SharePeople
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -140,6 +141,7 @@ class FetchApp : Application() {
                 drawWidget(list, open)
             }
         }
+        scope.launch { sharePeople.keep() }
         // The number on the icon goes by the notifications, so none may outlive its messages.
         scope.launch {
             kotlinx.coroutines.flow.combine(chats.conversations().map { l -> l.map { it.id to it.unread } }, servers.attention) { list, rooms -> list to rooms }.distinctUntilChanged().collectLatest {
@@ -147,6 +149,10 @@ class FetchApp : Application() {
                 notifier.tidy(chats::waits)
             }
         }
+        scope.launch {
+            chats.contacts().map { l -> l.filter { it.state == com.fetch.core.model.ContactState.INCOMING_REQUEST }.mapTo(HashSet()) { it.id } }.distinctUntilChanged().collect { notifier.tidyRequests(it) }
+        }
+        scope.launch { calls.unseen.collect { if (it == 0) notifier.cancelMissed() } }
         com.fetch.core.data.engine.EngineTrace.enabled = BuildConfig.DEBUG
         if (BuildConfig.DEBUG) scope.launch {
             engine.relayStatus.collect { st ->
@@ -171,6 +177,7 @@ class FetchApp : Application() {
             override fun onStop(owner: LifecycleOwner) {
                 lock.backgroundedAt = System.currentTimeMillis()
                 engine.setForeground(false)
+                sharePeople.again()
                 scope.launch {
                     if (!identity.hasIdentity) return@launch
                     runCatching { engine.broadcastPresence(foreground = false) }

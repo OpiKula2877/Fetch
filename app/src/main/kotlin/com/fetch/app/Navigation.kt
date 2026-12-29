@@ -18,6 +18,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
+import com.fetch.core.data.Wanted
+import com.fetch.feature.home.HomeTab
 import com.fetch.feature.calls.CallsTab
 import com.fetch.feature.calls.rememberCaller
 import com.fetch.feature.contacts.AddContactScreen
@@ -78,17 +80,25 @@ internal object Routes {
     fun settings(page: SettingsPage) = "settings/${page.name}"
 }
 
+/** A chat to open, or a thread in it, at the message [at]. */
+data class ChatGoal(val conversation: String, val thread: String? = null, val at: String? = null)
+
+/** From a notification: above the chats, whatever was open. A screen of the same kind must not stay, since it would go on showing what it did. */
+private fun NavHostController.land(route: String) = navigate(route) { popUpTo(Routes.HOME) }
+
 private const val ANIM = 260
 private val AT = navArgument("at") { type = NavType.StringType; nullable = true; defaultValue = null }
 
 @Composable
 fun FetchNavHost(
     hasIdentity: Boolean,
-    pendingConversation: MutableStateFlow<String?>,
+    pendingConversation: MutableStateFlow<ChatGoal?>,
     pendingServer: MutableStateFlow<String?>,
     pendingUpdate: MutableStateFlow<Boolean>,
+    /** Somebody wants to become a contact. */
+    pendingRequests: MutableStateFlow<Boolean>,
     /** The stories above the chats take it from there. */
-    pendingStory: StateFlow<String?>,
+    pendingStory: StateFlow<Wanted?>,
     isForum: suspend (conversationId: String) -> Boolean,
     onIdentityReady: () -> Unit,
     onRestart: () -> Unit,
@@ -99,10 +109,15 @@ fun FetchNavHost(
 ) {
     LaunchedEffect(hasIdentity) {
         if (!hasIdentity) return@LaunchedEffect
-        pendingConversation.collect { id ->
-            if (id != null) {
+        pendingConversation.collect { to ->
+            if (to != null) {
                 pendingConversation.value = null
-                nav.navigate(if (isForum(id)) Routes.forum(id) else Routes.conversation(id)) { launchSingleTop = true }
+                val open = nav.currentBackStackEntry?.arguments
+                val there = to.at == null && open?.getString("conversationId") == to.conversation && open.getString("threadRootId") == to.thread
+                if (!there) nav.land(
+                    if (to.thread != null) Routes.thread(to.conversation, to.thread, to.at)
+                    else if (isForum(to.conversation)) Routes.forum(to.conversation) else Routes.conversation(to.conversation, to.at),
+                )
             }
         }
     }
@@ -111,7 +126,8 @@ fun FetchNavHost(
         pendingServer.collect { id ->
             if (id != null) {
                 pendingServer.value = null
-                nav.navigate(Routes.server(id)) { launchSingleTop = true }
+                val open = nav.currentBackStackEntry
+                if (open?.destination?.route != Routes.SERVER || open.arguments?.getString("serverId") != id) nav.land(Routes.server(id))
             }
         }
     }
@@ -126,6 +142,7 @@ fun FetchNavHost(
             }
         }
     }
+    LaunchedEffect(hasIdentity) { if (hasIdentity) pendingRequests.collect { if (it) nav.popBackStack(Routes.HOME, inclusive = false) } }
     LaunchedEffect(hasIdentity) { if (hasIdentity) pendingStory.collect { if (it != null) nav.popBackStack(Routes.HOME, inclusive = false) } }
     // Taps that land while a screen is already sliding away must not close the one below it, let alone the last one.
     fun back() {
@@ -184,7 +201,8 @@ fun FetchNavHost(
                     )
                 },
                 stories = { StoriesRow(onOpenConversation = { nav.navigate(Routes.conversation(it)) }) },
-                toMessages = pendingStory.collectAsStateWithLifecycle().value != null,
+                goTo = if (pendingStory.collectAsStateWithLifecycle().value != null) HomeTab.MESSAGES else if (pendingRequests.collectAsStateWithLifecycle().value) HomeTab.CONTACTS else null,
+                onThere = { pendingRequests.value = false },
                 serversTab = { show ->
                     ServersTab(
                         onOpen = { nav.navigate(Routes.server(it)) },

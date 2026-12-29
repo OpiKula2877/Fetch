@@ -1,5 +1,6 @@
 package com.fetch.app
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,10 +13,16 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.os.bundleOf
 import androidx.core.graphics.drawable.IconCompat
 import com.fetch.core.data.Notifier
 import com.fetch.core.data.PlannedEvent
@@ -39,7 +46,9 @@ import javax.inject.Singleton
 @Singleton
 class AndroidNotifier @Inject constructor(@ApplicationContext private val context: Context) : Notifier {
     val manager: NotificationManager = context.getSystemService(NotificationManager::class.java)
-    private val history = mutableMapOf<String, MutableList<Pair<String, Long>>>()
+    private val history = mutableMapOf<String, MutableList<Line>>()
+    /** [thread]: the message it was written under. */
+    private class Line(val text: String, val at: Long, val thread: String?)
     /** What each chat adds to the number on the app's icon. */
     private val counts = mutableMapOf<String, Int>()
 
@@ -88,13 +97,54 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
         )
     }
 
+    /** Where a tap leads. Android takes two that differ only in what they carry for the same, so each says [what] it is for. */
+    private fun to(what: String, vararg carries: Pair<String, Any?>): PendingIntent {
+        val intent = Intent(context, HomeActivity::class.java).setData(Uri.fromParts("fetch", what, null))
+            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtras(bundleOf(*carries))
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /**
+     * Shows one. Each stands on its own, so that a tap leads to what was tapped: of those that don't, Android makes a pile
+     * that only opens the app. Since version 16 it does so anyway, unless they come with a pile of their own. Ours leads to the newest.
+     */
+    internal fun post(tag: String?, id: Int, pile: String, b: NotificationCompat.Builder) {
+        val n = b.setGroup(if (PILES) pile else "$tag:$id").build()
+        runCatching { manager.notify(tag, id, n); if (PILES) top(pile, n.contentIntent) }
+    }
+
+    private fun top(pile: String, to: PendingIntent?) {
+        val n = NotificationCompat.Builder(context, CHANNEL_OTHER).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch").setContentIntent(to)
+            .setGroup(pile).setGroupSummary(true).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).build()
+        manager.notify(PILE, pile.hashCode(), n)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val settling = Runnable {
+        runCatching {
+            manager.activeNotifications.groupBy { it.notification.group }.filterKeys { it == CHATS || it == OTHERS }.forEach { (pile, all) ->
+                val (tops, rest) = all.partition { it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 }
+                val newest = rest.maxByOrNull { it.postTime }?.notification?.contentIntent
+                if (tops.isNotEmpty() && rest.isEmpty()) manager.cancel(PILE, pile.hashCode())
+                else if (tops.isNotEmpty() && tops.first().notification.contentIntent != newest) top(pile, newest)
+            }
+        }
+    }
+
+    /** After some went away: no pile stays without anything in it, or leads to one that is gone. Android needs a moment to take them away. */
+    fun settle() { if (PILES) { main.removeCallbacks(settling); main.postDelayed(settling, 300) } }
+
+    /** Takes away all that [which] says, by its tag and what was noted on it. */
+    private fun clear(which: (StatusBarNotification) -> Boolean) {
+        runCatching { manager.activeNotifications.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 && which(it) }.forEach { manager.cancel(it.tag, it.id) } }
+        settle()
+    }
+    private fun StatusBarNotification.note(key: String): String? = notification.extras.getString(key)
+
     /** A newer version waits. The tap leads to its button. */
     fun available() {
-        val go = Intent(context, HomeActivity::class.java)
-            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(HomeActivity.EXTRA_UPDATE, true)
         // Android asks its own question only over an app that is open, so this button opens Fetch.
-        val update = PendingIntent.getActivity(context, UPDATE.hashCode(), go, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val update = to("update", HomeActivity.EXTRA_UPDATE to true)
         val later = PendingIntent.getBroadcast(context, UPDATE.hashCode(), Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_NEXT_TIME), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(context, CHANNEL_OTHER).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle(UPDATE_READY)
             .setContentIntent(openApp(null)).setAutoCancel(true)
@@ -102,18 +152,17 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             .setDeleteIntent(later)
             .addAction(R.drawable.ic_stat_fetch, "Update", update)
             .addAction(R.drawable.ic_stat_fetch, UPDATE_LATER, later)
-            .build()
-        runCatching { manager.notify(UPDATE, 0, n) }
+        post(UPDATE, 0, OTHERS, n)
     }
 
     /** Whoever opens the app needs neither the question nor the word that it is done. */
-    fun cancelUpdate() { manager.cancel(UPDATE, 0); manager.cancel(UPDATED, 0) }
+    fun cancelUpdate() { manager.cancel(UPDATE, 0); manager.cancel(UPDATED, 0); settle() }
 
     fun updated(version: String) {
         cancelUpdate()
         val n = NotificationCompat.Builder(context, CHANNEL_OTHER).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch $version is installed")
-            .setContentText("Tap to open it").setContentIntent(openApp(null)).setAutoCancel(true).build()
-        runCatching { manager.notify(UPDATED, 0, n) }
+            .setContentText("Tap to open it").setContentIntent(openApp(null)).setAutoCancel(true)
+        post(UPDATED, 0, OTHERS, n)
     }
 
     /** Something we said we would come to. [secret]: notifications may not say what. */
@@ -125,17 +174,10 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             .setContentTitle(if (secret) "An event" else e.event.title)
             .setContentText(if (secret || e.event.place.isBlank()) starts else "$starts · ${e.event.place}")
             .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .setContentIntent(openApp(e.conversationId))
+            .setContentIntent(to("event:${e.messageId}", HomeActivity.EXTRA_CONVERSATION to e.conversationId, HomeActivity.EXTRA_THREAD to e.threadRoot, HomeActivity.EXTRA_AT to e.messageId))
+            .addExtras(bundleOf(CHAT to e.conversationId))
             .setAutoCancel(true)
-            .build()
-        runCatching { manager.notify("event", e.messageId.hashCode(), n) }
-    }
-
-    private fun openServer(serverId: String): PendingIntent {
-        val intent = Intent(context, HomeActivity::class.java)
-            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(HomeActivity.EXTRA_SERVER, serverId)
-        return PendingIntent.getActivity(context, serverId.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        post(EVENT, e.messageId.hashCode(), OTHERS, n)
     }
 
     override fun joinRequest(serverId: String, serverName: String, name: String) =
@@ -148,40 +190,32 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             .setSmallIcon(R.drawable.ic_stat_fetch)
             .setContentTitle(title)
             .setContentText(text)
-            .setContentIntent(openServer(serverId))
+            .setContentIntent(to("server:$serverId", HomeActivity.EXTRA_SERVER to serverId))
             .setAutoCancel(true)
-            .build()
-        runCatching { manager.notify(serverId, id, n) }
+        post(serverId, id, OTHERS, n)
     }
 
-    override fun story(id: String, title: String, text: String) {
-        val intent = Intent(context, HomeActivity::class.java)
-            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(HomeActivity.EXTRA_STORY, id)
-        val open = PendingIntent.getActivity(context, "story$id".hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    override fun story(id: String, title: String, text: String, heart: Boolean) {
+        val open = to("story:$id:$heart", HomeActivity.EXTRA_STORY to id, HomeActivity.EXTRA_HEARTS to heart)
         val n = NotificationCompat.Builder(context, CHANNEL_OTHER).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle(title)
-            .setContentText(text).setContentIntent(open).setAutoCancel(true).build()
+            .setContentText(text).setContentIntent(open).addExtras(bundleOf(ABOUT to "$id:$heart")).setAutoCancel(true)
         // A heart must not push a comment away.
-        runCatching { manager.notify("story", (id + title).hashCode(), n) }
+        post(STORY, (id + title).hashCode(), OTHERS, n)
     }
+
+    override fun cancelStory(id: String, hearts: Boolean) = clear { it.tag == STORY && it.note(ABOUT) == "$id:$hearts" }
 
     override fun cancelServer(serverId: String) {
-        runCatching { manager.activeNotifications.filter { it.tag == serverId }.forEach { manager.cancel(it.tag, it.id) } }
+        clear { it.tag == serverId }
     }
 
-    fun openApp(conversationId: String?): PendingIntent {
-        val intent = Intent(context, HomeActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (conversationId != null) putExtra(HomeActivity.EXTRA_CONVERSATION, conversationId)
-        }
-        return PendingIntent.getActivity(context, conversationId?.hashCode() ?: 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    }
+    fun openApp(conversationId: String?): PendingIntent = if (conversationId == null) to("app") else to("chat:$conversationId", HomeActivity.EXTRA_CONVERSATION to conversationId)
 
-    override fun message(conversationId: String, title: String, text: String, avatar: ByteArray?) {
+    override fun message(conversationId: String, title: String, text: String, avatar: ByteArray?, thread: String?) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val lines = synchronized(history) {
             history.getOrPut(conversationId) { mutableListOf() }.apply {
-                add(text to System.currentTimeMillis())
+                add(Line(text, System.currentTimeMillis(), thread))
                 while (size > 6) removeAt(0)
             }.toList()
         }
@@ -192,7 +226,9 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
         val sender = Person.Builder().setName(title).setIcon(icon).setKey(conversationId).build()
         val me = Person.Builder().setName("You").build()
         val style = NotificationCompat.MessagingStyle(me)
-        lines.forEach { (t, at) -> style.addMessage(t, at, sender) }
+        lines.forEach { style.addMessage(it.text, it.at, sender) }
+        // Straight into the thread only if nothing else waits in the chat.
+        val under = thread?.takeIf { count == lines.size && lines.all { l -> l.thread == it } }
 
         val reply = NotificationCompat.Action.Builder(
             R.drawable.ic_stat_fetch, "Reply",
@@ -220,14 +256,13 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             .setPublicVersion(
                 NotificationCompat.Builder(context, CHANNEL_MESSAGES).setSmallIcon(R.drawable.ic_stat_fetch).setContentTitle("Fetch").setContentText("New message").build(),
             )
-            .setContentIntent(openApp(conversationId))
+            .setContentIntent(to("messages:$conversationId", HomeActivity.EXTRA_CONVERSATION to conversationId, HomeActivity.EXTRA_THREAD to under))
             .setAutoCancel(true)
             .addAction(reply)
             .addAction(read)
-            .setGroup(conversationId)
+            .addExtras(bundleOf(CHAT to conversationId))
             .setNumber(count)
-            .build()
-        runCatching { manager.notify(conversationId.hashCode(), n) }
+        post(null, conversationId.hashCode(), CHATS, n)
     }
 
     override fun contactRequest(contactId: String, name: String) {
@@ -235,23 +270,35 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
             .setSmallIcon(R.drawable.ic_stat_fetch)
             .setContentTitle("Contact request")
             .setContentText("$name wants to connect")
-            .setContentIntent(openApp(null))
+            .setContentIntent(to("requests", HomeActivity.EXTRA_REQUESTS to true))
+            .addExtras(bundleOf(CONTACT to contactId))
             .setAutoCancel(true)
-            .build()
-        runCatching { manager.notify(contactId.hashCode(), n) }
+        post(null, contactId.hashCode(), OTHERS, n)
     }
 
     override fun cancel(conversationId: String) {
+        messagesGone(conversationId)
+        clear { it.tag == EVENT && it.note(CHAT) == conversationId }
+    }
+
+    private fun messagesGone(conversationId: String) {
         synchronized(history) { history.remove(conversationId); counts.remove(conversationId) }
         manager.cancel(conversationId.hashCode())
         manager.cancel(CallPresenter.MISSED, conversationId.hashCode())
+        settle()
     }
+
+    /** The list of calls has been looked at. */
+    fun cancelMissed() = clear { it.tag == CallPresenter.MISSED }
+
+    /** Takes away requests that were answered, here or on a computer. [open]: those that still wait. */
+    fun tidyRequests(open: Set<String>) = clear { n -> n.note(CONTACT)?.let { it !in open } == true }
 
     /** Takes away messages that no longer wait: deleted, run out, or read somewhere else. */
     suspend fun tidy(waits: suspend (String) -> Boolean) {
         val shown = runCatching { manager.activeNotifications.toList() }.getOrNull().orEmpty()
-        shown.filter { it.tag == null && it.notification.channelId == CHANNEL_MESSAGES }.mapNotNull { it.notification.group }.distinct()
-            .forEach { if (!waits(it)) cancel(it) }
+        shown.filter { it.tag == null && it.notification.channelId == CHANNEL_MESSAGES }.mapNotNull { it.note(CHAT) ?: it.notification.group }.distinct()
+            .forEach { if (!waits(it)) messagesGone(it) }
     }
 
     internal fun circle(src: Bitmap): Bitmap {
@@ -267,6 +314,17 @@ class AndroidNotifier @Inject constructor(@ApplicationContext private val contex
     companion object {
         private const val UPDATE = "update"
         private const val UPDATED = "updated"
+        private const val STORY = "story"
+        private const val EVENT = "event"
+        /** Android puts them together on its own from here on. */
+        private val PILES = Build.VERSION.SDK_INT >= 36
+        private const val PILE = "pile"
+        const val CHATS = "chats"
+        const val OTHERS = "others"
+        /** Noted on a notification: what it is about, to find it again. */
+        private const val CHAT = "fetch.chat"
+        private const val CONTACT = "fetch.contact"
+        private const val ABOUT = "fetch.about"
         /** Up to 1.5.0. It put a number on the icon. */
         private const val OLD_REQUESTS = "requests"
         const val CHANNEL_MESSAGES = "messages"

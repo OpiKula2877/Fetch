@@ -110,8 +110,9 @@ fun HomeScreen(
     serversTab: @Composable ((String) -> Unit) -> Unit,
     callsTab: @Composable () -> Unit,
     contactsTab: @Composable (PaddingValues, (String) -> Unit) -> Unit,
-    /** Something above the chats was asked for, so they come up. */
-    toMessages: Boolean = false,
+    /** A tapped notification leads here. [onThere]: it is open now. */
+    goTo: HomeTab? = null,
+    onThere: () -> Unit = {},
     /** One column of a computer's window: servers, the profile and the app's name have their place outside. */
     wide: Boolean = false,
     /** The chat that is open next to the list. */
@@ -134,7 +135,7 @@ fun HomeScreen(
     val snackbar = remember { SnackbarHostState() }
     val found by vm.found.collectAsStateWithLifecycle()
     LaunchedEffect(query) { vm.search(query) }
-    LaunchedEffect(toMessages) { if (toMessages) { tab = HomeTab.MESSAGES; searching = false; query = "" } }
+    LaunchedEffect(goTo) { if (goTo != null) { tab = goTo; searching = false; query = ""; menu = false; newSheet = false; onThere() } }
     val scope = rememberCoroutineScope()
     val c = Fetch.colors
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshBatteryHint() }

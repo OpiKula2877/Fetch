@@ -170,7 +170,7 @@ class ServerCoreTest {
         override suspend fun ack(messageIds: List<String>, recipientId: String) { pending.removeAll { it.second in messageIds && it.third == recipientId } }
         override suspend fun forget(messageIds: List<String>) { pending.removeAll { it.second in messageIds } }
 
-        override suspend fun message(server: ServerEntity, conversationId: String, room: String, author: String, text: String) { notified += text }
+        override suspend fun message(server: ServerEntity, conversationId: String, room: String, author: String, text: String, thread: String?) { notified += text }
         override fun joinRequest(server: ServerEntity, name: String) { requests += name }
         override fun news(server: ServerEntity, text: String) { news += text }
         override fun typing(conversationId: String, name: String, active: Boolean) { if (active) typed += name }

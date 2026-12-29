@@ -48,6 +48,7 @@ import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.Panel
 import com.fetch.core.designsystem.Time
 import com.fetch.core.model.ContactState
+import com.fetch.core.model.Rank
 
 @Composable
 fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit, onCall: (contactId: String, video: Boolean) -> Unit, vm: ContactDetailViewModel = hiltViewModel()) {
@@ -58,11 +59,13 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
     var confirmBlock by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.opened.collect(onOpenConversation) }
     val p = contact
+    // Friends only: about everybody else we know no days.
+    val rank = p?.takeIf { it.state == ContactState.ACCEPTED }?.let { Rank.of(run?.most ?: 0, it.look.rank) }
     SpillHost(Modifier.fillMaxSize().scenery(quiet = true)) { Column(Modifier.fillMaxSize()) {
         FetchTopBar(p?.displayName ?: "", onBack = onBack)
         if (p == null) return@Column
         Column(Modifier.weight(1f).spills().verticalScroll(rememberScrollState())) {
-            ProfileHeader(p.id, p.displayName, p.avatar, banner = p.banner, motion = p.motion, look = p.look, presence = p.presence, line = presenceLine(p), about = p.about) {
+            ProfileHeader(p.id, p.displayName, p.avatar, banner = p.banner, motion = p.motion, look = p.look, presence = p.presence, line = presenceLine(p), about = p.about, rank = rank) {
                 if (p.realName != p.displayName) {
                     Spacer(Modifier.height(6.dp))
                     Text("calls themselves ${p.realName}", style = Fetch.type.meta, color = c.textMuted)
@@ -95,7 +98,7 @@ fun ContactDetailScreen(onBack: () -> Unit, onOpenConversation: (String) -> Unit
                 Spacer(Modifier.height(24.dp))
                 Panel { Column(Modifier.padding(16.dp)) {
                     Text("// photos of the day", style = Fetch.type.meta, color = c.textMuted, modifier = Modifier.padding(bottom = 12.dp))
-                    StreakFigures(vm.current(s), s.most, s.seen)
+                    StreakFigures(vm.current(s), s.most, s.seen, rank = rank)
                 } }
             }
             if (p.state == ContactState.ACCEPTED) {

@@ -21,6 +21,8 @@ import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.Choices
 import com.fetch.core.designsystem.scenery
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.model.Rank
+import com.fetch.core.designsystem.RankMedal
 import com.fetch.core.designsystem.ProfilePicture
 import com.fetch.core.model.CallQuality
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +32,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -194,13 +197,17 @@ internal fun Note(text: String) {
 private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
     val me by vm.me.collectAsStateWithLifecycle()
     val relays by vm.relays.collectAsStateWithLifecycle()
+    val run by vm.run.collectAsStateWithLifecycle()
     val c = Fetch.colors
     Column(Modifier.wide().plate()) {
         Row(Modifier.fillMaxWidth().clickable { onOpen(SettingsPage.PROFILE) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ProfilePicture(me?.profile?.displayName ?: "?", me?.profile?.avatar, motion = me?.profile?.motion, look = me?.profile?.look ?: ProfileLook(), size = 52.dp)
             Spacer(Modifier.width(18.dp))
             Column(Modifier.weight(1f)) {
-                Text(me?.profile?.displayName ?: "", style = Fetch.type.title, color = c.text)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(me?.profile?.displayName ?: "", style = Fetch.type.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Rank.of(run?.most ?: 0, me?.profile?.look?.rank ?: Rank.HIGHEST)?.let { RankMedal(it, size = 18.dp) }
+                }
                 Text(me?.profile?.about?.ifBlank { null } ?: "Add a line about yourself", style = Fetch.type.small, color = c.textSecondary)
             }
             Icon(FetchIcons.ChevronRight, null, tint = c.icon, modifier = Modifier.size(16.dp))
@@ -223,7 +230,15 @@ private fun Root(vm: SettingsViewModel, onOpen: (SettingsPage) -> Unit) {
         })
         ListRow(if (vm.linked) "Storage" else "Storage & backup", icon = FetchIcons.Storage, onClick = { onOpen(SettingsPage.STORAGE) })
         ListRow("Intro", subtitle = "Length and sound", icon = FetchIcons.Play, onClick = { onOpen(SettingsPage.INTRO) })
-        ListRow("About", icon = FetchIcons.Info, onClick = { onOpen(SettingsPage.ABOUT) })
+        // The one place outside of its own page that tells how far a new version is.
+        val update by vm.update.collectAsStateWithLifecycle()
+        ListRow("About", subtitle = if (update is UpdateState.Loading) "Downloading a new version" else "Version and updates", icon = FetchIcons.Info, onClick = { onOpen(SettingsPage.ABOUT) }, trailing = {
+            when (val u = update) {
+                is UpdateState.Loading -> Text(percent(u.done), style = Fetch.type.meta, color = c.text)
+                is UpdateState.Ready -> Text("Ready", style = Fetch.type.meta, color = c.text)
+                else -> Unit
+            }
+        })
     }
 }
 
@@ -648,19 +663,18 @@ private fun AboutPage(vm: SettingsViewModel) {
         // This row is where somebody comes to look, so it may say what goes on. Everywhere else a download is quiet.
         val u = update
         val left = u is UpdateState.Ready && asked == null
-        ListRow(
+        if (u is UpdateState.Loading) DownloadPart(u) else ListRow(
             when (u) {
                 UpdateState.Checking -> "Asking GitHub…"
                 is UpdateState.Current -> if (u.checked == 0L) "Look for a newer version" else "You have the newest version"
-                is UpdateState.Failed -> if (u.release == null) u.why else "Look again"
-                is UpdateState.Loading -> "Downloading a new update"
+                is UpdateState.Failed -> if (u.release == null || u.silent) u.why else "Look again"
                 is UpdateState.Ready -> if (left) "Update now" else "A new update is ready"
                 is UpdateState.Installing -> "Installing…"
+                is UpdateState.Loading -> ""
             },
             subtitle = when (u) {
                 is UpdateState.Current -> if (u.checked == 0L) null else "Checked ${Time.short(u.checked)}. ${Device.TAP} to look again"
-                is UpdateState.Failed -> if (u.silent) u.why else "${Device.TAP} to look again"
-                is UpdateState.Loading -> "${(u.done * 100).toInt()} %. Fetch asks you when it is ready"
+                is UpdateState.Failed -> if (u.silent) "${Device.TAP} to try again" else "${Device.TAP} to look again"
                 is UpdateState.Ready -> if (left) "It is downloaded and ready" else null
                 else -> null
             },

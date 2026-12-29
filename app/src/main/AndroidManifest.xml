@@ -53,42 +53,85 @@
             android:theme="@style/Theme.Fetch.Splash"
             android:configChanges="uiMode" />
 
-        <!-- One icon each; the app switches between them. The first has the name the activity had in 1.0. -->
+        <!-- One icon each; the app switches between them. The first has the name the activity had in 1.0.
+             Each takes what other apps share as well, so that Fetch looks the same there. -->
         <activity-alias android:name=".MainActivity" android:targetActivity=".HomeActivity" android:enabled="true" android:exported="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity-alias>
         <activity-alias android:name=".IconSolid" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_solid" android:roundIcon="@mipmap/ic_launcher_solid" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity-alias>
         <activity-alias android:name=".IconPaper" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_paper" android:roundIcon="@mipmap/ic_launcher_paper" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity-alias>
         <activity-alias android:name=".IconStealth" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_stealth" android:roundIcon="@mipmap/ic_launcher_stealth" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity-alias>
         <activity-alias android:name=".IconEssence" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_essence" android:roundIcon="@mipmap/ic_launcher_essence" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity-alias>
         <activity-alias android:name=".IconEmber" android:targetActivity=".HomeActivity" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_ember" android:roundIcon="@mipmap/ic_launcher_ember" android:label="Fetch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/share_targets" />
         </activity-alias>
 
         <!-- A window of its own: it may show over the lock screen without showing any chats. -->

@@ -104,6 +104,7 @@ class ChatRepository @Inject constructor(
                     peerId = r.peerId,
                     typing = typing[r.id].orEmpty(),
                     presence = r.peerPresence?.let { runCatching { PresenceStatus.valueOf(it) }.getOrNull() },
+                    left = r.left,
                 )
             }
         }
@@ -323,7 +324,9 @@ fun ContactEntity.toModel() = Contact(
     lastSeen = lastSeen,
     addedAt = addedAt,
     introducedBy = introducedBy,
-    look = lookJson?.let { runCatching { WireJson.decodeFromString(ProfileLookW.serializer(), it).model() }.getOrNull() } ?: ProfileLook(),
+    look = look(),
     banner = banner,
     motion = motion,
 )
+
+fun ContactEntity.look(): ProfileLook = lookJson?.let { runCatching { WireJson.decodeFromString(ProfileLookW.serializer(), it).model() }.getOrNull() } ?: ProfileLook()

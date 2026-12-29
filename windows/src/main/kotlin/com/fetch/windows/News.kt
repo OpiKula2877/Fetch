@@ -94,7 +94,7 @@ class News(private val tones: Tones, private val free: () -> Boolean = Win::undi
         if (!ways.popups || !free()) return false
         _items.update { all ->
             val before = all.firstOrNull { it.account == i.account && it.key == i.key }
-            val now = if (before != null && i.chat != null) i.copy(lines = (before.lines - i.lines.toSet() + i.lines).takeLast(3)) else i
+            val now = if (before != null && i.chat != null) i.copy(lines = (before.lines - i.lines.toSet() + i.lines).takeLast(3), goal = if (before.goal == i.goal) i.goal else Goal.Chat(i.chat)) else i
             (all.filter { it !== before } + now).takeLast(MOST)
         }
         if (ways.sound) tones.ping()
@@ -105,11 +105,12 @@ class News(private val tones: Tones, private val free: () -> Boolean = Win::undi
     fun dropAll(account: String) = _items.update { all -> all.filterNot { it.account == account } }
 
     fun notifier(account: String) = object : Notifier {
-        override fun message(conversationId: String, title: String, text: String, avatar: ByteArray?) = tell(Item(account, conversationId, title, listOf(text), avatar, Goal.Chat(conversationId), conversationId))
+        override fun message(conversationId: String, title: String, text: String, avatar: ByteArray?, thread: String?) = tell(Item(account, conversationId, title, listOf(text), avatar, Goal.Chat(conversationId, thread), conversationId))
         override fun contactRequest(contactId: String, name: String) = tell(Item(account, contactId, "Contact request", listOf("$name wants to connect"), null, Goal.Contacts))
         override fun joinRequest(serverId: String, serverName: String, name: String) = tell(Item(account, serverId, "$name wants to join", listOf(serverName), null, Goal.Server(serverId)))
         override fun serverNews(serverId: String, title: String, text: String) = tell(Item(account, serverId, title, listOf(text), null, Goal.Server(serverId)))
-        override fun story(id: String, title: String, text: String) = tell(Item(account, "story:$id$title", title, listOf(text), null, Goal.Story(id)))
+        override fun story(id: String, title: String, text: String, heart: Boolean) = tell(Item(account, "story:$id$title", title, listOf(text), null, Goal.Story(id, heart)))
+        override fun cancelStory(id: String, hearts: Boolean) = _items.update { all -> all.filterNot { it.account == account && it.goal == Goal.Story(id, hearts) } }
         override fun cancel(conversationId: String) { drop(account, conversationId); drop(account, "missed:$conversationId") }
         override fun cancelServer(serverId: String) = drop(account, serverId)
     }
@@ -121,7 +122,7 @@ class News(private val tones: Tones, private val free: () -> Boolean = Win::undi
     fun event(account: String, e: PlannedEvent, now: Long, secret: Boolean) {
         val min = ((e.event.at - now + 30_000) / 60_000).toInt()
         val starts = when { min > 1 -> "Starts in $min min"; min >= -1 -> "Starts now"; else -> "Has started" }
-        tell(Item(account, "event:${e.messageId}", if (secret) "An event" else e.event.title, listOf(if (secret || e.event.place.isBlank()) starts else "$starts · ${e.event.place}"), null, Goal.Chat(e.conversationId)))
+        tell(Item(account, "event:${e.messageId}", if (secret) "An event" else e.event.title, listOf(if (secret || e.event.place.isBlank()) starts else "$starts · ${e.event.place}"), null, Goal.Chat(e.conversationId, e.threadRoot, e.messageId)))
     }
 
     /** A new version lies here ready. The card has two buttons, see [Card]. */

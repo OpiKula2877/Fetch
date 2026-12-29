@@ -10,6 +10,7 @@ import com.fetch.core.model.PresenceStatus
 import com.fetch.core.model.Profile
 import com.fetch.core.model.ProfileEffect
 import com.fetch.core.model.ProfileLook
+import com.fetch.core.model.Rank
 import com.fetch.core.model.PublicIdentity
 import com.fetch.core.protocol.ContactCode
 import com.fetch.core.protocol.ContactProof
@@ -42,6 +43,7 @@ fun ProfileLook.wire() = ProfileLookW(
     frame = if (frame == PictureFrame.NONE) "" else frame.name.lowercase(),
     effect = if (effect == ProfileEffect.NONE) "" else effect.name.lowercase(),
     banner = banner,
+    rank = rank,
 )
 
 /** Colours come from other people: whatever they send is made opaque. */
@@ -52,6 +54,7 @@ fun ProfileLookW.model(): ProfileLook {
         PictureFrame.entries.firstOrNull { it.name.equals(frame, ignoreCase = true) } ?: PictureFrame.NONE,
         ProfileEffect.entries.firstOrNull { it.name.equals(effect, ignoreCase = true) } ?: ProfileEffect.NONE,
         banner.take(24),
+        rank.takeIf { r -> r == Rank.HIDDEN || Rank.entries.any { it.days == r } } ?: Rank.HIGHEST,
     )
 }
 

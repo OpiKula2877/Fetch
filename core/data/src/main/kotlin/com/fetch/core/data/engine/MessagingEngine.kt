@@ -808,8 +808,8 @@ class MessagingEngine @Inject constructor(
             val said = previewOf(kind.name, body, m.fx, pack = c.body.packed).orEmpty()
             val text = if (conv.type == ConversationType.GROUP.name) "${sender.shownName}: $said" else said
             afterCommit += {
-                line.tell(LinkMsg.News.Kind.MESSAGE, convId, title, text)
-                if (s.notificationsEnabled) notifier.message(convId, title, if (s.notificationPreview) text else "New message", sender.avatar)
+                line.tell(LinkMsg.News.Kind.MESSAGE, convId, title, text, thread = threadRoot)
+                if (s.notificationsEnabled) notifier.message(convId, title, if (s.notificationPreview) text else "New message", sender.avatar, threadRoot)
             }
         }
     }
@@ -901,6 +901,8 @@ class MessagingEngine @Inject constructor(
             // Until midnight. The minute is for clocks that differ: over before it began it would be no story at all.
             clean = clean.copy(moment = MomentW(run.last, run), until = minOf(clean.until, maxOf(Streaks.end(run.last), now + 60_000)))
             // It takes the place of the first one in the archive as well.
+            // Nobody needs to be reminded of it any more.
+            afterCommit += { notifier.cancelStory(MOMENTS, hearts = false) }
             if (phone == null) { keep(me, run); replaced = stories.keptOf(run.last); stories.dropKeptOf(run.last) }
         }
         clean = clean.copy(notes = true)
@@ -1218,15 +1220,30 @@ class MessagingEngine @Inject constructor(
         val s = shownTo(b.story, from.id)
         if (s == null && !late(b.story, from.id)) return
         stories.view(StoryViewEntity(b.story, from.id, clock.now()))
-        if (stories.liked(b.story, from.id, b.on) > 0 && b.on && s != null) tellAbout(s, "${from.shownName} gave you a heart", if (story(s)?.moment != null) "For your photo of the day" else "For your story")
+        if (stories.liked(b.story, from.id, b.on) > 0 && b.on && s != null) tellAbout(s, "${from.shownName} gave you a heart", if (story(s)?.moment != null) "For your photo of the day" else "For your story", heart = true)
     }
 
-    private suspend fun Batch.tellAbout(s: StoryEntity, title: String, text: String) {
+    /** What somebody is reading right now: the comments under a story, or with true who gave it a heart. */
+    @Volatile var reading: Pair<String, Boolean>? = null
+
+    /** What was said about a story has been read: its comments, or with [hearts] who gave it one. No device needs to tell of it any more. */
+    suspend fun readAbout(id: String, hearts: Boolean) {
+        notifier.cancelStory(id, hearts)
+        phone?.let { return it.tell(Act.SeenStory(id, news = true, hearts = hearts)) }
+        line.tell(LinkMsg.News.Kind.SEEN, id, story = id, heart = hearts)
+    }
+
+    /** Somebody looks at these contact requests. */
+    fun sawRequests(ids: List<String>) = ids.forEach { notifier.cancel(it); line.tell(LinkMsg.News.Kind.SEEN, it) }
+
+    private suspend fun Batch.tellAbout(s: StoryEntity, title: String, text: String, heart: Boolean = false) {
+        if (reading == s.id to heart) return
         val set = settings.current()
         val moment = story(s)?.moment != null
         afterCommit += {
-            line.tell(LinkMsg.News.Kind.STORY, if (moment) MOMENTS else s.id, title, text)
-            if (set.notificationsEnabled) notifier.story(if (moment) MOMENTS else s.id, title, if (set.notificationPreview) text else "Open Fetch to see it")
+            // Before 1.5.2 a computer knew only the way to all photos of the day.
+            line.tell(LinkMsg.News.Kind.STORY, if (moment) MOMENTS else s.id, title, text, story = s.id, heart = heart)
+            if (set.notificationsEnabled) notifier.story(s.id, title, if (set.notificationPreview) text else "Open Fetch to see it", heart)
         }
     }
 

@@ -77,6 +77,17 @@ class SnapTray @Inject constructor(@ApplicationContext private val context: Cont
         var all = emptyList<Shot>()
         var before: String? = null
         t.update { now -> all = now.shots; before = now.pack; now.copy(shots = emptyList(), caption = null, view = Tray.View.NONE, leaving = now.leaving + now.shots.size, problem = null, replyTo = null, pack = null) }
+        go(t, chat, thread, all, caption, replyTo, before)
+    }
+
+    /** Sends photos another app gave us. Whatever waits in the tray of that chat stays there. */
+    fun share(chat: String, shots: List<Shot>, caption: String) {
+        val t = tray(chat, null)
+        t.update { it.copy(leaving = it.leaving + shots.size) }
+        go(t, chat, null, shots, caption, null, null)
+    }
+
+    private fun go(t: MutableStateFlow<Tray>, chat: String, thread: String?, all: List<Shot>, caption: String, replyTo: String?, before: String?) {
         if (all.isEmpty()) return
         val pack = before ?: MessagingEngine.newId().takeIf { all.size > 1 }
         scope.launch {

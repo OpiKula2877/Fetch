@@ -86,7 +86,7 @@ data class ComposerState(
 )
 
 /** How long a sent message waits for its link preview before it goes without one. */
-private const val PATIENCE = 2_500L
+internal const val PATIENCE = 2_500L
 
 /** Somewhere a message can be sent on to. */
 data class Target(val id: String, val title: String, val place: String?, val avatar: ByteArray?, val type: ConversationType)
@@ -110,6 +110,7 @@ class ConversationViewModel @Inject constructor(
     private val calls: CallManager,
     private val store: SettingsStore,
     private val cards: LinkCards,
+    incoming: Incoming,
 ) : ViewModel() {
     val conversationId: String = checkNotNull(savedState["conversationId"])
     /** Set when this screen shows a thread rather than the main timeline. */
@@ -394,7 +395,7 @@ class ConversationViewModel @Inject constructor(
     val files: StateFlow<Map<String, FileState>> = shared.states.state(emptyMap())
     /** How far the copy of a file about to be sent is. */
     private val _preparing = MutableStateFlow<Float?>(null)
-    val preparing: StateFlow<Float?> = _preparing.asStateFlow()
+    val preparing: StateFlow<Float?> = combine(_preparing, incoming.copying) { ours, given -> ours ?: given[conversationId].takeIf { threadRootId == null } }.state(null)
 
     fun isVideo(uri: Uri) = context.contentResolver.getType(uri)?.startsWith("video") == true
     /** One after the other: each is copied first, and they arrive in the order they were chosen. */

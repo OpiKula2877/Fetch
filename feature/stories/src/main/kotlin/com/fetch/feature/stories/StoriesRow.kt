@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
@@ -48,10 +49,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fetch.core.data.Moments
 import com.fetch.core.data.StoryRing
+import com.fetch.core.data.Wanted
+import kotlinx.coroutines.flow.first
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchIcons
+import com.fetch.core.designsystem.Flame
+import com.fetch.core.designsystem.RankText
 import com.fetch.core.designsystem.FetchSheet
 import com.fetch.core.designsystem.Hairline
 import com.fetch.core.designsystem.ListRow
@@ -73,8 +78,8 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     val moments by vm.moments.collectAsStateWithLifecycle()
     val wanted by vm.wanted.collectAsStateWithLifecycle()
     var daily by remember { mutableStateOf(false) }
-    /** The comments of this one are asked for. */
-    var first by remember { mutableStateOf<String?>(null) }
+    /** A notification led to something that is no more. */
+    var gone by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     /** What is being added is the photo of the day. */
     var today by remember { mutableStateOf(false) }
@@ -86,31 +91,36 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     fun film(video: Uri) = vm.makeFilm(video, fonts) { problem = it }
     val pickFilm = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) film(it) }
     /** What the viewer goes through. It keeps its order while somebody looks. */
-    var shown by remember { mutableStateOf<Pair<List<StoryRing>, Int>?>(null) }
+    var shown by remember { mutableStateOf<Shown?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) make(it) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.catchUp() }
 
     val own = StoryRing(me?.id.orEmpty(), true, "Your story", me?.profile?.avatar, mine)
     Column(Modifier.background(c.veil).testTag("stories")) {
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { today = false; asking = true }) { if (mine.isEmpty()) { today = false; asking = true } else shown = listOf(own) to 0 } }
+            item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { today = false; asking = true }) { if (mine.isEmpty()) { today = false; asking = true } else shown = Shown(listOf(own)) } }
             item(key = "daily") { moments?.let { m -> Daily(m, vm) { daily = true } } }
-            items(rings, key = { it.authorId }) { r -> Ring(r, r.name, Modifier.animateItem()) { shown = rings to rings.indexOf(r).coerceAtLeast(0) } }
+            items(rings, key = { it.authorId }) { r -> Ring(r, r.name, Modifier.animateItem()) { shown = Shown(rings, rings.indexOf(r).coerceAtLeast(0)) } }
         }
         Hairline()
     }
 
     LaunchedEffect(wanted, moments, mine, rings) {
         val to = wanted ?: return@LaunchedEffect
-        if (moments == null) return@LaunchedEffect
-        if (to == MessagingEngine.MOMENTS) daily = true
-        // It may have ended since.
-        else if (mine.any { it.id == to }) { first = to; shown = listOf(own) to 0 }
-        // Somebody named us under one of a friend's.
+        val m = moments ?: return@LaunchedEffect
+        fun StoryRing.has() = stories.any { it.id == to.id }
+        val day = (m.friends + m.mine).firstOrNull { it.ring.has() }?.ring
+        // Under one of a friend's somebody named us.
+        val ring = day ?: (rings + own).firstOrNull { it.has() }
+        if (to.id == MessagingEngine.MOMENTS) { shown = null; daily = true }
+        else if (ring != null) { daily = day != null; shown = Shown(listOf(ring), wanted = to) }
         else {
-            val ring = rings.firstOrNull { r -> r.stories.any { it.id == to } }
             // Right after the start they may not be read yet, and then this begins anew.
-            if (ring == null) delay(2_000) else { first = to; shown = listOf(ring) to 0 }
+            delay(2_000)
+            // A photo of the day whose day is over is still in our archive, with all that was said about it.
+            val kept = vm.archive.first { it != null }.orEmpty()
+            if (kept.any { it.id == to.id }) shown = Shown(listOf(StoryRing(me?.id.orEmpty(), true, me?.profile?.displayName.orEmpty(), me?.profile?.avatar, kept)), wanted = to, archive = true)
+            else { vm.readAbout(to.id, to.hearts); gone = true }
         }
         vm.wanted.value = null
     }
@@ -118,7 +128,7 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     if (daily) moments?.let { m ->
         MomentsScreen(m, vm, onAdd = { today = true; camera = true }, onOpen = { f ->
             val all = if (f.ring.mine) listOf(f.ring) else m.friends.map { it.ring }.filter { it.stories.isNotEmpty() }
-            shown = all to all.indexOfFirst { it.authorId == f.ring.authorId }.coerceAtLeast(0)
+            shown = Shown(all, all.indexOfFirst { it.authorId == f.ring.authorId }.coerceAtLeast(0))
         }) { daily = false }
     }
     if (asking) FetchSheet({ asking = false }) {
@@ -130,9 +140,16 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     if (camera) SnapScreen(emptyList(), vm::newPhoto, { camera = false; make(Uri.fromFile(it)) }, {}, { problem = if (today) "$it. The photo of the day can only be taken with a camera" else it }, { camera = false })
     if (filming) FilmScreen(Body.Story.MAX_FILM_MS, vm::newFilm, { film(Uri.fromFile(it)) }, { problem = it }, { filming = false })
     vm.making?.let { StoryEditor(it, vm) }
-    shown?.let { (list, at) -> StoryViewer(list, at, vm, onChat = { shown = null; first = null; daily = false; vm.chat(it, onOpenConversation) }, onAdd = { shown = null; first = null; today = false; asking = true }, onDismiss = { shown = null; first = null }, first = first) }
+    // Another notification may be tapped while one is open.
+    shown?.let { s -> key(s) {
+        StoryViewer(s.rings, s.at, vm, onChat = { shown = null; daily = false; vm.chat(it, onOpenConversation) }, onAdd = { shown = null; today = false; asking = true }, onDismiss = { shown = null }, first = s.wanted?.id, archive = s.archive, asked = s.wanted)
+    } }
+    if (gone) NoticeDialog("It isn't there any more", "This story is over, or it was deleted.") { gone = false }
     problem?.let { NoticeDialog("That didn't work", it) { problem = null } }
 }
+
+/** What the viewer goes through, from [at] on. [wanted]: a notification led here. Two are never the same, so each opens anew. */
+private class Shown(val rings: List<StoryRing>, val at: Int = 0, val wanted: Wanted? = null, val archive: Boolean = false)
 
 /** The way to the photos of the day, with the run we are in. It has a ring while friends have one we haven't seen. */
 @Composable
@@ -155,8 +172,9 @@ private fun Daily(m: Moments, vm: StoriesViewModel, onClick: () -> Unit) {
                 Modifier.size(51.dp).clip(CircleShape).background(c.surfaceHigh).border(0.5.dp, c.stroke, CircleShape),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
-                Icon(FetchIcons.Flame, null, tint = if (missing) c.textMuted else c.accent, modifier = Modifier.size(if (now > 0) 17.dp else 21.dp))
-                if (now > 0) Text("$now", style = Fetch.type.label, color = c.text)
+                // Grey until there is a photo today.
+                Flame(now, if (missing) c.textMuted else c.accent, if (now > 0) 17.dp else 21.dp, lit = !missing)
+                if (now > 0) RankText("$now", m.mine.rank.takeIf { !missing }, Fetch.type.label)
             }
         }
         Spacer(Modifier.height(5.dp))

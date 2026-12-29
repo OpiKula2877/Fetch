@@ -13,6 +13,7 @@ import android.os.Build
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -34,7 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -45,6 +49,7 @@ import com.fetch.core.call.CallPhase
 import com.fetch.feature.calls.CallBar
 import com.fetch.core.data.IdentityRepository
 import com.fetch.core.data.ServerRepository
+import com.fetch.core.data.Wanted
 import com.fetch.core.protocol.RoomKind
 import kotlinx.coroutines.flow.first
 import com.fetch.core.data.LockRepository
@@ -55,10 +60,15 @@ import com.fetch.core.designsystem.Grain
 import com.fetch.core.designsystem.LocalLocked
 import com.fetch.core.designsystem.scanlines
 import com.fetch.core.model.AppSettings
+import com.fetch.feature.conversation.Incoming
+import com.fetch.feature.conversation.ShareSheet
+import com.fetch.feature.conversation.Shared
+import com.fetch.feature.conversation.Target
 import com.fetch.feature.intro.IntroScreen
 import com.fetch.feature.lock.LockScreen
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -70,10 +80,15 @@ class HomeActivity : FragmentActivity() {
     @Inject lateinit var servers: ServerRepository
     @Inject lateinit var stories: com.fetch.core.data.StoryRepository
 
-    /** Conversation to open, from a notification tap. */
-    private val pendingConversation = MutableStateFlow<String?>(null)
+    @Inject lateinit var notifier: AndroidNotifier
+    @Inject lateinit var incoming: Incoming
+    @Inject lateinit var sharePeople: SharePeople
+
+    /** Where a tapped notification leads. */
+    private val pendingConversation = MutableStateFlow<ChatGoal?>(null)
     private val pendingServer = MutableStateFlow<String?>(null)
     private val pendingUpdate = MutableStateFlow(false)
+    private val pendingRequests = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -83,12 +98,8 @@ class HomeActivity : FragmentActivity() {
         )
         super.onCreate(savedInstanceState)
         // Only for a fresh start: a recreated activity still carries the old intent.
-        if (savedInstanceState == null) {
-            pendingConversation.value = intent?.getStringExtra(EXTRA_CONVERSATION)
-            pendingServer.value = intent?.getStringExtra(EXTRA_SERVER)
-            pendingUpdate.value = intent?.getBooleanExtra(EXTRA_UPDATE, false) == true
-            stories.wanted.value = intent?.getStringExtra(EXTRA_STORY)
-        }
+        if (savedInstanceState == null) { stories.wanted.value = null; intent?.let(::follow) }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { incoming.problems.collect(::say) } }
         val app = application as FetchApp
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         if (!app.introPlayed) {
@@ -119,11 +130,13 @@ class HomeActivity : FragmentActivity() {
                     // The bar stands where the status bar's space was, so the screens below must not leave it again.
                     AnimatedVisibility(calling) { CallBar(onOpen = ::openCall, Modifier.background(Fetch.colors.bg).statusBarsPadding()) }
                     Box(Modifier.weight(1f).then(if (calling) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
-                    CompositionLocalProvider(LocalLocked provides (locked && me != null)) { FetchNavHost(
+                    CompositionLocalProvider(LocalLocked provides (locked && me != null)) {
+                    FetchNavHost(
                         hasIdentity = me != null,
                         pendingConversation = pendingConversation,
                         pendingServer = pendingServer,
                         pendingUpdate = pendingUpdate,
+                        pendingRequests = pendingRequests,
                         pendingStory = stories.wanted,
                         isForum = ::isForum,
                         onIdentityReady = app::onIdentityReady,
@@ -131,7 +144,12 @@ class HomeActivity : FragmentActivity() {
                         onPreviewIntro = { previewIntro = true },
                         onOpenCall = ::openCall,
                         onUpdate = { app.updates.install() },
-                    ) }
+                    )
+                    val shared by incoming.waiting.collectAsStateWithLifecycle()
+                    shared?.takeIf { me != null && introDone }?.let { given ->
+                        ShareSheet(given, incoming.targets, incoming::glance, onSend = { to, words -> pass(given, to, words) }, onDismiss = incoming::drop)
+                    }
+                    }
                     }
                     }
                     }
@@ -175,6 +193,7 @@ class HomeActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         obscured.value = false
+        notifier.settle()
         // With a PIN set, the app switcher shows a blank card instead of the last chat. Screenshots still work:
         // the people in a chat get a notice instead.
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lock.hasPin)
@@ -182,10 +201,33 @@ class HomeActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(EXTRA_CONVERSATION)?.let { pendingConversation.value = it }
+        follow(intent)
+    }
+
+    /** Sends what was shared. A single chat opens, so that one sees it leave. */
+    private fun pass(given: Shared, to: List<Target>, words: String) {
+        incoming.send(given, to, words)
+        sharePeople.used(to)
+        if (to.size == 1) pendingConversation.value = ChatGoal(to[0].id) else say("Sending to ${to.size} chats")
+    }
+
+    private fun say(what: String) = Toast.makeText(this, what, Toast.LENGTH_LONG).show()
+
+    private fun take(g: Given) {
+        if (!identity.hasIdentity) return say("Set up Fetch first, then share it again")
+        if (g.uris.isEmpty() && g.text.isBlank()) return say("Fetch can't read that")
+        // Whoever comes to send something doesn't come for the intro.
+        (application as FetchApp).introPlayed = true
+        incoming.offer(g.uris, g.type, g.text, g.to)
+    }
+
+    private fun follow(intent: Intent) {
+        if (intent.shares) return given(intent)?.let(::take) ?: Unit
+        intent.getStringExtra(EXTRA_CONVERSATION)?.let { pendingConversation.value = ChatGoal(it, intent.getStringExtra(EXTRA_THREAD), intent.getStringExtra(EXTRA_AT)) }
         intent.getStringExtra(EXTRA_SERVER)?.let { pendingServer.value = it }
         if (intent.getBooleanExtra(EXTRA_UPDATE, false)) pendingUpdate.value = true
-        intent.getStringExtra(EXTRA_STORY)?.let { stories.wanted.value = it }
+        if (intent.getBooleanExtra(EXTRA_REQUESTS, false)) pendingRequests.value = true
+        intent.getStringExtra(EXTRA_STORY)?.let { stories.wanted.value = Wanted(it, intent.getBooleanExtra(EXTRA_HEARTS, false)) }
     }
 
     companion object {
@@ -193,6 +235,12 @@ class HomeActivity : FragmentActivity() {
         const val EXTRA_SERVER = "serverId"
         const val EXTRA_UPDATE = "update"
         const val EXTRA_STORY = "story"
+        /** With [EXTRA_STORY]: who gave it a heart, instead of its comments. */
+        const val EXTRA_HEARTS = "hearts"
+        /** With [EXTRA_CONVERSATION]: the message its thread is under, and the message to open it at. */
+        const val EXTRA_THREAD = "thread"
+        const val EXTRA_AT = "at"
+        const val EXTRA_REQUESTS = "requests"
     }
 }
 

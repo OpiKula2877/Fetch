@@ -15,6 +15,7 @@ import com.fetch.core.model.Contact
 import com.fetch.core.model.ContactState
 import com.fetch.core.model.GroupMember
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,8 @@ class ContactsViewModel @Inject constructor(
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
+    /** Those on screen need no notification. One that has only just come gets its own a moment after it is in the list. */
+    fun sawRequests() { lists.value.incoming.map { it.id }.let { ids -> if (ids.isNotEmpty()) viewModelScope.launch { delay(300); engine.sawRequests(ids) } } }
     fun accept(id: String) = act { engine.acceptContact(id) }
     fun decline(id: String) = act { engine.declineContact(id) }
     fun block(id: String) = act { engine.blockContact(id) }

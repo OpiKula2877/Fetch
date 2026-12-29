@@ -45,5 +45,5 @@ class PhoneLine @Inject constructor() {
     /** Says goodbye to the other devices before everything here is erased. */
     @Volatile var farewell: (suspend () -> Unit)? = null
 
-    fun tell(kind: LinkMsg.News.Kind, id: String, title: String = "", text: String = "") { news?.invoke(LinkMsg.News(kind, id, title, text)) }
+    fun tell(kind: LinkMsg.News.Kind, id: String, title: String = "", text: String = "", thread: String? = null, story: String? = null, heart: Boolean = false) { news?.invoke(LinkMsg.News(kind, id, title, text, thread, story, heart)) }
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lets people stand next to the apps when something is shared. Android leads a tap to the entry named here, and only
+     one of them is switched on, so each has a category of its own. See SharePeople.kt. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="com.fetch.app.MainActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="com.fetch.share.MainActivity" />
+    </share-target>
+    <share-target android:targetClass="com.fetch.app.IconSolid">
+        <data android:mimeType="*/*" />
+        <category android:name="com.fetch.share.IconSolid" />
+    </share-target>
+    <share-target android:targetClass="com.fetch.app.IconPaper">
+        <data android:mimeType="*/*" />
+        <category android:name="com.fetch.share.IconPaper" />
+    </share-target>
+    <share-target android:targetClass="com.fetch.app.IconStealth">
+        <data android:mimeType="*/*" />
+        <category android:name="com.fetch.share.IconStealth" />
+    </share-target>
+    <share-target android:targetClass="com.fetch.app.IconEssence">
+        <data android:mimeType="*/*" />
+        <category android:name="com.fetch.share.IconEssence" />
+    </share-target>
+    <share-target android:targetClass="com.fetch.app.IconEmber">
+        <data android:mimeType="*/*" />
+        <category android:name="com.fetch.share.IconEmber" />
+    </share-target>
+</shortcuts>

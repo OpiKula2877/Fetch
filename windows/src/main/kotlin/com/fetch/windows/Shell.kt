@@ -80,6 +80,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.fetch.core.data.Wanted
 import com.fetch.core.data.engine.MessagingEngine
 import com.fetch.core.designsystem.Avatar
 import com.fetch.core.designsystem.Fetch
@@ -107,6 +108,7 @@ import com.fetch.feature.contacts.ContactsTab
 import com.fetch.feature.contacts.GroupInfoScreen
 import com.fetch.feature.contacts.PickMode
 import com.fetch.feature.home.HomeScreen
+import com.fetch.feature.home.HomeTab
 import com.fetch.feature.stories.StoriesRow
 import com.fetch.feature.home.HomeViewModel
 import com.fetch.feature.home.MenuTarget
@@ -297,6 +299,8 @@ private fun Columns(
             scope.launch { repeat(20) { androidx.compose.runtime.withFrameNanos { }; if (runCatching { searchField.requestFocus() }.isSuccess) return@launch } }
         }
     }
+    /** A card about a contact request was clicked. */
+    var requests by remember { mutableStateOf(false) }
     LaunchedEffect(account) {
         goals.collect { g ->
             if (g == null || g.first != account.id) return@collect
@@ -305,12 +309,13 @@ private fun Columns(
                 is Goal.Chat -> {
                     val of = Paths.serverOf(to.id)
                     server = of
-                    open(to.id, of != null && account.parts.servers.server(of).first()?.rooms?.firstOrNull { it.conversationId == to.id }?.room?.kind == RoomKind.FORUM)
+                    if (to.thread != null) nav.show(Paths.thread(to.id, to.thread, to.at))
+                    else open(to.id, at = to.at, forum = of != null && account.parts.servers.server(of).first()?.rooms?.firstOrNull { it.conversationId == to.id }?.room?.kind == RoomKind.FORUM)
                 }
                 is Goal.Server -> showServer(to.id)
-                Goal.Contacts -> nav.show(Paths.ADD_CONTACT)
+                Goal.Contacts -> { showList(); requests = true }
                 Goal.Update -> showList()
-                is Goal.Story -> { showList(); account.parts.stories.wanted.value = to.id }
+                is Goal.Story -> { showList(); account.parts.stories.wanted.value = Wanted(to.id, to.hearts) }
             }
         }
     }
@@ -338,7 +343,8 @@ private fun Columns(
                     onAddContact = { nav.show(Paths.ADD_CONTACT) },
                     onMenu = { nav.go(it) },
                     stories = { StoriesRow(onOpenConversation = { open(it) }) },
-                    toMessages = account.parts.stories.wanted.collectAsStateWithLifecycle().value != null,
+                    goTo = if (account.parts.stories.wanted.collectAsStateWithLifecycle().value != null) HomeTab.MESSAGES else if (requests) HomeTab.CONTACTS else null,
+                    onThere = { requests = false },
                     serversTab = { show -> ServersTab(onOpen = ::showServer, onCreate = { nav.show(Paths.CREATE_SERVER) }, onJoin = { nav.show(Paths.JOIN_SERVER) }, onShowMessage = show) },
                     callsTab = { CallsTab(onCall = call, onOpenConversation = { open(it) }, onNewCall = { nav.show(Paths.pick(PickMode.CALL)) }) },
                     contactsTab = { padding, show -> ContactsTab(onOpenContact = { nav.show(Paths.contact(it)) }, onAdd = { nav.show(Paths.ADD_CONTACT) }, onShowMessage = show, contentPadding = padding) },

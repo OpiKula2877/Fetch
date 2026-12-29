@@ -108,7 +108,7 @@ internal interface ServerSelf {
 /** What the server engine tells the rest of the app. */
 internal interface ServerHooks {
     val openConversation: String?
-    suspend fun message(server: ServerEntity, conversationId: String, room: String, author: String, text: String)
+    suspend fun message(server: ServerEntity, conversationId: String, room: String, author: String, text: String, thread: String?)
     fun joinRequest(server: ServerEntity, name: String)
     fun news(server: ServerEntity, text: String)
     fun typing(conversationId: String, name: String, active: Boolean)
@@ -1043,7 +1043,7 @@ internal class ServerCore(
                 "MENTIONS" -> mentionsMe(l, room, e, m.body)
                 else -> true
             }
-            if (wanted && !conv.muted && !packs.heard(body)) after += { hooks.message(l.row, convId, conv.title, e.authorName, previewOf(m.kind, m.body, m.fx, pack = body.packed).orEmpty()) }
+            if (wanted && !conv.muted && !packs.heard(body)) after += { hooks.message(l.row, convId, conv.title, e.authorName, previewOf(m.kind, m.body, m.fx, pack = body.packed).orEmpty(), m.threadRootId) }
         }
     }
 

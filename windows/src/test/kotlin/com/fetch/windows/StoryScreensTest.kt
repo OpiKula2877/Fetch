@@ -336,8 +336,8 @@ class StoryScreensTest {
         val today = ada.parts.stories.today().number
         fun name(d: Long) = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH).format(java.time.LocalDate.ofEpochDay(today + d))
         stage(desk, 1180, 860) {
-            press("Photos of the day, streak of 3"); waitText("Archive"); rest(500); shot("archive_way_pc")
-            click("Archive"); wait("the calendar") { tagged("archive") }; assertTrue(sees("Only you can see it · 7 photos")); rest(1500); shot("archive_pc")
+            press("Photos of the day, streak of 3"); rest(500); shot("archive_way_pc")
+            press("Archive"); wait("the calendar") { tagged("archive") }; assertTrue(sees("Only you can see it · 7 photos")); rest(1500); shot("archive_pc")
             assertTrue("every day has its photo", days.filter { it > -7 }.all { has(name(it) + ", photo") }); assertTrue("and the others none", has(name(-3)))
             press(name(-1) + ", photo"); waitText("Photo 6"); assertTrue(sees(name(-1)) && sees("Only you can see it")); assertFalse("our own", Shield.up); rest(700); shot("archive_viewer_pc")
             rest(6_500); assertTrue("it stays until somebody goes on", sees("Photo 6"))
@@ -373,7 +373,7 @@ class StoryScreensTest {
         }
         fun texts(a: Account) = runBlocking { a.parts.stories.notes(id).first() }
         stage(desk, 1180, 860) {
-            wait("the ring") { has("Bruno, new story") }; ada.parts.stories.wanted.value = id
+            wait("the ring") { has("Bruno, new story") }; ada.parts.stories.wanted.value = com.fetch.core.data.Wanted(id)
             waitText("Alps"); waitText("Comments"); click("Add a comment, @ to mention somebody")
             words("Hey @", "comments"); wait("everybody to choose from") { has("Mention Bruno") && has("Mention Clara") }; shot("mention_offers_pc")
             words("br", "comments"); wait("only who fits") { has("Mention Bruno") && !has("Mention Clara") }
@@ -391,9 +391,9 @@ class StoryScreensTest {
         val id = runBlocking { ada.post("Alps") }
         stage(desk, 1180, 860) {
             wait("the ring") { has("Your story") }
-            ada.parts.stories.wanted.value = id
+            ada.parts.stories.wanted.value = com.fetch.core.data.Wanted(id)
             waitText("Alps"); waitText("Comments"); escape(); escape(); wait("closed") { !tagged("story_viewer") }
-            ada.parts.stories.wanted.value = com.fetch.core.data.engine.MessagingEngine.MOMENTS
+            ada.parts.stories.wanted.value = com.fetch.core.data.Wanted(com.fetch.core.data.engine.MessagingEngine.MOMENTS)
             waitText("No photo today yet")
         }
     }

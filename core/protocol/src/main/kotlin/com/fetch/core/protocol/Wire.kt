@@ -80,6 +80,8 @@ data class ProfileLookW(
     @SerialName("f") val frame: String = "",
     @SerialName("x") val effect: String = "",
     @SerialName("b") val banner: String = "",
+    /** Which rank for photos of the day they show: its days, 0 for the highest, -1 for none. Whether they have it is up to their days. */
+    @SerialName("r") val rank: Int = 0,
 )
 
 /**

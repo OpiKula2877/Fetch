@@ -95,12 +95,12 @@ class ServerEngine @Inject constructor(
 
     private val hooks = object : ServerHooks {
         override val openConversation get() = engine.activeConversation
-        override suspend fun message(server: ServerEntity, conversationId: String, room: String, author: String, text: String) {
-            line.tell(LinkMsg.News.Kind.MESSAGE, conversationId, "${server.name} · #$room", "$author: $text")
+        override suspend fun message(server: ServerEntity, conversationId: String, room: String, author: String, text: String, thread: String?) {
+            line.tell(LinkMsg.News.Kind.MESSAGE, conversationId, "${server.name} · #$room", "$author: $text", thread = thread)
             val s = settings.current()
             if (!s.notificationsEnabled) return
-            if (s.notificationPreview) notifier.message(conversationId, "${server.name} · #$room", "$author: $text", null)
-            else notifier.message(conversationId, server.name, "New message in #$room", null)
+            if (s.notificationPreview) notifier.message(conversationId, "${server.name} · #$room", "$author: $text", null, thread)
+            else notifier.message(conversationId, server.name, "New message in #$room", null, thread)
         }
         override fun joinRequest(server: ServerEntity, name: String) {
             notifier.joinRequest(server.id, server.name, name)

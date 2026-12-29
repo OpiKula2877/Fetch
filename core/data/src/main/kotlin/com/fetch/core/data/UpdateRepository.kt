@@ -203,7 +203,7 @@ class UpdateRepository @Inject constructor(@ApplicationContext private val conte
                     done += n
                     if (done > r.size) { part.delete(); throw SecurityException("The file is longer than announced, so it was thrown away") }
                     out.write(b, 0, n); sum.update(b, 0, n)
-                    if (done - shown > r.size / 100) { shown = done; _state.value = UpdateState.Loading(r, done / r.size.toFloat()) }
+                    if (done - shown > minOf(r.size / 100, STEP)) { shown = done; _state.value = UpdateState.Loading(r, done / r.size.toFloat()) }
                 }
                 if (done < r.size) throw IOException("The download stopped too early")
             }
@@ -270,6 +270,7 @@ class UpdateRepository @Inject constructor(@ApplicationContext private val conte
 
     private companion object {
         const val MAX_ANSWER = 1024L * 1024
+        const val STEP = 256L * 1024
         const val CHECKED = "checked"
         const val SINCE = "since"
         const val REFUSED = "refused"

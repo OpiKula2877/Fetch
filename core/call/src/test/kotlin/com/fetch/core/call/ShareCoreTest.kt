@@ -66,7 +66,7 @@ class ShareCoreTest {
         }
     }
 
-    private inner class Phone(val name: String, has: Boolean = false, val friends: List<String> = emptyList()) : Shelf {
+    private inner class Phone(val name: String, has: Boolean = false, val friends: List<String> = emptyList(), again: Long = 300) : Shelf {
         val scope = CoroutineScope(job + Dispatchers.Default.limitedParallelism(1))
         val party = Party(IdentityW(name, "$name-dh", "$name-in"), name, null)
         val file = File(dir, name).also { if (has) it.writeBytes(content) }
@@ -74,6 +74,8 @@ class ShareCoreTest {
         @Volatile var has = has
         @Volatile var breaksAfter = 0
         @Volatile var lies = false
+        /** How long what it says is on its way. */
+        @Volatile var lag = 0L
         @Volatile var strangers = emptySet<String>()
         @Volatile var done = 0L
         @Volatile var finished = false
@@ -81,9 +83,9 @@ class ShareCoreTest {
         val starts = CopyOnWriteArrayList<Long>()
 
         val core: ShareCore = ShareCore(
-            this, { to, s -> phones[to.id]?.takeIf { it.there && there }?.let { p -> p.scope.launch { if (s is PeerSignal.Want) p.asked += name; p.core.onSignal(party.identity, s) } } },
-            { _, e -> Road(this, e) }, scope,
-            patience = ShareCore.Patience(first = 150, answer = 300, connect = 600, stall = 600, again = 300, longest = 600),
+            this, { to, s -> phones[to.id]?.takeIf { it.there && there }?.let { p -> p.scope.launch { delay(lag); if (s is PeerSignal.Want) p.asked += name; p.core.onSignal(party.identity, s) } } },
+            { _, _, e -> Road(this, e) }, scope,
+            patience = ShareCore.Patience(first = 150, answer = 300, connect = 600, stall = 600, again = again, longest = again * 2),
         )
 
         init { phones[name] = this }
@@ -109,6 +111,14 @@ class ShareCoreTest {
         assertArrayEquals(content, b.file.readBytes())
         assertTrue(c.asked.isEmpty())
         assertTrue(b.core.loading.value.isEmpty())
+    }
+
+    @Test fun aLateAnswerIsTakenAtOnce() = runBlocking {
+        Phone("a", has = true).lag = 500
+        val b = Phone("b", friends = listOf("a"), again = 20_000)
+        b.want()
+        until("file", 4_000) { b.finished }
+        assertArrayEquals(content, b.file.readBytes())
     }
 
     @Test fun somebodyElseHelpsOutWhenTheSenderIsAway() = runBlocking {
