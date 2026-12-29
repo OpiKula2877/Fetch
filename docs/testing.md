@@ -396,6 +396,17 @@ Not verified: a real phone, its camera and microphone, how the sound goes with t
 
 Not verified: a real phone.
 
+## Version 1.5.2, sharing to Fetch and ranks (2026-12-29)
+
+- **Sharing in the emulator** (Android 15): Android's list for a photo and for a video shows Fetch and the people in it. Picking one opens "Send to" with that person ticked, and after the button the photo and the video stood in the chat, the video with Fetch not running before. A link lands in the message field.
+- **What is refused**: a file named by its path, and a file from Fetch's own storage. Both only say "Fetch can't read that".
+- **App lock**: with a PIN, the names leave Android's list at once, and what was shared waits until Fetch is unlocked.
+- **All tests**: the unit tests, with new ones for the ranks and for how a download is counted, 145 on Windows, and 22 of the data layer, 16 of the interface and 4 of calls in the emulator.
+
+A problem this testing found, now fixed: the people were missing in Android's list unless "Show message text" was on, and it is off at first.
+
+Not verified: a real phone, several photos shared at once from another app, Android 8 to 14, and sharing after the app's icon was changed. Notifications that lead to what they are about were not tried by hand.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.
