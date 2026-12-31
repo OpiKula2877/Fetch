@@ -407,6 +407,15 @@ A problem this testing found, now fixed: the people were missing in Android's li
 
 Not verified: a real phone, several photos shared at once from another app, Android 8 to 14, and sharing after the app's icon was changed. Notifications that lead to what they are about were not tried by hand.
 
+## Version 1.5.2, the list of music (2026-12-31)
+
+- **In the emulator** (Android 15): choosing music opens Fetch's own list. Seven sound files from Music and its folders, Podcasts and Download were all there, with covers. A search for "zlut" finds "Příliš žluťoučký kůň".
+- **Where it was used**: a song for a story, which plays in the editor, and a new sound in the settings, which opens in the cutter. The chat and calls use the same list.
+- **Permission**: Fetch asks when the list is opened. After two refusals the button leads to the phone's settings, and the songs appear on the way back.
+- **Tests**: all 345 unit tests, five of them new for the search, and 144 of the 145 on Windows. The last one, `what is done on the computer happens through the phone`, fails now and then: the first message in a new group, sent from a linked computer, sometimes never reaches the other person (3 of 34 repeated runs). The code for messages is the same as before this change. Not fixed yet.
+
+Not verified: a real phone, Android 12 and older, which use another permission, and a phone with thousands of songs. The tests in the emulator were not run again after this change.
+
 ## Not verified yet
 
 - What a call sounds like, echo cancelling, the proximity sensor, Bluetooth and wired headsets. The emulator's microphone is silent, so only the arrival of sound packets is checked.

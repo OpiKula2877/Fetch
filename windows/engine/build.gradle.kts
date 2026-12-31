@@ -24,6 +24,7 @@ val phoneOnly = listOf(
     "**/core/designsystem/Fonts.kt",
     "**/core/designsystem/Device.kt",
     "**/core/designsystem/Sheet.kt",
+    "**/core/designsystem/MusicPicker.kt",
     "**/core/qr/Qr.kt",
     "**/core/call/CallAudio.kt",
     "**/core/call/RtcEngine.kt",

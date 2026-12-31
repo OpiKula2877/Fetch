@@ -2,8 +2,6 @@ package com.fetch.core.designsystem
 
 import android.media.AudioTrack
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -100,13 +98,13 @@ const val LONGEST_SOUND = 5_000L
 fun rememberSoundImport(read: suspend (Uri) -> Triple<String, ShortArray, Int>, keep: suspend (name: String, samples: ShortArray, rate: Int) -> Unit, onProblem: (String) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf<Triple<String, ShortArray, Int>?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch { runCatching { read(uri) }.onSuccess { open = it }.onFailure { onProblem(it.message ?: "Couldn't read that sound") } }
+    val pick = rememberMusicPick { uri ->
+        scope.launch { runCatching { read(uri) }.onSuccess { open = it }.onFailure { onProblem(it.message ?: "Couldn't read that sound") } }
     }
     open?.let { (name, samples, rate) ->
         SoundCutter(name, samples, rate, { n, s -> scope.launch { runCatching { keep(n, s, rate) }.onFailure { onProblem(it.message ?: "Couldn't save that sound") }; open = null } }, { open = null })
     }
-    return { pick.launch(arrayOf("audio/*", "video/*", "application/ogg")) }
+    return pick
 }
 
 @Composable

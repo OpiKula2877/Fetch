@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import com.fetch.core.designsystem.ConfirmDialog
 import com.fetch.core.designsystem.Device
 import com.fetch.core.designsystem.Fetch
+import com.fetch.core.designsystem.rememberMusicPick
 import com.fetch.core.designsystem.FetchButton
 import com.fetch.core.designsystem.FetchIcons
 import com.fetch.core.designsystem.IconBtn
@@ -109,11 +110,11 @@ internal fun StoryEditor(m: Making, vm: StoriesViewModel) {
     val c = Fetch.colors
     var leaving by remember { mutableStateOf(false) }
     // Out here, where they still hear the answer when the app got locked in the meantime.
-    val song = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.song(m, it) }
+    val song = rememberMusicPick { vm.song(m, it) }
     var forCover by remember { mutableStateOf(false) }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? -> if (uri != null) { if (forCover) vm.cover(m, uri) else vm.photo(m, uri) } }
     fun pick(cover: Boolean) { forCover = cover; photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-    val doors = Doors({ song.launch(arrayOf("audio/*", "video/*", "application/ogg")) }, { pick(false) }, { pick(true) })
+    val doors = Doors(song, { pick(false) }, { pick(true) })
 
     fun close() { if (m.bench?.canUndo == true) leaving = true else vm.leave() }
     fun back() {
