@@ -342,7 +342,7 @@ private fun Columns(
                     onNewGroup = { nav.show(Paths.pick(PickMode.GROUP)) },
                     onAddContact = { nav.show(Paths.ADD_CONTACT) },
                     onMenu = { nav.go(it) },
-                    stories = { StoriesRow(onOpenConversation = { open(it) }) },
+                    stories = { _ -> StoriesRow(onOpenConversation = { open(it) }) },
                     goTo = if (account.parts.stories.wanted.collectAsStateWithLifecycle().value != null) HomeTab.MESSAGES else if (requests) HomeTab.CONTACTS else null,
                     onThere = { requests = false },
                     serversTab = { show -> ServersTab(onOpen = ::showServer, onCreate = { nav.show(Paths.CREATE_SERVER) }, onJoin = { nav.show(Paths.JOIN_SERVER) }, onShowMessage = show) },

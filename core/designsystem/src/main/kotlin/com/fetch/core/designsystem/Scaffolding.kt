@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -29,9 +28,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -55,19 +56,24 @@ fun FetchTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Fetch.colors
-    Column(modifier.fillMaxWidth().then(if (LocalSpill.current?.on == true) Modifier else Modifier.background(c.veil)).statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    Column(modifier.fillMaxWidth().then(if (LocalSpill.current?.on == true) Modifier else Modifier.background(c.veil))) {
+        val name = rememberTextMeasurer()
+        val style = Fetch.type.title
+        TopRow(
+            start = {
+                if (onBack != null && LocalBackShown.current) IconBtn(FetchIcons.Back, "Back", onBack, tint = c.text) else Spacer(Modifier.width(12.dp))
+                if (leading != null) {
+                    leading()
+                    Spacer(Modifier.width(10.dp))
+                }
+            },
+            end = actions,
+            modifier = Modifier.padding(horizontal = 4.dp),
+            reach = remember(title, style, name) { name.measure(title, style, maxLines = 1).size.width },
         ) {
-            if (onBack != null && LocalBackShown.current) IconBtn(FetchIcons.Back, "Back", onBack, tint = c.text) else Spacer(Modifier.width(12.dp))
-            if (leading != null) {
-                leading()
-                Spacer(Modifier.width(10.dp))
-            }
             Column(
                 Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .then(if (onTitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickableNoRipple(onTitleClick) else Modifier),
             ) {
                 Text(title, style = Fetch.type.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -75,7 +81,6 @@ fun FetchTopBar(
                     Text(subtitle, style = Fetch.type.meta, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
         if (LocalSpill.current?.on != true) Hairline()
     }
@@ -95,7 +100,7 @@ fun ConfirmDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surfaceHigh,
         shape = RoundedCornerShape(16.dp),
-        title = { Text(title, style = Fetch.type.title, color = c.text) },
+        title = { ClockStaysAway(); Text(title, style = Fetch.type.title, color = c.text) },
         text = { Text(text, style = Fetch.type.small, color = c.textSecondary) },
         confirmButton = {
             TextButton(onClick = { onConfirm(); onDismiss() }) {
@@ -116,7 +121,7 @@ fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         containerColor = c.surfaceHigh,
         shape = RoundedCornerShape(16.dp),
-        title = { Text(title, style = Fetch.type.title, color = c.text) },
+        title = { ClockStaysAway(); Text(title, style = Fetch.type.title, color = c.text) },
         text = { Text(text, style = Fetch.type.small, color = c.textSecondary) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("OK", style = Fetch.type.bodyStrong, color = c.text) } },
     )

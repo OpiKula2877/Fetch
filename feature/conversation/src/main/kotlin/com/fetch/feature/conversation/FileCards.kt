@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -224,7 +224,7 @@ fun FilmViewer(file: File, name: String, keep: suspend () -> String?, onDismiss:
             Film(file, state, if (state.ratio > 0) Modifier.aspectRatio(state.ratio) else Modifier.fillMaxWidth().aspectRatio(16 / 9f))
             if (state.failed) Text("This ${Device.NAME} can't play that video. Save a copy and try another app.", style = Fetch.type.small, color = Color.White, modifier = Modifier.padding(40.dp))
             if (controls || !state.playing) {
-                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.4f)).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.4f)).belowCamera().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White)
                     Text(name, style = Fetch.type.label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
                     KeepBtn(keep, { said = it })

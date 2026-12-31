@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -64,7 +64,7 @@ fun FilmScreen(most: Long, newFile: () -> File, onTake: (File) -> Unit, onProble
         fun press() {
             if (recording) finish() else if (reel?.ready == true && reel.start()) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); recording = true }
         }
-        Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().testTag("film_camera"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().background(c.bg).belowCamera().navigationBarsPadding().testTag("film_camera"), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(FetchIcons.Close, "Close", onDismiss, tint = c.text)
                 Spacer(Modifier.weight(1f))

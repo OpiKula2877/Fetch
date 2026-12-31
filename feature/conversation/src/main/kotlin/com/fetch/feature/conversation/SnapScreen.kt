@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -67,7 +67,7 @@ fun SnapScreen(held: List<Shot>, newFile: () -> File, onShot: (File) -> Unit, on
                 if (ok) onShot(file) else { onProblem("Couldn't take the photo"); leave() }
             }
         }
-        Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().testTag("camera"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().background(c.bg).belowCamera().navigationBarsPadding().testTag("camera"), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(FetchIcons.Close, "Close", leave, tint = c.text)
                 Spacer(Modifier.weight(1f))

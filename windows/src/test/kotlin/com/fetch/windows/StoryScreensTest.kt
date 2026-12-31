@@ -128,6 +128,20 @@ class StoryScreensTest {
         }
     }
 
+    @Test fun `on a phone on its side the rings stand in a column that rolls`() = World().use { w ->
+        val ada = w.account("Ada"); val bruno = w.account("Bruno")
+        runBlocking { befriend(ada, bruno); bruno.post("Up here"); until("the story") { ada.shows(bruno.me).size == 1 } }
+        stageOf(ada, 100, 160, { StoriesRow({}, tall = true) }) {
+            fun top(label: String) = ui.onAllNodesWithContentDescription(label, substring = true).fetchSemanticsNodes(false).firstOrNull()?.boundsInRoot?.top
+            wait("the rings") { top("Photos of the day") != null }; rest(300); shot("rings_column")
+            assertTrue(top("Add to your story")!! < top("Photos of the day")!!)
+            assertFalse("there is no place for it yet", has("Bruno, new story"))
+            repeat(6) { ui.onNodeWithTag("stories").performMouseInput { moveTo(center); scroll(3f) }; rest(200) }
+            shot("rings_column_down")
+            press("Bruno, new story"); wait("it opens") { tagged("story_viewer") }
+        }
+    }
+
     @Test fun `a story goes on by itself`() = World().use { w ->
         val desk = w.desk("Ada"); val ada = desk.current.value!!; val bruno = w.account("Bruno")
         runBlocking { befriend(ada, bruno); bruno.post("One"); bruno.post("Two"); until("both") { ada.shows(bruno.me).size == 2 } }

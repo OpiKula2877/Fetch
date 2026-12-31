@@ -29,7 +29,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -129,7 +129,7 @@ internal fun StoryEditor(m: Making, vm: StoriesViewModel) {
     }
     WholeScreen(::back) {
         val a = m.art; val b = m.bench
-        Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().testTag("story_editor")) {
+        Box(Modifier.fillMaxSize().background(c.bg).belowCamera().navigationBarsPadding().testTag("story_editor")) {
             if (a == null || b == null) CircularProgressIndicator(Modifier.align(Alignment.Center).size(22.dp), color = c.textMuted, strokeWidth = 1.5.dp)
             else {
                 val hearing = rememberHearing(m)

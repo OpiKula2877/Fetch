@@ -200,7 +200,7 @@ fun FetchNavHost(
                         },
                     )
                 },
-                stories = { StoriesRow(onOpenConversation = { nav.navigate(Routes.conversation(it)) }) },
+                stories = { tall -> StoriesRow(onOpenConversation = { nav.navigate(Routes.conversation(it)) }, tall) },
                 goTo = if (pendingStory.collectAsStateWithLifecycle().value != null) HomeTab.MESSAGES else if (pendingRequests.collectAsStateWithLifecycle().value) HomeTab.CONTACTS else null,
                 onThere = { pendingRequests.value = false },
                 serversTab = { show ->

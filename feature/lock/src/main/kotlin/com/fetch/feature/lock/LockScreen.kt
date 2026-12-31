@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -126,7 +126,7 @@ fun LockScreen(onWiped: () -> Unit, vm: LockViewModel = hiltViewModel()) {
         Modifier
             .fillMaxSize()
             .background(c.bg)
-            .statusBarsPadding()
+            .belowCamera()
             .navigationBarsPadding()
             .testTag("lock"),
         horizontalAlignment = Alignment.CenterHorizontally,

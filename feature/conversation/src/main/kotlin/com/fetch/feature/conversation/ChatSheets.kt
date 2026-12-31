@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -178,7 +178,7 @@ fun SearchOverlay(search: suspend (String) -> List<FoundMessage>, onOpen: (Found
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     LaunchedEffect(query) { delay(180); found = if (query.trim().length < 2) null else search(query) }
-    Column(Modifier.fillMaxSize().scenery(quiet = true).statusBarsPadding().imePadding().testTag("search_overlay")) {
+    Column(Modifier.fillMaxSize().scenery(quiet = true).belowCamera().imePadding().testTag("search_overlay")) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(FetchIcons.Back, "Close search", onClose, tint = c.text)
             FetchTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), placeholder = "Search this chat")

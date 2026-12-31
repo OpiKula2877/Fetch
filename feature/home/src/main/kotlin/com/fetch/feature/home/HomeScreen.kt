@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -81,6 +82,7 @@ import com.fetch.core.designsystem.IconBtn
 import com.fetch.core.designsystem.ListRow
 import com.fetch.core.designsystem.SectionLabel
 import com.fetch.core.designsystem.Time
+import com.fetch.core.designsystem.TopRow
 import com.fetch.core.designsystem.rgbSplit
 import com.fetch.core.data.FoundMessage
 import com.fetch.core.designsystem.FoundRow
@@ -105,8 +107,8 @@ fun HomeScreen(
     onNewGroup: () -> Unit,
     onAddContact: () -> Unit,
     onMenu: (MenuTarget) -> Unit,
-    /** Stories of friends, above the chats. */
-    stories: @Composable () -> Unit,
+    /** Stories of friends, above the chats, or to the right of them where the screen is low. */
+    stories: @Composable (tall: Boolean) -> Unit,
     serversTab: @Composable ((String) -> Unit) -> Unit,
     callsTab: @Composable () -> Unit,
     contactsTab: @Composable (PaddingValues, (String) -> Unit) -> Unit,
@@ -140,7 +142,10 @@ fun HomeScreen(
     val c = Fetch.colors
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshBatteryHint() }
 
-    Box(Modifier.fillMaxSize().scenery()) {
+    BoxWithConstraints(Modifier.fillMaxSize().scenery()) {
+        // A phone on its side. Every line above the chats would cost one of them.
+        val low = !wide && maxWidth > maxHeight && maxHeight < 600.dp
+        val rings = tab == HomeTab.MESSAGES && !searching && query.isEmpty()
         Column(Modifier.fillMaxSize()) {
             if (wide) WideBar(query, { query = it }, searchField, onTyping = { tab = HomeTab.MESSAGES }) else TopBar(
                 relays = relays,
@@ -151,8 +156,10 @@ fun HomeScreen(
                 showSearch = tab == HomeTab.MESSAGES,
                 avatar = { AvatarButton(me) { menu = true } },
                 onRelays = { onMenu(MenuTarget.RELAYS) },
+                height = if (low) 44.dp else 52.dp,
             )
-            if (tab == HomeTab.MESSAGES && !searching && query.isEmpty()) stories()
+            if (rings && !low) stories(false)
+            Row(Modifier.weight(1f)) {
             Box(Modifier.weight(1f)) {
                 Crossfade(tab, animationSpec = tween(160), label = "tab") { t ->
                     when (t) {
@@ -178,6 +185,8 @@ fun HomeScreen(
                         HomeTab.CONTACTS -> contactsTab(PaddingValues(bottom = 8.dp)) { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                     }
                 }
+            }
+            if (rings && low) stories(true)
             }
             BottomNav(tab, state, attention, missed, onSelect = { tab = it })
         }
@@ -222,6 +231,7 @@ private fun TopBar(
     showSearch: Boolean,
     avatar: @Composable () -> Unit,
     onRelays: () -> Unit,
+    height: Dp,
 ) {
     val c = Fetch.colors
     var glitch by remember { mutableFloatStateOf(0f) }
@@ -234,25 +244,22 @@ private fun TopBar(
             glitch = 0f
         }
     }
-    Column(Modifier.fillMaxWidth().background(c.veil).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (searching) {
-                FetchTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    placeholder = "Search chats and messages",
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
+    TopRow(
+        start = {
+            if (!searching) {
                 Text("FETCH", style = Fetch.type.wordmark, color = c.text, modifier = Modifier.rgbSplit(glitch))
                 Spacer(Modifier.width(12.dp))
                 RelayChip(relays, onRelays)
-                Spacer(Modifier.weight(1f))
             }
+        },
+        end = {
             if (showSearch) IconBtn(if (searching) FetchIcons.Close else FetchIcons.Search, if (searching) "Close search" else "Search", onSearch)
             avatar()
-        }
-    }
+        },
+        modifier = Modifier.background(c.veil).padding(start = 16.dp),
+        height = height,
+        reach = if (searching) null else 0,
+    ) { if (searching) FetchTextField(query, onQuery, Modifier.fillMaxWidth(), placeholder = "Search chats and messages") }
 }
 
 /** Relay health in one glance: a dot and "connected/total" in mono. */

@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -76,7 +76,7 @@ private fun OnboardingScreen(state: OnboardingState, vm: OnboardingViewModel, on
         Modifier
             .fillMaxSize()
             .scenery()
-            .statusBarsPadding()
+            .belowCamera()
             .navigationBarsPadding()
             .imePadding(),
     ) {

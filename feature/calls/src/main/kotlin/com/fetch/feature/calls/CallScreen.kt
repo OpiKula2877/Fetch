@@ -38,7 +38,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -113,7 +113,7 @@ fun CallScreen(vm: CallViewModel, small: Boolean, onMinimize: () -> Unit, onShar
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     Box(Modifier.fillMaxSize().background(c.bg)) {
         if (s.phase == CallPhase.INCOMING) Incoming(s, vm) else InCall(s, vm, small, onMinimize, onShareScreen)
-        FetchSnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp))
+        FetchSnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).belowCamera().padding(top = 56.dp))
     }
 }
 
@@ -134,7 +134,7 @@ private fun Incoming(s: CallState, vm: CallViewModel) {
         if (missing.isEmpty()) vm.accept(withCamera) else ask.launch(missing.toTypedArray())
     }
     val caller = s.caller?.name ?: s.title
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().belowCamera().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(28.dp))
         Text(
             when { s.kind == CallKind.GROUP -> "incoming group call"; s.video -> "incoming video call"; else -> "incoming voice call" },
@@ -206,7 +206,7 @@ private fun InCall(s: CallState, vm: CallViewModel, small: Boolean, onMinimize: 
     Box(Modifier.fillMaxSize().then(awake).clickableNoRipple { if (picture) { chrome = !chrome; touched++ } }) {
         when {
             small -> Small(s, shared ?: others.firstOrNull { it.track != null } ?: others.maxByOrNull { it.speaking } ?: me, egl)
-            shared != null -> Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp).navigationBarsPadding()) {
+            shared != null -> Column(Modifier.fillMaxSize().belowCamera().padding(top = 60.dp).navigationBarsPadding()) {
                 Video(shared.track, egl, Modifier.weight(1f).fillMaxWidth(), fill = false)
                 val faces = (others + me).take(4)
                 if (open) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp, bottom = strip), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
@@ -226,7 +226,7 @@ private fun InCall(s: CallState, vm: CallViewModel, small: Boolean, onMinimize: 
                 AnimatedVisibility(showChrome, enter = fadeIn(tween(160)), exit = fadeOut(tween(220))) { Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to c.bg.copy(alpha = 0.8f), 0.1f to c.bg.copy(alpha = 0.6f), 0.24f to Color.Transparent, 0.72f to Color.Transparent, 1f to c.bg.copy(alpha = 0.75f)))) }
             }
             single -> Alone(s)
-            else -> Grid(others + me, egl, Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp).navigationBarsPadding().padding(bottom = if (!open && side == CallSide.LEFT) 72.dp else strip))
+            else -> Grid(others + me, egl, Modifier.fillMaxSize().belowCamera().padding(top = 60.dp).navigationBarsPadding().padding(bottom = if (!open && side == CallSide.LEFT) 72.dp else strip))
         }
         // Under a shared screen we have a square like everybody else.
         if (single && !small && shared == null && me.track != null) Floating(me, egl)
@@ -258,7 +258,7 @@ private fun Top(s: CallState, named: Boolean, bright: Boolean, onMinimize: () ->
     val c = Fetch.colors
     // Grey gets lost on somebody's camera picture.
     val quiet = if (bright) c.text else c.textSecondary
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().belowCamera().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(FetchIcons.ChevronDown, "Back to the app", onMinimize, tint = c.text)
         Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Call details", onClick = onDetails).padding(horizontal = 6.dp, vertical = 4.dp)) {
             // Without a picture the name stands large in the middle already.
@@ -406,7 +406,7 @@ private fun Face(t: Tile, egl: EglBase.Context, modifier: Modifier) {
 @Composable
 private fun Floating(me: Tile, egl: EglBase.Context) {
     val c = Fetch.colors
-    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().belowCamera().navigationBarsPadding()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         var at by remember { mutableStateOf<Offset?>(null) }

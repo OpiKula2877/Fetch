@@ -634,6 +634,8 @@ class MessagingEngine @Inject constructor(
             requestSenderKey(f.groupId, from.sign)
             return
         }
+        // The message, the key it was written with and the key we asked for all travel on their own.
+        if (f.iteration < chain.start) return park("chain:${f.groupId}:${from.sign}", eventId, from, f)
         val (next, plaintext) = try {
             SenderKeys.decrypt(chain, f)
         } catch (e: Exception) {
@@ -764,7 +766,7 @@ class MessagingEngine @Inject constructor(
                 // checked again for every group message, so a key alone never lets anyone into a group.
                 if (g != null && g.members.none { it.identity.sign == sender.id }) return
                 trace { "sender key ${b.groupId.take(6)}/${sender.id.take(6)}${if (g == null) " (before group state)" else ""}" }
-                groups.upsertChain(SenderChainEntity(b.groupId, sender.id, encodeChain(SenderKeys.fromDistribution(b))))
+                groups.upsertChain(SenderChainEntity(b.groupId, sender.id, encodeChain(SenderKeys.take(groups.chain(b.groupId, sender.id)?.let { decodeChain(it.chainJson) }, b))))
                 drainParked("chain:${b.groupId}:${sender.id}")
             }
             is Body.SenderKeyRequest -> {

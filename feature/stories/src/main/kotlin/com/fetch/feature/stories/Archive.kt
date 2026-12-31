@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -94,7 +94,7 @@ internal fun ArchiveScreen(vm: StoriesViewModel, onDismiss: () -> Unit) {
     var shown by remember { mutableStateOf<Pair<StoryRing, String>?>(null) }
 
     WholeScreen(onDismiss) {
-        Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().testTag("archive"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().background(c.bg).belowCamera().navigationBarsPadding().testTag("archive"), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(FetchIcons.Back, "Back from the archive", onDismiss, tint = c.text)
                 Column(Modifier.padding(start = 4.dp)) {

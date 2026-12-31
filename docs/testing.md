@@ -412,9 +412,19 @@ Not verified: a real phone, several photos shared at once from another app, Andr
 - **In the emulator** (Android 15): choosing music opens Fetch's own list. Seven sound files from Music and its folders, Podcasts and Download were all there, with covers. A search for "zlut" finds "Příliš žluťoučký kůň".
 - **Where it was used**: a song for a story, which plays in the editor, and a new sound in the settings, which opens in the cutter. The chat and calls use the same list.
 - **Permission**: Fetch asks when the list is opened. After two refusals the button leads to the phone's settings, and the songs appear on the way back.
-- **Tests**: all 345 unit tests, five of them new for the search, and 144 of the 145 on Windows. The last one, `what is done on the computer happens through the phone`, fails now and then: the first message in a new group, sent from a linked computer, sometimes never reaches the other person (3 of 34 repeated runs). The code for messages is the same as before this change. Not fixed yet.
+- **Tests**: all 345 unit tests, five of them new for the search, and 144 of the 145 on Windows. The last one, `what is done on the computer happens through the phone`, fails now and then: the first message in a new group, sent from a linked computer, sometimes never reaches the other person (3 of 34 repeated runs). The code for messages was the same as before this change. Fixed below.
 
-Not verified: a real phone, Android 12 and older, which use another permission, and a phone with thousands of songs. The tests in the emulator were not run again after this change.
+Not verified: a real phone, Android 12 and older, which use another permission, and a phone with thousands of songs.
+
+## Version 1.5.2, a lost message, the clock and a phone on its side (2026-12-31)
+
+- **The first message in a new group**: it could arrive before the key it was written with. The phone then asked for the key and got one that begins after that message, which threw the message away. Now the message waits for the earlier key, and no key replaces what another one opens. The test that failed now and then passed 30 times out of 30, and in 5 of them the message did come first.
+- **The bar with the clock**, in the emulator (Android 15, with a camera hole in the upper edge): it is away on every screen, in sheets and in full-screen windows. A finger from the very top brings it back on black, Fetch gets smaller, and about 3 seconds later it is gone again.
+- **The camera hole**: the top row goes up to the edge next to it. A long chat name or the search field moves the row below the camera.
+- **A phone on its side**: the rings of the stories stand in a column on the right, your story first. The column rolls when they don't fit.
+- **Tests**: all 346 unit tests and 146 on Windows, one of them new, and 19 of the interface, 22 of the data layer and 4 of calls in the emulator.
+
+During a call Android keeps the bar visible itself, and Fetch leaves room for it. Not verified: a real phone, and Android 14 and older.
 
 ## Not verified yet
 

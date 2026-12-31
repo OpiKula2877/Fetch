@@ -199,6 +199,31 @@ class ProtocolTest {
         assertThrows(DecryptionException::class.java) { SenderKeys.decrypt(theirs, forged) }
     }
 
+    /** The message comes first, then the key we asked for, and the one it was written with last. */
+    @Test
+    fun senderKeys_theSameKeyTwice_inAnyOrder_losesNothing() {
+        var mine = SenderKeys.newChain()
+        val first = SenderKeys.distribution("g1", mine)
+        val keys = mutableListOf(first)
+        val msgs = (0 until 5).map { i -> SenderKeys.encrypt("g1", mine, "m$i".toByteArray()).also { mine = it.first; keys += SenderKeys.distribution("g1", mine) }.second }
+        fun opens(c: SenderChain, i: Int): SenderChain { val (next, text) = SenderKeys.decrypt(c, msgs[i]); assertEquals("m$i", text.decodeToString()); return next }
+
+        var theirs = SenderKeys.take(null, keys[1])
+        assertEquals(1, theirs.start)
+        assertThrows(DecryptionException::class.java) { SenderKeys.decrypt(theirs, msgs[0]) }
+        theirs = opens(theirs, 2)
+        theirs = SenderKeys.take(theirs, first)
+        assertEquals(0, theirs.start)
+        listOf(0, 4, 1, 3).forEach { theirs = opens(theirs, it) }
+
+        // The other way round the later key says nothing new.
+        var other = SenderKeys.take(SenderKeys.take(null, first), keys[3])
+        (0 until 5).forEach { other = opens(other, it) }
+        // A new chain, after somebody was removed, always counts.
+        val new = SenderKeys.newChain()
+        assertEquals(new.chainId, SenderKeys.take(other, SenderKeys.distribution("g1", new)).chainId)
+    }
+
     @Test
     fun gapTracker_findsMissingRanges() {
         var s = GapState()

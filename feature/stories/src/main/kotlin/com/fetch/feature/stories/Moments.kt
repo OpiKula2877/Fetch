@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -105,7 +105,7 @@ internal fun MomentsScreen(all: Moments, vm: StoriesViewModel, onAdd: () -> Unit
     // Whoever is here needs no reminder.
     LaunchedEffect(Unit) { vm.readAbout(MessagingEngine.MOMENTS) }
     WholeScreen(onDismiss) {
-        Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().testTag("moments"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().background(c.bg).belowCamera().navigationBarsPadding().testTag("moments"), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(FetchIcons.Back, "Back from photos of the day", onDismiss, tint = c.text)
                 Column(Modifier.padding(start = 4.dp).weight(1f)) {

@@ -29,6 +29,8 @@ import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.fetch.core.designsystem.BelowClock
+import com.fetch.core.designsystem.putClockAway
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
@@ -299,11 +301,12 @@ class CallActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.putClockAway()
         setContent {
             val s by settings.settings.collectAsStateWithLifecycle(initialValue = null)
             val now = s ?: return@setContent
             FetchTheme(Color(now.accent), now.accent2.tintOrNull(), now.tone, now.textScale / 100f, now.motion) {
-                CallScreen(vm, small.value, onMinimize = ::minimize, onShareScreen = ::shareScreen)
+                BelowClock { CallScreen(vm, small.value, onMinimize = ::minimize, onShareScreen = ::shareScreen) }
             }
         }
         lifecycleScope.launch {

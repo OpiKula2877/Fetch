@@ -12,11 +12,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -68,9 +79,9 @@ import com.fetch.core.protocol.Body
 import com.fetch.feature.conversation.FilmScreen
 import com.fetch.feature.conversation.SnapScreen
 
-/** Rings of everybody who shows something, ours first, and everything that opens from them. */
+/** Rings of everybody who shows something, ours first, and everything that opens from them. [tall]: one under the other. */
 @Composable
-fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hiltViewModel()) {
+fun StoriesRow(onOpenConversation: (String) -> Unit, tall: Boolean = false, vm: StoriesViewModel = hiltViewModel()) {
     val c = Fetch.colors
     val me by vm.me.collectAsStateWithLifecycle()
     val rings by vm.rings.collectAsStateWithLifecycle()
@@ -96,12 +107,20 @@ fun StoriesRow(onOpenConversation: (String) -> Unit, vm: StoriesViewModel = hilt
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.catchUp() }
 
     val own = StoryRing(me?.id.orEmpty(), true, "Your story", me?.profile?.avatar, mine)
-    Column(Modifier.background(c.veil).testTag("stories")) {
-        LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { today = false; asking = true }) { if (mine.isEmpty()) { today = false; asking = true } else shown = Shown(listOf(own)) } }
-            item(key = "daily") { moments?.let { m -> Daily(m, vm) { daily = true } } }
-            items(rings, key = { it.authorId }) { r -> Ring(r, r.name, Modifier.animateItem()) { shown = Shown(rings, rings.indexOf(r).coerceAtLeast(0)) } }
-        }
+    val all: LazyListScope.() -> Unit = {
+        item(key = "mine") { Ring(own, me?.profile?.displayName.orEmpty(), onHold = { today = false; asking = true }) { if (mine.isEmpty()) { today = false; asking = true } else shown = Shown(listOf(own)) } }
+        item(key = "daily") { moments?.let { m -> Daily(m, vm) { daily = true } } }
+        items(rings, key = { it.authorId }) { r -> Ring(r, r.name, Modifier.animateItem()) { shown = Shown(rings, rings.indexOf(r).coerceAtLeast(0)) } }
+    }
+    if (tall) Row(Modifier.fillMaxHeight().background(c.veil).testTag("stories")) {
+        Box(Modifier.fillMaxHeight().width(0.5.dp).background(c.hairline))
+        // The camera or the buttons of the phone may be on this side.
+        LazyColumn(
+            Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.End)),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = all,
+        )
+    } else Column(Modifier.background(c.veil).testTag("stories")) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), content = all)
         Hairline()
     }
 

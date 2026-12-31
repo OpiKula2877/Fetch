@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -292,7 +292,7 @@ internal fun StoryViewer(rings: List<StoryRing>, start: Int, vm: StoriesViewMode
                     }
                     // Holding a finger on it takes everything away that isn't the picture.
                     if (!held) {
-                        Head(ring, face, story, archive, stays, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.statusBarsPadding()))
+                        Head(ring, face, story, archive, stays, spot.story, { gone.floatValue }, quiet, { quiet = !quiet }, onDismiss, Modifier.align(Alignment.TopCenter).then(if (wide) Modifier else Modifier.belowCamera()))
                         Foot(story, reading, { reading = !reading }, Modifier.align(Alignment.BottomCenter).then(if (wide) Modifier else Modifier.navigationBarsPadding())) {
                             if (ring.mine) {
                                 val seen by remember(story.id) { vm.viewers(story.id) }.collectAsStateWithLifecycle(emptyList())

@@ -24,6 +24,8 @@ data class SenderChain(
     val signPrivate: Bytes? = null,
     /** iteration -> message key, for late or reordered messages. */
     val skipped: Map<Int, Bytes> = emptyMap(),
+    /** The first message this can open. What came before waits for an earlier key. */
+    val start: Int = 0,
 ) {
     override fun equals(other: Any?) = other is SenderChain && other.chainId == chainId && other.iteration == iteration
     override fun hashCode() = chainId.hashCode() * 31 + iteration
@@ -41,7 +43,26 @@ object SenderKeys {
         Body.SenderKeyDistribution(groupId, chain.chainId, chain.chainKey, chain.iteration, chain.signPublic)
 
     fun fromDistribution(d: Body.SenderKeyDistribution) =
-        SenderChain(d.chainId, d.chainKey, d.iteration, d.signPublic)
+        SenderChain(d.chainId, d.chainKey, d.iteration, d.signPublic, start = d.iteration)
+
+    /**
+     * The same key can come twice, from different places in the chain and in any order: once with the group, and again
+     * because somebody asked for it. Nothing that either of them opens may be lost.
+     */
+    fun take(held: SenderChain?, d: Body.SenderKeyDistribution): SenderChain {
+        val fresh = fromDistribution(d)
+        if (held == null || held.chainId != d.chainId || !held.signPublic.contentEquals(d.signPublic)) return fresh
+        if (d.iteration >= held.iteration) return if (d.iteration - held.iteration > MAX_SKIP) fresh.copy(skipped = held.skipped) else held
+        if (held.iteration - d.iteration > MAX_SKIP) return fresh
+        var ck = d.chainKey
+        val skipped = held.skipped.toMutableMap()
+        for (i in d.iteration until held.iteration) {
+            val (next, mk) = DoubleRatchet.kdfChain(ck)
+            skipped[i] = mk
+            ck = next
+        }
+        return held.copy(skipped = skipped, start = minOf(held.start, d.iteration))
+    }
 
     fun encrypt(groupId: String, chain: SenderChain, plaintext: ByteArray): Pair<SenderChain, Frame.GroupMessage> {
         val signKey = chain.signPrivate ?: throw IllegalStateException("Not our chain")

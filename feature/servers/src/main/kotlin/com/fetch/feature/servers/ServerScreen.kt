@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -187,7 +187,7 @@ private fun Header(v: ServerView, onBack: () -> Unit, onSettings: () -> Unit, on
     val accent = (v.state?.accent ?: 0).toAccent(c.text)
     Box(Modifier.fillMaxWidth()) {
         Banner(v, v.state?.look ?: LookW(), accent, Modifier.fillMaxWidth().height(150.dp))
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth().belowCamera().padding(4.dp), horizontalArrangement = Arrangement.End) {
             if (LocalBackShown.current) { IconBtn(FetchIcons.Back, "Back", onBack, Modifier.clip(CircleShape).background(c.bg.copy(alpha = 0.55f)), tint = c.text); Spacer(Modifier.weight(1f)) }
             if (v.status == ServerStatus.ACTIVE) IconBtn(FetchIcons.Sliders, "Server settings", onSettings, Modifier.clip(CircleShape).background(c.bg.copy(alpha = 0.55f)), tint = c.text)
         }

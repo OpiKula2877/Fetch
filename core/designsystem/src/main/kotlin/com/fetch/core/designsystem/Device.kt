@@ -68,7 +68,7 @@ object Device {
 /** Something that takes the whole screen until it is closed. What is [secret] stays out of screenshots and recordings. */
 @Composable
 fun WholeScreen(onDismiss: () -> Unit, secret: Boolean = false, content: @Composable () -> Unit) {
-    if (!LocalLocked.current) Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = if (secret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit), content)
+    if (!LocalLocked.current) Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = if (secret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit)) { ClockStaysAway(); BelowClock(content) }
 }
 
 /** What a computer's right button does, usually the same as holding a finger on something. A phone has none. */

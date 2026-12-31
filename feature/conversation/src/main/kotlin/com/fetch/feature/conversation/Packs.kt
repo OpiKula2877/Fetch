@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -210,11 +210,11 @@ internal fun ImageViewer(leaves: List<Leaf>, start: Int, keep: suspend (File, St
             }
             // On its own dark ground: the picture behind it may be white.
             val ground = Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape)
-            IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White, size = 44.dp, modifier = Modifier.statusBarsPadding().padding(10.dp).then(ground))
+            IconBtn(FetchIcons.Close, "Close", onDismiss, tint = Color.White, size = 44.dp, modifier = Modifier.belowCamera().padding(10.dp).then(ground))
             if (leaves.size > 1) {
                 Text(
                     "${pager.currentPage + 1} / ${leaves.size}", style = Fetch.type.meta, color = Color.White,
-                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 20.dp).then(ground).padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).belowCamera().padding(top = 20.dp).then(ground).padding(horizontal = 12.dp, vertical = 5.dp),
                 )
                 if (Device.PC) {
                     if (pager.targetPage > 0) IconBtn(FetchIcons.ChevronRight, "Previous photo", { move(-1) }, Modifier.align(Alignment.CenterStart).padding(12.dp).then(ground).rotate(180f), tint = Color.White, size = 44.dp)
@@ -223,7 +223,7 @@ internal fun ImageViewer(leaves: List<Leaf>, start: Int, keep: suspend (File, St
             }
             leaves.getOrNull(pager.currentPage)?.let { leaf ->
                 androidx.compose.runtime.key(leaf.key) {
-                    KeepBtn({ keep(leaf.load() ?: error("it isn't here yet"), leaf.name) }, { said = it }, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp).then(ground), size = 44.dp)
+                    KeepBtn({ keep(leaf.load() ?: error("it isn't here yet"), leaf.name) }, { said = it }, Modifier.align(Alignment.TopEnd).belowCamera().padding(10.dp).then(ground), size = 44.dp)
                 }
             }
             Said(said, { said = null }, Modifier.align(Alignment.BottomCenter))

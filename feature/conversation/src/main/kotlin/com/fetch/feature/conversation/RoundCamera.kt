@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import com.fetch.core.designsystem.belowCamera
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -281,7 +281,7 @@ fun RoundCameraScreen(newFile: () -> File, onSend: (File, Long) -> Unit, onProbl
     }
     fun leave() { take?.first?.delete(); onDismiss() }
     WholeScreen(::leave) {
-        Column(Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.96f)).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.96f)).belowCamera().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(8.dp)) { IconBtn(FetchIcons.Close, "Close", ::leave, tint = c.text) }
             Spacer(Modifier.weight(1f))
             val side = 300.dp

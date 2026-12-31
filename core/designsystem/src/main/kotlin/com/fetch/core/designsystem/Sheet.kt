@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ModalBottomSheet
@@ -26,8 +25,8 @@ fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Uni
     val c = Fetch.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        // The tallest ones end below the clock.
-        modifier = Modifier.statusBarsPadding(),
+        // The tallest ones end below the clock and the camera.
+        modifier = Modifier.belowCamera(),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = c.surface,
         contentColor = c.text,
@@ -38,6 +37,7 @@ fun FetchSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Uni
         },
         contentWindowInsets = { WindowInsets(0) },
     ) {
+        ClockStaysAway()
         OnPlate { Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp), content = content) }
     }
 }

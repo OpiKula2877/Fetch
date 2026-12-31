@@ -43,7 +43,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import com.fetch.core.call.CallManager
 import com.fetch.core.call.CallPhase
 import com.fetch.feature.calls.CallBar
@@ -57,7 +60,10 @@ import com.fetch.core.datastore.SettingsStore
 import com.fetch.core.designsystem.Fetch
 import com.fetch.core.designsystem.FetchTheme
 import com.fetch.core.designsystem.Grain
+import com.fetch.core.designsystem.BelowClock
 import com.fetch.core.designsystem.LocalLocked
+import com.fetch.core.designsystem.belowCamera
+import com.fetch.core.designsystem.putClockAway
 import com.fetch.core.designsystem.scanlines
 import com.fetch.core.model.AppSettings
 import com.fetch.feature.conversation.Incoming
@@ -101,6 +107,7 @@ class HomeActivity : FragmentActivity() {
         if (savedInstanceState == null) { stories.wanted.value = null; intent?.let(::follow) }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { incoming.problems.collect(::say) } }
         val app = application as FetchApp
+        window.putClockAway()
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         if (!app.introPlayed) {
             // The intro owns the whole screen from its very first frame.
@@ -115,12 +122,12 @@ class HomeActivity : FragmentActivity() {
             val animated = remember { android.animation.ValueAnimator.areAnimatorsEnabled() }
             var introDone by rememberSaveable { mutableStateOf(app.introPlayed) }
             var previewIntro by remember { mutableStateOf(false) }
-            LaunchedEffect(introDone) { if (introDone) bars.show(WindowInsetsCompat.Type.systemBars()) }
+            LaunchedEffect(introDone) { if (introDone) { bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT; bars.show(WindowInsetsCompat.Type.navigationBars()) } }
             val saving = savesPower()
             val s = settings ?: return@setContent
             FetchTheme(Color(s.accent), s.accent2.tintOrNull(), s.tone, s.textScale / 100f, s.motion && animated) {
                 val covered = (locked && me != null) || !introDone
-                SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, s.plate, running = animated && !covered && !saving, Modifier.fillMaxSize().background(Color.Black)) {
+                BelowClock { SceneHost(s.scene, s.sceneStrength, s.sceneSpeed, s.sceneTinted, s.plate, running = animated && !covered && !saving, Modifier.fillMaxSize().background(Color.Black)) {
                     // Behind the lock nothing may be read out: TalkBack and other accessibility services
                     // would otherwise see the chats under the lock screen.
                     Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
@@ -128,8 +135,8 @@ class HomeActivity : FragmentActivity() {
                     val calling = me != null && call?.let { it.phase != CallPhase.ENDED } == true
                     Column(Modifier.fillMaxSize()) {
                     // The bar stands where the status bar's space was, so the screens below must not leave it again.
-                    AnimatedVisibility(calling) { CallBar(onOpen = ::openCall, Modifier.background(Fetch.colors.bg).statusBarsPadding()) }
-                    Box(Modifier.weight(1f).then(if (calling) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
+                    AnimatedVisibility(calling) { CallBar(onOpen = ::openCall, Modifier.background(Fetch.colors.bg).belowCamera()) }
+                    Box(Modifier.weight(1f).then(if (calling) Modifier.consumeWindowInsets(WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))) else Modifier)) {
                     CompositionLocalProvider(LocalLocked provides (locked && me != null)) {
                     FetchNavHost(
                         hasIdentity = me != null,
@@ -169,7 +176,7 @@ class HomeActivity : FragmentActivity() {
                             onFinished = { previewIntro = false },
                         )
                     }
-                }
+                } }
             }
         }
     }
